@@ -149,6 +149,10 @@ static struct
     uint32_t bus_clock;
     unsigned int refused;   /* commands the read-only guard stopped */
     unsigned int errors;    /* commands which failed */
+#ifdef HAVE_GUARDED_WRITES
+    bool storing;           /* there was a write, and the card has not told
+                               that it is done with it */
+#endif
 } esdhc;
 
 bool sd_ypr0n_inserted(void)
@@ -485,6 +489,13 @@ static bool esdhc_issue(const struct sdmmc_host_command *cmd)
     }
 
     esdhc.app_command = false;
+#ifdef HAVE_GUARDED_WRITES
+    if (SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_WRITE &&
+        SDMMC_DATA_PRESENT(cmd->flags))
+        esdhc.storing = true;
+    else if (cmd->command == SD_GO_IDLE_STATE)
+        esdhc.storing = false;
+#endif
     ESDHC_CMDARG = cmd->argument;
     ESDHC_XFERTYP = xfer;
     return true;
@@ -592,40 +603,6 @@ bool sdmmc_host_write_settled(void)
     return esdhc.usable && !esdhc.abort && sd_ypr0n_inserted() &&
            wait_present(PRS_DAT0_HIGH, PRS_DAT0_HIGH, LIMIT_WRITE_BUSY);
 }
-
-/*
- * A card that is still storing something must not get a CMD0. One which goes
- * on for longer than this counts as gone: nobody waits for it again, but it is
- * used again if it gets ready after all.
- */
-bool sdmmc_host_can_restart(void)
-{
-    static bool gave_up;
-
-    if (!esdhc.usable || !sd_ypr0n_inserted())
-        return true;    /* there is nothing to disturb */
-    if (ESDHC_PRSSTAT & PRS_DAT0_HIGH)
-    {
-        gave_up = false;
-        return true;
-    }
-    if (gave_up)
-    {
-        sleep(1);       /* let the others go on if somebody keeps trying */
-        return false;
-    }
-
-    /* not wait_present(): after a removal has been noticed that one gives up
-     * at once, and this may be another card */
-    for (long end = current_tick + LIMIT_STORING; TIME_BEFORE(current_tick, end); )
-    {
-        if (!sd_ypr0n_inserted() || (ESDHC_PRSSTAT & PRS_DAT0_HIGH))
-            return true;
-        sleep(1);
-    }
-    gave_up = true;
-    return false;
-}
 #endif /* HAVE_GUARDED_WRITES */
 
 static int esdhc_run_command(const struct sdmmc_host_command *cmd,
@@ -685,6 +662,13 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
         *resp = r;
 
 #ifdef HAVE_GUARDED_WRITES
+    /* its state: "tran" and ready for data, or "data" */
+    if (cmd->command == SD_SEND_STATUS &&
+        ((r.data[0] >> 8 & 0x1f) == 9 || (r.data[0] >> 9 & 0xf) == 5))
+        esdhc.storing = false;
+#endif
+
+#ifdef HAVE_GUARDED_WRITES
     if (data && SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_WRITE)
         return esdhc_write_data(cmd);
 #endif
@@ -740,6 +724,47 @@ static int esdhc_submit_command(void *controller,
 
     return rc;
 }
+
+#ifdef HAVE_GUARDED_WRITES
+/*
+ * A card that is still storing something must not get a CMD0. Only after a
+ * write: a read which broke off can keep DAT0 low too, and there CMD0 is the
+ * cure. One which goes on for longer than the limit counts as gone: nobody
+ * waits for it again, but it is used again if it gets ready after all.
+ */
+bool sdmmc_host_can_restart(void)
+{
+    static bool gave_up;
+    /* The card needs a clock to let go of DAT0, and that only runs with a
+     * command. This one it takes at any time. */
+    const struct sdmmc_host_command cmd =
+    {
+        .command  = SD_SEND_STATUS,
+        .argument = sd_host.cardinfo.rca,
+        .flags    = SDMMC_RESP_SHORT,
+    };
+
+    for (long end = current_tick + LIMIT_STORING; ; )
+    {
+        if (!esdhc.usable || !esdhc.storing || !sd_ypr0n_inserted())
+            break;
+        if (!esdhc.abort)
+            esdhc_submit_command(NULL, &cmd, NULL);
+        if (!esdhc.storing || (ESDHC_PRSSTAT & PRS_DAT0_HIGH))
+            break;
+        if (gave_up || TIME_AFTER(current_tick, end))
+        {
+            gave_up = true;
+            sleep(1);   /* let the others go on if somebody keeps trying */
+            return false;
+        }
+        sleep(HZ/20);
+    }
+
+    gave_up = false;
+    return true;
+}
+#endif /* HAVE_GUARDED_WRITES */
 
 /** Rockbox **/
 
