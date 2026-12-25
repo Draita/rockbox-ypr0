@@ -28,7 +28,8 @@
  * /.rocknative or /Playlists or of anything in them. From then on, for each
  * write:
  *
- *  - file data goes to clusters which are ours or free;
+ *  - file data goes to clusters which are ours or free, and for a free one
+ *    the FAT on the card is asked again;
  *  - a folder sector must be one of ours, and what changes in it is compared
  *    with the card: entries may only lead to clusters which are ours;
  *  - a FAT sector is compared with the card: only entries of clusters which
@@ -418,6 +419,32 @@ static enum kind classify(uint32_t start, uint32_t count)
     return REFUSED;
 }
 
+/* The map says that a cluster is free. Ask the card too, before what may be
+ * there is gone. */
+static bool free_on_card(uint32_t start, uint32_t count)
+{
+    static uint8_t buf[SECTOR] CACHEALIGN_ATTR;
+    const uint32_t first = (start - g.l.start - g.l.data) / g.l.cluster_sectors + 2;
+    const uint32_t last = (start - g.l.start - g.l.data + count - 1) /
+                          g.l.cluster_sectors + 2;
+    uint32_t sector = ~0u;
+
+    for (uint32_t c = first; c <= last; c++)
+    {
+        if (get(USED, c))
+            continue;
+        if (sector != c / FAT_ENTRIES)
+        {
+            sector = c / FAT_ENTRIES;
+            if (storage_read_sectors(g.l.start + g.l.fat + sector, 1, buf))
+                return false;
+        }
+        if (le32(buf + c % FAT_ENTRIES * 4) & ENTRY_MASK)
+            return false;
+    }
+    return true;
+}
+
 /* Is this change of one of the file system's own sectors all right? */
 static bool change_ok(enum kind kind, uint32_t start)
 {
@@ -462,7 +489,8 @@ static int write_locked(uint32_t start, int count, const void *buf)
         buf = out_buf;
     }
 
-    if (kind == REFUSED || (system && !change_ok(kind, start)))
+    if (kind == REFUSED || (system ? !change_ok(kind, start)
+                                   : !free_on_card(start, count)))
     {
         sdguard_stop("a write was refused");
         return -1;
