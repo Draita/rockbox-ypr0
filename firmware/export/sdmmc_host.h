@@ -396,6 +396,17 @@ void sdmmc_host_init_medium_present(struct sdmmc_host *host, bool present) INIT_
  */
 void sdmmc_host_set_medium_present(struct sdmmc_host *host, bool present);
 
+#ifdef HAVE_GUARDED_WRITES
+/**
+ * For the target to implement: from now on the driver lets write commands
+ * through for these sectors only, none if count is 0.
+ */
+void sdmmc_host_write_pass(uint32_t start, int count, bool sector_address);
+
+/** Is the card done with what it got? Waits a while for it. */
+bool sdmmc_host_write_settled(void);
+#endif
+
 #ifdef SDMMC_HOST_WINDOW
 /* A window to the end of the card */
 #define SDMMC_HOST_WINDOW_END   ((sector_t)-1)
