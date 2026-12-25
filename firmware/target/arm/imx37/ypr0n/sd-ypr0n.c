@@ -27,6 +27,9 @@
  * sdmmc_host layer. READ ONLY: esdhc_issue() is the only place which can
  * send a command to the card and it knows no command that changes one.
  *
+ * Built with YPR0N_SD_WRITE it knows two, CMD24 and CMD25, and sends them
+ * only for the sectors which sd-guard.c has just allowed.
+ *
  * The data is moved by the CPU. Samsung's kernel does not use the DMA
  * inside the controller either (it uses SDMA, quirk 0x20000 at c0155d14);
  * without DMA there is no cache to maintain and no alignment to respect,
@@ -52,8 +55,10 @@
 #include "ramlog.h"
 #endif
 
-#ifdef YPR0N_SD_WRITE
-#error "There is no write path in this driver"
+#include "guarded_writes.h"
+
+#if defined(HAVE_GUARDED_WRITES) && defined(BOOTLOADER)
+#error "The test program does not write"
 #endif
 
 /* Controller registers, all accessed as 32 bits */
@@ -83,6 +88,7 @@
 
 #define PRS_CMD_INHIBIT     (1 << 0)
 #define PRS_DATA_INHIBIT    (1 << 1)
+#define PRS_WRITE_READY     (1 << 10)
 #define PRS_READ_READY      (1 << 11)
 #define PRS_DAT0_HIGH       (1 << 24)
 
@@ -127,6 +133,7 @@
 #define LIMIT_COMMAND       20000
 #define LIMIT_DATA          500000  /* a card may take 100 ms */
 #define LIMIT_BUSY          500000
+#define LIMIT_WRITE_BUSY    1000000 /* the standard has 250 or 500 ms */
 /* From here on other threads run while waiting */
 #define PATIENCE            200
 
@@ -345,6 +352,42 @@ static void esdhc_abort_command(void *controller)
 
 /** Commands **/
 
+#ifdef HAVE_GUARDED_WRITES
+static struct
+{
+    uint32_t start, end;
+    bool sector_address;
+} pass;
+
+void sdmmc_host_write_pass(uint32_t start, int count, bool sector_address)
+{
+    pass.sector_address = sector_address;
+    pass.start = start;
+    pass.end = count > 0 ? start + count : 0;
+}
+
+/* CMD24 and CMD25, for sectors which there is a pass for */
+static bool command_may_write(const struct sdmmc_host_command *cmd)
+{
+    uint32_t start = cmd->argument;
+
+    if (!sdguard_on() || cmd->block_len != SD_BLOCK_SIZE ||
+        SDMMC_DATA_DIR(cmd->flags) != SDMMC_DATA_WRITE ||
+        cmd->command != (cmd->nr_blocks > 1 ? SD_WRITE_MULTIPLE_BLOCK
+                                            : SD_WRITE_BLOCK))
+        return false;
+
+    if (!pass.sector_address)
+    {
+        if (start % SD_BLOCK_SIZE)
+            return false;
+        start /= SD_BLOCK_SIZE;
+    }
+    return pass.end && start >= pass.start && start < pass.end &&
+           (uint32_t)cmd->nr_blocks <= pass.end - start;
+}
+#endif /* HAVE_GUARDED_WRITES */
+
 /*
  * The commands a reader needs. Everything else, all writing, erasing and
  * locking commands among them, is unknown here, and so is any data to the
@@ -407,7 +450,11 @@ static bool esdhc_issue(const struct sdmmc_host_command *cmd)
 {
     const bool app = esdhc.app_command;
 
-    if (!command_only_reads(cmd, app))
+    if (!command_only_reads(cmd, app)
+#ifdef HAVE_GUARDED_WRITES
+        && (app || !command_may_write(cmd))
+#endif
+       )
     {
         esdhc.refused++;
         logf("sd: refused %scmd%d", app ? "a" : "", cmd->command);
@@ -432,6 +479,10 @@ static bool esdhc_issue(const struct sdmmc_host_command *cmd)
     if (SDMMC_DATA_PRESENT(cmd->flags))
     {
         xfer |= XFER_DATA | XFER_READ | XFER_BLOCK_COUNT;
+#ifdef HAVE_GUARDED_WRITES
+        if (SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_WRITE)
+            xfer &= ~XFER_READ;
+#endif
         if (cmd->nr_blocks > 1)
             xfer |= XFER_MULTI;
     }
@@ -498,6 +549,54 @@ static int esdhc_read_data(const struct sdmmc_host_command *cmd)
     return (status & IRQ_DATA_ERRORS) ? data_error(status) : SDMMC_STATUS_OK;
 }
 
+#ifdef HAVE_GUARDED_WRITES
+static int esdhc_write_data(const struct sdmmc_host_command *cmd)
+{
+    const uint8_t *buf = cmd->buffer;
+    struct patience p;
+    uint32_t status;
+
+    for (int block = 0; block < cmd->nr_blocks; block++)
+    {
+        /* PRS_WRITE_READY means that there is room for a whole block */
+        patience_start(&p, LIMIT_WRITE_BUSY);
+        while (!(ESDHC_PRSSTAT & PRS_WRITE_READY))
+        {
+            status = ESDHC_IRQSTAT;
+            if ((status & IRQ_DATA_ERRORS) || !patience_wait(&p, true))
+                return data_error(status);
+        }
+
+        for (int i = 0; i < SD_BLOCK_SIZE; i += 4, buf += 4)
+        {
+            uint32_t word;
+            memcpy(&word, buf, 4);
+            ESDHC_DATPORT = word;
+        }
+
+        if ((block & 7) == 7)
+            yield();
+    }
+
+    /* the answer to the last block, and the end of the time it takes */
+    patience_start(&p, LIMIT_WRITE_BUSY);
+    while (!((status = ESDHC_IRQSTAT) & (IRQ_DATA_DONE | IRQ_DATA_ERRORS)))
+        if (!patience_wait(&p, true))
+            return SDMMC_STATUS_TIMEOUT;
+    if (status & IRQ_DATA_ERRORS)
+        return data_error(status);
+
+    return wait_present(PRS_DAT0_HIGH, PRS_DAT0_HIGH, LIMIT_WRITE_BUSY)
+            ? SDMMC_STATUS_OK : SDMMC_STATUS_TIMEOUT;
+}
+
+bool sdmmc_host_write_settled(void)
+{
+    return esdhc.usable && !esdhc.abort && sd_ypr0n_inserted() &&
+           wait_present(PRS_DAT0_HIGH, PRS_DAT0_HIGH, LIMIT_WRITE_BUSY);
+}
+#endif /* HAVE_GUARDED_WRITES */
+
 static int esdhc_run_command(const struct sdmmc_host_command *cmd,
                              struct sdmmc_host_response *resp)
 {
@@ -554,6 +653,10 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
     if (resp)
         *resp = r;
 
+#ifdef HAVE_GUARDED_WRITES
+    if (data && SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_WRITE)
+        return esdhc_write_data(cmd);
+#endif
     if (data)
         return esdhc_read_data(cmd);
 
@@ -571,7 +674,12 @@ static int esdhc_submit_command(void *controller,
     (void)controller;
 
     if (!esdhc.usable || esdhc.abort || !sd_ypr0n_inserted())
+    {
+        /* Somebody who tries again and again must not keep the storage thread
+         * from hearing that the card is gone */
+        sleep(1);
         return SDMMC_STATUS_ERROR;
+    }
 
     if (SDMMC_DATA_PRESENT(cmd->flags) &&
         (cmd->nr_blocks == 0 || cmd->block_len == 0 ||
@@ -712,10 +820,42 @@ static bool same_card(void)
            (resp.data[0] >> 9 & 0xf) == 4; /* "tran": selected, ready */
 }
 
+#ifdef HAVE_GUARDED_WRITES
+/* Its number as well. A card only tells it while it isn't selected. */
+static bool same_cid(void)
+{
+    struct sdmmc_host_command cmd =
+    {
+        .command = SD_SELECT_CARD, .argument = 0, .flags = SDMMC_RESP_NONE,
+    };
+    struct sdmmc_host_response cid;
+
+    if (esdhc_submit_command(NULL, &cmd, NULL))
+        return false;
+    cmd.command = SD_SEND_CID;
+    cmd.argument = sd_host.cardinfo.rca;
+    cmd.flags = SDMMC_RESP_LONG;
+    if (esdhc_submit_command(NULL, &cmd, &cid) ||
+        memcmp(cid.data, sd_host.cardinfo.cid, sizeof(sd_host.cardinfo.cid)))
+        return false;
+    cmd.command = SD_SELECT_CARD;
+    cmd.flags = SDMMC_RESP_SHORT | SDMMC_RESP_BUSY;
+    return esdhc_submit_command(NULL, &cmd, NULL) == SDMMC_STATUS_OK &&
+           same_card();
+}
+#endif
+
 void sd_ypr0n_resume(void)
 {
     bool same = same_card();
+#ifdef HAVE_GUARDED_WRITES
+    if (same && sdguard_on())
+        same = same_cid();
     mutex_unlock(&sd_host.lock);
+    sdguard_resume(same);
+#else
+    mutex_unlock(&sd_host.lock);
+#endif
     ramlog_printf("sd: %s after sleep", same ? "same card" :
                   sd_ypr0n_inserted() ? "card was changed" : "no card");
     if (same)

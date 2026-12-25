@@ -39,7 +39,7 @@ struct battery_tables_t {
 #define BATTERY_LEVELS_DEFAULT ROCKBOX_DIR"/battery_levels.default"
 #define BATTERY_LEVELS_USER    ROCKBOX_DIR"/battery_levels.cfg"
 
-#define BATTERY_LOG HOME_DIR "/battery_bench.txt"
+#define BATTERY_LOG SAVE_DIR "/battery_bench.txt"
 #define BUF_SIZE 16000
 
 #define EV_EXIT 1337

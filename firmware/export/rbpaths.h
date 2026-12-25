@@ -131,4 +131,11 @@
 #define BOOTDIR ROCKBOX_DIR
 #endif
 
+/* Where logs and the like go: the user's folder, if that can be written */
+#ifdef HAVE_GUARDED_WRITES
+#define SAVE_DIR            ROCKBOX_DIR
+#else
+#define SAVE_DIR            HOME_DIR
+#endif
+
 #endif /* __PATHS_H__ */

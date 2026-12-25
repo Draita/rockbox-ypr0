@@ -32,6 +32,7 @@
 #include "audio.h"
 #include "usb.h"
 #include "powermgmt.h"
+#include "guarded_writes.h"
 #include "backlight.h"
 #include "lcd.h"
 #include "rtc.h"
@@ -1059,6 +1060,10 @@ void shutdown_hw(enum shutdown_type sd_type)
         if (storage_disk_is_active())
             storage_spindown(1);
     }
+
+#ifdef HAVE_GUARDED_WRITES
+    sdguard_pause();
+#endif
 
     audiohw_close();
 

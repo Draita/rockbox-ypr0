@@ -24,6 +24,8 @@
 #include "ascodec-target.h"
 #include "power.h"
 #include "powermgmt.h"
+#include "ata_idle_notify.h"
+#include "guarded_writes.h"
 #ifndef BOOTLOADER
 #include "backlight.h"
 #include "font.h"
@@ -125,8 +127,25 @@ static void battery_tick(void)
     /* So that the message can be seen */
     if (age == BATTERY_LOST - HZ * 2)
         backlight_on();
+#ifdef HAVE_GUARDED_WRITES
+    static bool held;
+
+    if (age == BATTERY_LOST - HZ * 3)
+        storage_idle_soon();
+    if (age < BATTERY_LOST && held)
+    {
+        sdguard_hold(false);            /* it was measured after all */
+        held = false;
+    }
+#endif
     if (age < BATTERY_LOST)
         return;
+#ifdef HAVE_GUARDED_WRITES
+    /* a write which is under way gets some time */
+    held = true;
+    if (sdguard_hold(true) && age < BATTERY_LOST + HZ * 5)
+        return;
+#endif
 
     disable_interrupt(IRQ_FIQ_STATUS);
     gpio_mute(true);

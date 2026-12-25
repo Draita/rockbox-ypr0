@@ -128,7 +128,11 @@ int mask = global_settings.bt_selective_softlock_actions_mask;
 /* The database can't be built or updated here: say so, don't ask */
 static void tagcache_rebuild_with_splash(void)
 {
+#ifdef HAVE_GUARDED_WRITES
+    splash(HZ*2, "The database can't be built on this player");
+#else
     splash(HZ*2, "The card is read-only");
+#endif
 }
 #define tagcache_update_with_splash tagcache_rebuild_with_splash
 #else

@@ -42,6 +42,9 @@ bool bookmark_mrb_load(void);
 int  bookmark_autoload(const char* file);
 bool bookmark_load(const char* file, bool autoload);
 bool bookmark_exists(void);
+#ifdef HAVE_GUARDED_WRITES
+void bookmark_forget(const char *name);
+#endif
 bool bookmark_is_bookmarkable_state(void);
 
 #endif /* __BOOKMARK_H__ */

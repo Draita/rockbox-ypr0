@@ -103,11 +103,11 @@ Example
 #define SCROBBLER_LOG_ERROR (PLUGIN_ERROR)
 
 #if CONFIG_RTC
-#define BASE_FILENAME       HOME_DIR "/.scrobbler.log"
+#define BASE_FILENAME       SAVE_DIR "/.scrobbler.log"
 #define HDR_STR_TIMELESS
 #else /* !CONFIG_RTC */
 #define HDR_STR_TIMELESS    " Timeless"
-#define BASE_FILENAME       HOME_DIR "/.scrobbler-timeless.log"
+#define BASE_FILENAME       SAVE_DIR "/.scrobbler-timeless.log"
 #endif /* CONFIG_RTC */
 
 #define PLAYBACK_LOG "playback"

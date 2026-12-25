@@ -44,9 +44,12 @@
 #define SDMMC_HOST_NUM_SD_CONTROLLERS 1
 #define SDMMC_HOST_WIDE_BUS
 #define SDMMC_HOST_HIGH_SPEED
-/* The SD driver has no write command */
-#ifndef YPR0N_SD_WRITE
+/* The card is only read... */
 #define HAVE_READONLY_STORAGE
+/* ...unless /.rocknative/allow-writes is on it: then that folder and /Playlists
+ * can be written, see sd-guard.c. Otherwise the driver has no write command. */
+#if !defined(YPR0N_SD_READONLY) && !defined(BOOTLOADER)
+#define HAVE_GUARDED_WRITES
 #endif
 
 /** Screen: the same layout as under Linux **/

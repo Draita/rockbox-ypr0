@@ -98,8 +98,17 @@ struct mutex disk_cache_mutex SHAREDBSS_ATTR;
 #define NODE_DCE(node) ((struct disk_cache_entry *)(node))
 
 /* get the cache index from a pointer to a buffer */
+#ifdef HAVE_GUARDED_WRITES
+/* The pointer may be to somewhere in the buffer. As a difference of pointers
+ * to whole buffers, which the compiler takes to be exact, that made a check
+ * against DC_NUM_ENTRIES say no for the last one: what was changed there
+ * was never written. */
+#define DCIDX_FROM_BUF(buf) \
+    (((uintptr_t)(buf) - (uintptr_t)cache_buffer) / DC_CACHE_BUFSIZE)
+#else
 #define DCIDX_FROM_BUF(buf) \
     ((uint8_t (*)[DC_CACHE_BUFSIZE])(buf) - cache_buffer)
+#endif
 
 #define DCIDX_FROM_DCE(dce) \
     ((dce) - cache_entry)

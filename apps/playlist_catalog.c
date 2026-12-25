@@ -77,6 +77,12 @@ static size_t get_directory(char* dirbuf, size_t dirbuf_sz)
         pl_dir = global_settings.playlist_catalog_dir;
     }
 
+#ifdef HAVE_GUARDED_WRITES
+    /* In the root of the card nothing can be made */
+    if (!strcmp(pl_dir, PLAYLIST_CATALOG_DEFAULT_DIR) && !dir_exists(pl_dir))
+        pl_dir = ROCKBOX_DIR "/Playlists";
+#endif
+
     return path_append(dirbuf, pl_dir, PA_SEP_SOFT, dirbuf_sz);
 }
 
@@ -414,7 +420,10 @@ static int remove_extension(char* path)
 bool catalog_pick_new_playlist_name(char *pl_name, size_t buf_size,
                                     const char* curr_pl_name)
 {
-    char bmark_file[MAX_PATH + 7], *p;
+#ifndef HAVE_GUARDED_WRITES
+    char bmark_file[MAX_PATH + 7];
+#endif
+    char *p;
     bool do_save = false;
     while (!do_save && !remove_extension(pl_name) &&
            !kbd_input(pl_name, buf_size - 7, NULL))
@@ -447,9 +456,13 @@ bool catalog_pick_new_playlist_name(char *pl_name, size_t buf_size,
 
             if (do_save) /* delete bookmark file unrelated to new playlist */
             {
+#ifdef HAVE_GUARDED_WRITES
+                bookmark_forget(pl_name);
+#else
                 snprintf(bmark_file, sizeof(bmark_file), "%s.bmark", pl_name);
                 if (file_exists(bmark_file))
                     remove(bmark_file);
+#endif
             }
         }
     }

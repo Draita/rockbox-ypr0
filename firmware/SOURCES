@@ -1341,6 +1341,9 @@ target/arm/imx37/ypr0n/power-ypr0n.c
 target/arm/imx37/ypr0n/powermgmt-ypr0n.c
 target/arm/imx37/ypr0n/ramlog.c
 target/arm/imx37/ypr0n/sd-ypr0n.c
+#ifdef HAVE_GUARDED_WRITES
+target/arm/imx37/ypr0n/sd-guard.c
+#endif
 #ifdef BOOTLOADER
 drivers/audio/as3514.c
 #else

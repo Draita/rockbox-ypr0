@@ -19,6 +19,7 @@
  ****************************************************************************/
 #include "config.h"
 #include "system.h"
+#include "guarded_writes.h"
 #include "kernel.h"
 #include "panic.h"
 #include "imx37.h"
@@ -63,6 +64,9 @@ void wdt_arm(unsigned int seconds)
 
 void system_reboot(void)
 {
+#ifdef HAVE_GUARDED_WRITES
+    sdguard_finish();
+#endif
     disable_interrupt(IRQ_FIQ_STATUS);
     /* The RAM log must be in the RAM itself. It is written uncached, this is
      * for the write buffer. */
@@ -172,6 +176,9 @@ void NORETURN_ATTR USED_ATTR exception_handler(unsigned int num,
     if (again)
         system_reboot();
     again = true;
+#ifdef HAVE_GUARDED_WRITES
+    sdguard_kill();
+#endif
     gpio_mute(true);
     gpio_radio_off();
 

@@ -30,6 +30,7 @@
 #include "power.h"
 #include "system.h"
 #include "logf.h"
+#include "guarded_writes.h"
 #include "rbversion.h"
 #ifdef SAMSUNG_YPR0N
 #include "console-ypr0n.h"
@@ -84,6 +85,10 @@ void panicf( const char *fmt, ...)
 {
 #endif
     va_list ap;
+
+#ifdef HAVE_GUARDED_WRITES
+    sdguard_kill();     /* nothing goes to the card from here on */
+#endif
 
 #if (CONFIG_PLATFORM & PLATFORM_NATIVE)
     /* Disable interrupts */

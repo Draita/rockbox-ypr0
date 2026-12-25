@@ -18,6 +18,7 @@
  *
  ****************************************************************************/
 #include "config.h"
+#include "guarded_writes.h"
 #include "system.h"
 #include "kernel.h"
 #include "power.h"
@@ -50,6 +51,9 @@ void power_off(void)
     asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
     if ((cpsr & 0x1f) != 0x1f)
         system_reboot();
+#ifdef HAVE_GUARDED_WRITES
+    sdguard_finish();
+#endif
 #ifndef BOOTLOADER
     audio_ypr0n_close();        /* mutes first, so that nothing pops */
 #endif

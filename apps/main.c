@@ -507,6 +507,48 @@ static void init(void)
 #include "ascodec-target.h"
 #endif
 
+#ifdef HAVE_GUARDED_WRITES
+#include "guarded_writes.h"
+
+void sdguard_progress(void)
+{
+    static int count;
+    wdt_feed();
+    if (++count % 16 == 0)
+        yield();
+}
+
+void sdguard_stopped(void)
+{
+    /* This can be any thread, the screen belongs to another */
+    button_queue_post(SYS_WRITES_OFF, (intptr_t)sdguard_stop_reason());
+}
+
+/* Saving is for those who ask for it, on a card without any errors */
+static void INIT_ATTR allow_writes(void)
+{
+    if (!file_exists(ROCKBOX_DIR "/allow-writes"))
+        return;
+
+    lcd_clear_display();
+    lcd_puts(0, 1, "Checking the card...");
+    lcd_update();
+
+    const char *why = sdguard_start();
+    if (why)
+    {
+        lcd_clear_display();
+        lcd_puts(0, 1, "Settings can't be saved:");
+        lcd_puts(0, 2, why);
+        lcd_puts(0, 4, "Music plays as usual.");
+        lcd_update();
+        sleep(HZ*4);
+    }
+    else if (!fat_guard_started())
+        sdguard_stop("the card is not what it seemed");
+}
+#endif /* HAVE_GUARDED_WRITES */
+
 static void init(void) INIT_ATTR;
 static void init(void)
 {
@@ -756,6 +798,10 @@ static void init(void)
 
     pcm_init();
     dsp_init();
+
+#ifdef HAVE_GUARDED_WRITES
+    allow_writes();
+#endif
 
     CHART(">settings_load");
     settings_load();

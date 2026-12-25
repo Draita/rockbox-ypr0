@@ -32,6 +32,7 @@
 #include "backlight-target.h"
 #include "button.h"
 #include "gpio-imx37.h"
+#include "guarded_writes.h"
 #include "pcm-ypr0n.h"
 #include "pcm_mixer.h"
 #include "power.h"
@@ -103,7 +104,13 @@ enum suspend_result system_suspend(const char *mode)
     mixer_reset();
     backlight_on_ignore(true, 0);
 
-    if (wait_released())
+    if (!wait_released())
+        ;
+#ifdef HAVE_GUARDED_WRITES
+    else if (!sdguard_pause())
+        result = SUSPEND_CARD_BUSY;
+#endif
+    else
     {
         sd_ypr0n_suspend();
         battery = SLEEP_BATTERY_GOOD;

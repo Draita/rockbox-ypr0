@@ -78,6 +78,10 @@
 #define SYS_CODEC_REFUSED         MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 7)
 #endif
 
+#ifdef HAVE_GUARDED_WRITES
+#define SYS_WRITES_OFF            MAKE_SYS_EVENT(SYS_EVENT_CLS_FILESYS, 2)
+#endif
+
 #define IS_SYSEVENT(ev)           ((ev & SYS_EVENT) == SYS_EVENT)
 
 #define MAX_NUM_QUEUES 32

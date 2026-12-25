@@ -20,8 +20,10 @@ brings back the normal system.
    the bit cleared (0xC002591C); clock off (0xC0023E90), then the bit set
    (0xC0025944). Only `ccm_ipu_handshake()` writes CCDR, and it can't change
    another bit.
-4. SD card: read only. The write path does not exist unless built with
-   `-DYPR0N_SD_WRITE`, which is off by default.
+4. SD card: read only, unless `/.rocknative/allow-writes` is on the card at the
+   start. Without it no write command is sent. The write path is not in the
+   test program, and a build with `-DYPR0N_SD_READONLY` has none at all. See
+   "Writing to the card".
 5. The hardware watchdog (WDOG1, 0xC3F98000) is armed by the loader and fed
    only by the main loop. A hang resets the player.
 6. Start only without external power and with at least 40% battery.
@@ -222,3 +224,68 @@ exactly what the hosted build writes (`as3514.c`, `audiohw_set_monitor()` and
 
 Recording (radio, microphone) is left out. It would need the codec's ADC, the
 receiving side of SSI2 with its own SDMA channel, and card writes.
+
+## Writing to the card
+Only if the file `/.rocknative/allow-writes` is there at the start. Otherwise no
+write command is sent. The test program can't write, nor can a build with
+`-DYPR0N_SD_READONLY`.
+
+What may change: files and folders in `/.rocknative`, and in `/Playlists` if
+that exists. These two folders themselves can't be removed or renamed.
+
+Four layers, each of which refuses on its own:
+1. `file.c`, `dir.c`: the path (`path_is_writable_internal()`). `EROFS` for
+   everything elsewhere.
+2. `sd-guard.c`: the sector. At the start it reads both FATs and all folders,
+   and keeps for each cluster whether it is used and whether it is ours. File
+   data only goes to clusters which are ours or free; FAT and folder sectors
+   are compared with the card, and only entries which are ours may change.
+   Partition table, boot sector, root folder and all else are refused.
+3. `sdmmc_host.c`: writes only come from the guard.
+4. `sd-ypr0n.c`: the command filter. CMD24 and CMD25 pass, erase, lock, CSD,
+   CID and write protect commands never do.
+
+Each write: status, CRC, busy with a time limit, CMD13. FAT and folder sectors
+are read back. At most three tries, then writing is off until the next start,
+with one message. Panic and exceptions switch it off first.
+
+It stays read only, with a message, if: not FAT32, the dirty or error flag is
+set, the FATs differ in more than one sector, the folders have a mistake, the
+card is write protected, or less than 2 MB is free. Also when it gets full
+while in use.
+
+Power loss: after each sector the card must be in order. `cache_barrier()` in
+`fat.c` puts out what something else depends on; what is dirty at the same time
+may be written in any order. A file which is written again keeps its old
+contents until it is closed, so there is the old or the new one. What waits to
+be saved goes out within about 5 seconds.
+
+What remains after a cut: lost clusters and parts of long names, which do no
+harm and which a disk check on a computer clears. One FAT sector which differs
+from its copy, and one file with two names, are put right at the next start.
+When a file is renamed over another one whose entry is in another sector, a cut
+in between keeps the old one and loses the new one.
+
+What the guard can't see: whether data goes to the right one of our own files,
+and whether a cluster that is freed is still used elsewhere in our folders. A
+sector which the card itself wrote by half, or lost from its own cache, can
+only be noticed at the next start.
+
+Before sleep, power off and restart (`sdguard_pause()`, `sdguard_finish()`):
+- Sleep: what waits is saved, and nobody may have a file open for writing. If
+  that takes more than 5 s the player doesn't sleep and says so. Then no write
+  starts until it is awake again. A battery that gets low asleep finds
+  everything saved.
+- Awake again, before the first write: the card must answer at its old address
+  in the old state (it lost neither power nor contact), its CID must be the one
+  the guard checked, and the partition table, boot sector, FSInfo, and all FAT
+  and first folder sectors with our own clusters must have the same checksum as
+  before. Otherwise writing is off until the next start.
+- Power off: the same as for sleep, but without a refusal. A forced power off or
+  a restart waits at most 5 s for the sector being written.
+- The restart when the battery can't be measured comes from the timer interrupt:
+  what waits is saved 3 s before, a write that is under way gets up to 5 s more.
+- Panic, exceptions and a restart from an interrupt can't wait. They leave what
+  a power cut leaves.
+
+Not saved: the database (it can't be built on this player).
