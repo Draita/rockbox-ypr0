@@ -6,7 +6,10 @@
 #                     \/            \/     \/    \/            \/
 #
 # The core is C and C++ with its own headers and the system's libc, so it does
-# not see Rockbox's include paths. Only rockbox.c is an ordinary plugin file.
+# not see Rockbox's include paths. Only rockbox.c and native.c are ordinary
+# plugin files. Without an operating system native.c is the libc, the cache for
+# translated code is part of the plugin, and the toolchain only has to have the
+# headers of a libc.
 
 GPSP_SRCDIR := $(APPSDIR)/plugins/gpsp
 GPSP_OBJDIR := $(BUILDDIR)/apps/plugins/gpsp
@@ -28,15 +31,24 @@ GPSP_OBJ := $(GPSP_OBJDIR)/rockbox.o \
         bios_data.o arm/arm_stub.o)
 OTHER_SRC += $(GPSP_SRCDIR)/rockbox.c
 
+ifeq ($(MODELNAME),samsungypr0n)
+GPSP_OBJ += $(GPSP_OBJDIR)/native.o
+OTHER_SRC += $(GPSP_SRCDIR)/native.c
+GPSP_LIB := $(TLSFLIB)
+GPSP_PLATFORM := -DROCKBOX_NATIVE -fno-pic
+else
+GPSP_PLATFORM := -DMMAP_JIT_CACHE
+endif
+
 GPSP_FLAGS := $(filter -m%,$(GCCOPTS)) -marm -O2 -fomit-frame-pointer -ffast-math \
     -fno-strict-aliasing -fvisibility=hidden -fno-stack-protector \
     -fno-asynchronous-unwind-tables -w -U_FORTIFY_SOURCE -D_GNU_SOURCE \
-    -DARM_ARCH -DARM11 -DHAVE_DYNAREC -DMMAP_JIT_CACHE -DSMALL_TRANSLATION_CACHE \
+    -DARM_ARCH -DARM11 -DHAVE_DYNAREC $(GPSP_PLATFORM) -DSMALL_TRANSLATION_CACHE \
     -DINLINE=inline -DFRONTEND_SUPPORTS_RGB565 -D__LIBRETRO__ \
     -I$(GPSP_CORE) -I$(GPSP_CORE)/libretro \
     -I$(GPSP_CORE)/libretro/libretro-common/include
 
-$(GPSP_OBJDIR)/gpsp.rock: $(GPSP_OBJ)
+$(GPSP_OBJDIR)/gpsp.rock: $(GPSP_OBJ) $(GPSP_LIB)
 
 $(GPSP_OBJDIR)/core/%.o: $(GPSP_CORE)/%.c
 	$(SILENT)mkdir -p $(dir $@)

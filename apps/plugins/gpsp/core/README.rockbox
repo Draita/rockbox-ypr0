@@ -3,3 +3,5 @@ Commit b512f784e8404a5c917e1012ce0970d6e55ab68e, GPL version 2 (see COPYING).
 
 Only the files needed for ARM are included. Changed for Rockbox: gba_memory.c
 takes its ROM memory from gpsp_rom_block() in ../rockbox.c instead of malloc().
+With ROCKBOX_NATIVE (no operating system) the cache for translated code is in
+.bss (arm/arm_stub.S), and cpu_threaded.c calls gpsp_cache_sync() in ../native.c.
