@@ -28,6 +28,7 @@
 #include "rb_namespace.h"
 #include "string-extra.h"
 #include "rbunicode.h"
+#include "guarded_writes.h"
 
 /* Define LOGF_ENABLE to enable logf output in this file */
 //#define LOGF_ENABLE
@@ -443,6 +444,10 @@ static NO_INLINE int open_path_component(struct pathwalk *walkp,
 
     /* children inherit the prefix coloring from the parent */
     compp->attr = parentp->attr & ATTR_PREFIX;
+#ifdef HAVE_GUARDED_WRITES
+    if (parentp->attr & (ATTR_WRITEROOT | ATTR_WRITABLE))
+        compp->attr |= ATTR_WRITABLE;
+#endif
 
     /* most of the next would be abstracted elsewhere if doing other
        filesystems */
@@ -484,6 +489,13 @@ static NO_INLINE int open_path_component(struct pathwalk *walkp,
 
     walkp->filesize = dir_fatent.filesize;
     compp->attr    |= dir_fatent.attr;
+
+#ifdef HAVE_GUARDED_WRITES
+    if ((dir_fatent.attr & ATTR_DIRECTORY) &&
+        IF_MV_VOL(compp->info.fatfile.volume) == SDGUARD_VOLUME &&
+        sdguard_is_root(dir_fatent.firstcluster))
+        compp->attr |= ATTR_WRITEROOT;
+#endif
 
     if (callflags & FF_CHECKPREFIX)
         walk_check_prefix(walkp, compp);
@@ -753,6 +765,19 @@ int test_stream_exists_internal(const char *path, unsigned int callflags)
     struct filestr_base stream;
     return open_stream_internal(path, callflags | FF_PROBE, &stream, NULL);
 }
+
+#ifdef HAVE_GUARDED_WRITES
+bool path_is_writable_internal(const char *path)
+{
+    struct filestr_base stream;
+    struct path_component_info compinfo;
+
+    return sdguard_on() &&
+           open_stream_internal(path, FF_ANYTYPE | FF_PROBE, &stream,
+                                &compinfo) >= 0 &&
+           (compinfo.attr & ATTR_WRITABLE);
+}
+#endif
 
 /* one-time init at startup */
 void filesystem_init(void)
