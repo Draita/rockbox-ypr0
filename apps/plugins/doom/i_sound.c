@@ -57,6 +57,11 @@
 
 static unsigned short samplerate;
 
+/* The samples of the game are 11 kHz ones. Mix them at about that rate and
+ * scale the result up: it sounds the same as mixing at 44 kHz, for which the
+ * interrupt that asks for more sound may not have the time. */
+static int mix_shift;
+
 // The global mixing buffer.
 //  Basically, samples from all active internal channels
 //  are modifed and added, and stored in the buffer
@@ -202,9 +207,9 @@ static void updateSoundParams(int handle, int volume, int seperation, int pitch)
    // Patched to shift left *then* divide, to minimize roundoff errors
    // as well as to use SAMPLERATE as defined above, not to assume 11025 Hz
    if (pitched_sounds)
-      channelinfo[slot].step = step + (((channelinfo[slot].samplerate<<16)/samplerate)-65536);
+      channelinfo[slot].step = step + (((channelinfo[slot].samplerate<<16)/(samplerate>>mix_shift))-65536);
    else
-      channelinfo[slot].step = ((channelinfo[slot].samplerate<<16)/samplerate);
+      channelinfo[slot].step = ((channelinfo[slot].samplerate<<16)/(samplerate>>mix_shift));
 
    // Separation, that is, orientation/stereo.
    //  range is: 1 - 256
@@ -359,6 +364,31 @@ int I_SoundIsPlaying(int handle)
 // This function currently supports only 16bit.
 //
 
+/* Scale the first part of the mixbuffer up to all of it, from the back */
+static void I_ScaleSound(void)
+{
+   static int last_l, last_r;
+   const int frames = SAMPLECOUNT>>mix_shift;
+   const int end_l = mixbuffer[2*frames - 2], end_r = mixbuffer[2*frames - 1];
+   signed short *out = mixbuffer + MIXBUFFERSIZE;
+
+   for (int i = frames - 1; i >= 0; i--)
+   {
+      int l = mixbuffer[2*i], r = mixbuffer[2*i + 1];
+      const int dl = l - (i ? mixbuffer[2*i - 2] : last_l);
+      const int dr = r - (i ? mixbuffer[2*i - 1] : last_r);
+
+      for (int j = 0; j < 1 << mix_shift; j++)
+      {
+         *--out = r - (dr*j >> mix_shift);
+         *--out = l - (dl*j >> mix_shift);
+      }
+   }
+
+   last_l = end_l;
+   last_r = end_r;
+}
+
 void I_UpdateSound( void )
 {
    // Mix current sound data.
@@ -385,11 +415,10 @@ void I_UpdateSound( void )
 
    // Determine end, for left channel only
    //  (right channel is implicit).
-   leftend = mixbuffer + SAMPLECOUNT*step;
+   leftend = mixbuffer + (SAMPLECOUNT>>mix_shift)*step;
 
    // Mix sounds into the mixing buffer.
-   // Loop over step*SAMPLECOUNT,
-   //  that is 512 values for two channels.
+   // Loop over step*SAMPLECOUNT>>mix_shift.
    while (leftout != leftend)
    {
       // Reset left/right value.
@@ -441,6 +470,9 @@ void I_UpdateSound( void )
       leftout += step;
       rightout += step;
    }
+
+   if (mix_shift)
+      I_ScaleSound();
 }
 
 //
@@ -498,6 +530,7 @@ void I_InitSound()
        samplerate = SAMPR_44;
    else
        samplerate = caps->samprs[i];
+   mix_shift = samplerate >= SAMPR_44 ? 2 : 0;
 
    // Initialize external data (all sounds) at start, keep static.
    printf( "I_InitSound: ");

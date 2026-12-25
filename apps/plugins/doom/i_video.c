@@ -114,6 +114,7 @@
 #include "doomdef.h"
 
 #include "rockmacros.h"
+#include "lib/helper.h"
 
 #ifndef HAVE_LCD_COLOR
 #include "lib/grey.h"
@@ -789,6 +790,9 @@ static inline void getkey()
        D_PostEvent(&event);
    }
 #endif
+#endif
+#ifndef DOOMBUTTON_SCROLLWHEEL
+   handle_system_events();
 #endif
    newbuttonstate = rb->button_status();
 #ifdef DOOMBUTTON_SCROLLWHEEL

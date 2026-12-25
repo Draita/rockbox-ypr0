@@ -1571,6 +1571,12 @@ void G_DoLoadGame(void)
 
    gameaction = ga_nothing;
 
+   if (fileexists(name)) // an empty slot
+   {
+      doom_printf("There is no saved game here");
+      return;
+   }
+
    M_ReadFile(name, &savebuffer);
    save_p = savebuffer + SAVESTRINGSIZE;
 
