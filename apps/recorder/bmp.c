@@ -674,6 +674,13 @@ int read_bmp_fd(int fd,
     src_dim.height = bmp_height;
 
     depth = letoh16(bmph.bit_count);
+    /* read_part_line() has room for at most 32 bits per pixel, and never
+     * ends with a depth it doesn't know */
+    if (depth != 1 && depth != 4 && depth != 8 && depth != 16 &&
+        depth != 24 && depth != 32) {
+        DEBUGF("read_bmp_fd: bad depth %d\n", depth);
+        return -5;
+    }
     /* 4-byte boundary aligned */
     read_width = ((src_dim.width * (depth == 15 ? 16 : depth) + 7) >> 3);
     padded_width = (read_width + 3) & ~3;
