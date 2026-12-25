@@ -90,7 +90,7 @@ static struct configdata config[] =
 };
 int spcf_read_conf_file(const char *filename)
 {
-    settings.volume = 10;
+    settings.volume = 1; /* the loudest */
     settings.showfps=1;
     settings.keymap[0]='2';
     settings.keymap[1]='w';
@@ -99,7 +99,7 @@ int spcf_read_conf_file(const char *filename)
     settings.keymap[4]='z';
     settings.kempston = 1 ;
     settings.invert_colors=0;
-    settings.sound = 0;
+    settings.sound = 1;
     settings.frameskip = 0;
 
 
