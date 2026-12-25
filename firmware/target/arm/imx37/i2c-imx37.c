@@ -50,7 +50,37 @@
 /* A byte takes 0.1 ms, a slow chip may hold the clock a while */
 #define TIMEOUT_US  5000
 
-static struct mutex i2c_mtx;
+struct i2c_bus
+{
+    unsigned int base;
+    int gate;
+    struct mutex mtx;
+    /* The lines as GPIO, and the pads for both uses */
+    int port, scl, sda;
+    uint32_t scl_pad, sda_pad;
+    int gpio_mode, i2c_mode, pad_ctl;
+    int scl_input;          /* input select register, data has the next one */
+};
+
+/* Pads as Linux's gpio_i2c_active(1), kernel 0xc002767c */
+static struct i2c_bus pmu_bus =
+{
+    .base = I2C2_BASE_ADDR, .gate = CG_I2C2, .port = 1, .scl = 0, .sda = 1,
+    .scl_pad = PAD_GPIO1_0, .sda_pad = PAD_GPIO1_1,
+    .gpio_mode = IOMUX_ALT0 | IOMUX_SION, .i2c_mode = IOMUX_ALT2 | IOMUX_SION,
+    .pad_ctl = 0x1ec, .scl_input = 48,
+};
+
+#if CONFIG_TUNER
+/* gpio_i2c_active(0), kernel 0xc00275dc. MBoot uses the lines as GPIO too. */
+static struct i2c_bus radio_bus =
+{
+    .base = I2C1_BASE_ADDR, .gate = CG_I2C1, .port = 2, .scl = 12, .sda = 13,
+    .scl_pad = PAD_I2C1_CLK, .sda_pad = PAD_I2C1_DAT,
+    .gpio_mode = IOMUX_ALT4, .i2c_mode = IOMUX_ALT0,
+    .pad_ctl = 0xa8, .scl_input = 46,
+};
+#endif
 
 /* Divider for IFDR, the first that is not too fast (BSP, i2c_clk_table) */
 static int clock_setting(void)
@@ -75,13 +105,10 @@ static int clock_setting(void)
     return 0x1f; /* the slowest */
 }
 
-/* Lines of the power chip's bus: pulled low, or released */
-#define SCL     0   /* GPIO1_0 */
-#define SDA     1   /* GPIO1_1 */
-
-static void line(int pin, bool high)
+/* A line is pulled low, or released */
+static void line(int port, int pin, bool high)
 {
-    gpio_dir(1, pin, !high);
+    gpio_dir(port, pin, !high);
     udelay(5);
 }
 
@@ -89,53 +116,57 @@ static void line(int pin, bool high)
  * holding the data line low. Clock it only until it lets go: further clocks
  * could complete a byte, which the chip would take as the next register's
  * value. The stop condition then drops what it had of that byte. */
-static void free_pmu_bus(void)
+static void free_bus(const struct i2c_bus *bus)
 {
+    const int port = bus->port, scl = bus->scl, sda = bus->sda;
+
     /* Released before the pads change over, so that nothing is ever driven
      * by accident */
-    gpio_dir(1, SCL, false);
-    gpio_dir(1, SDA, false);
-    gpio_write(1, SCL, false);
-    gpio_write(1, SDA, false);
-    iomux_set(PAD_GPIO1_0, IOMUX_ALT0 | IOMUX_SION, IOMUX_KEEP);
-    iomux_set(PAD_GPIO1_1, IOMUX_ALT0 | IOMUX_SION, IOMUX_KEEP);
+    gpio_dir(port, scl, false);
+    gpio_dir(port, sda, false);
+    gpio_write(port, scl, false);
+    gpio_write(port, sda, false);
+    iomux_set(bus->scl_pad, bus->gpio_mode, IOMUX_KEEP);
+    iomux_set(bus->sda_pad, bus->gpio_mode, IOMUX_KEEP);
     udelay(20);
 
-    if (gpio_read(1, SDA))
+    if (gpio_read(port, sda))
         return;
 
     int clocks = 0;
-    while (!gpio_read(1, SDA) && clocks < 9)
+    while (!gpio_read(port, sda) && clocks < 9)
     {
-        line(SCL, false);
-        line(SCL, true);
+        line(port, scl, false);
+        line(port, scl, true);
         clocks++;
     }
 
-    line(SCL, false);
-    line(SDA, false);
-    line(SCL, true);
-    line(SDA, true);
+    line(port, scl, false);
+    line(port, sda, false);
+    line(port, scl, true);
+    line(port, sda, true);
     ramlog_printf("I2C: data line was held low, %s after %d clocks",
-                  gpio_read(1, SDA) ? "free" : "still low", clocks);
+                  gpio_read(port, sda) ? "free" : "still low", clocks);
+}
+
+static void bus_init(const struct i2c_bus *bus)
+{
+    /* Off, so that the module lets go of the lines as well */
+    ccm_gate(bus->gate, true);
+    I2C_REG(bus->base, I2CR) = 0;
+    ccm_gate(bus->gate, false);
+    free_bus(bus);
+
+    iomux_set_input(bus->scl_input, 1);
+    iomux_set(bus->scl_pad, bus->i2c_mode, bus->pad_ctl);
+    iomux_set_input(bus->scl_input + 1, 1);
+    iomux_set(bus->sda_pad, bus->i2c_mode, bus->pad_ctl);
 }
 
 void i2c_init(void)
 {
-    mutex_init(&i2c_mtx);
-
-    /* Off, so that the module lets go of the lines as well */
-    ccm_gate(CG_I2C2, true);
-    I2C_REG(I2C2_BASE_ADDR, I2CR) = 0;
-    ccm_gate(CG_I2C2, false);
-    free_pmu_bus();
-
-    /* Pins as Linux's gpio_i2c_active(1), kernel 0xc002767c. The radio's bus
-     * is left alone. */
-    iomux_set_input(48, 1);
-    iomux_set(PAD_GPIO1_0, IOMUX_ALT2 | IOMUX_SION, 0x1ec);
-    iomux_set_input(49, 1);
-    iomux_set(PAD_GPIO1_1, IOMUX_ALT2 | IOMUX_SION, 0x1ec);
+    mutex_init(&pmu_bus.mtx);
+    bus_init(&pmu_bus);
 }
 
 /* Wait until a bit of I2SR is set or clear */
@@ -217,15 +248,18 @@ static int receive(unsigned int base, uint8_t *buf, int n)
     return 0;
 }
 
-static int transfer(int addr, int reg, const uint8_t *out, uint8_t *in, int n)
+/* Writes nout bytes, then reads nin. Either may be 0. */
+static int transfer(struct i2c_bus *bus, int addr, const uint8_t *out,
+                    int nout, uint8_t *in, int nin)
 {
-    const unsigned int base = I2C2_BASE_ADDR;
+    const unsigned int base = bus->base;
+    int rc = 0;
 
-    if (n < 1)
+    if (nout < 0 || nin < 0 || nout + nin < 1)
         return I2C_E_LENGTH;
 
-    mutex_lock(&i2c_mtx);
-    ccm_gate(CG_I2C2, true);
+    mutex_lock(&bus->mtx);
+    ccm_gate(bus->gate, true);
 
     I2C_REG(base, IFDR) = clock_setting();
     I2C_REG(base, I2SR) = 0;
@@ -233,36 +267,64 @@ static int transfer(int addr, int reg, const uint8_t *out, uint8_t *in, int n)
     I2C_REG(base, I2CR) = I2CR_IEN;
     I2C_REG(base, I2CR) = I2CR_IEN | I2CR_IIEN;
 
-    int rc = start(base, addr, false);
-    if (rc == 0)
-        rc = send_byte(base, reg);
-    if (out)
-        for (int i = 0; rc == 0 && i < n; i++)
+    if (nout > 0)
+    {
+        rc = start(base, addr, false);
+        for (int i = 0; rc == 0 && i < nout; i++)
             rc = send_byte(base, out[i]);
-    stop(base);
+        stop(base);
+    }
 
     /* Not a repeated start: Samsung's code uses a stop here as well */
-    if (in && rc == 0)
+    if (nin > 0 && rc == 0)
     {
         rc = start(base, addr, true);
         if (rc == 0)
-            rc = receive(base, in, n);
+            rc = receive(base, in, nin);
         stop(base);
     }
 
     I2C_REG(base, I2CR) = 0;
-    ccm_gate(CG_I2C2, false);
-    mutex_unlock(&i2c_mtx);
+    ccm_gate(bus->gate, false);
+    mutex_unlock(&bus->mtx);
 
     return rc;
 }
 
 int i2c_read_pmu(int reg, uint8_t *buf, int n)
 {
-    return transfer(PMU_I2C_ADDR, reg, NULL, buf, n);
+    uint8_t out = reg;
+    return n < 1 ? I2C_E_LENGTH :
+                   transfer(&pmu_bus, PMU_I2C_ADDR, &out, 1, buf, n);
 }
 
 int i2c_write_pmu(int reg, uint8_t value)
 {
-    return transfer(PMU_I2C_ADDR, reg, &value, NULL, 1);
+    uint8_t out[] = { reg, value };
+    return transfer(&pmu_bus, PMU_I2C_ADDR, out, sizeof (out), NULL, 0);
 }
+
+#if CONFIG_TUNER
+void i2c_radio_init(void)
+{
+    mutex_init(&radio_bus.mtx);
+    bus_init(&radio_bus);
+}
+
+void i2c_radio_free(void)
+{
+    mutex_lock(&radio_bus.mtx);
+    bus_init(&radio_bus);
+    mutex_unlock(&radio_bus.mtx);
+}
+
+int i2c_radio_read(uint8_t *buf, int n)
+{
+    return transfer(&radio_bus, RADIO_I2C_ADDR, NULL, 0, buf, n);
+}
+
+int i2c_radio_write(const uint8_t *buf, int n)
+{
+    return transfer(&radio_bus, RADIO_I2C_ADDR, buf, n, NULL, 0);
+}
+#endif
