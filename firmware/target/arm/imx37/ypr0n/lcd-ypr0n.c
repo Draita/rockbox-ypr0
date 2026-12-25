@@ -154,9 +154,17 @@ void lcd_update(void)
 #ifdef BOOTLOADER
 /** Stage 2 of the test program **/
 
-/* Eight colour bars in a black border, with a white line of 1 pixel along the
- * very edge: a missing side means that the picture is shifted */
-static void draw_test_picture(void)
+/* The questions are asked in the picture that Linux left, for as long as that
+ * runs: it is known to be readable. Only the last test stops it. */
+
+static void *linux_text;        /* that picture, NULL = there is none */
+static uint32_t linux_frame;    /* the same as a physical address */
+
+/* Top left a large number, 1 pixel of white along the very edge, and below:
+ * - bars: other colours = order of the bytes
+ * - ramps from dark to bright: steps or jumps = bits on the wrong pins
+ * - lines and dots of 1 pixel: coloured or moving = pixel clock */
+static void draw_test_picture(int number, const char *name)
 {
     static const uint8_t bars[8][3] = /* blue, green, red */
     {
@@ -164,53 +172,89 @@ static void draw_test_picture(void)
         { 255, 0, 255 }, { 0, 0, 255 }, { 255, 0, 0 }, { 64, 64, 64 },
     };
     uint8_t *p = (uint8_t *)FRAME;
+    char text[2] = { '0' + number, 0 };
+
+    memset(p, 0, FRAME_BYTES);
+    con_init(p, FRAME_STRIDE, 24);
+    con_big(12, 12, 8, text);
+    con_big(72, 20, 2, "Good? Press");
+    con_big(72, 40, 2, "the middle");
+    con_big(72, 60, 2, "button");
+    con_status(12, "  Test %s", name);
+    con_status(14, "  White line on all four sides?");
+    con_status(15, "  Bars from the left: white, yellow,");
+    con_status(16, "  light blue, green, pink, red,");
+    con_status(17, "  blue, grey");
+    con_status(18, "  Not good: any other button");
 
     for (int y = 0; y < LCD_HEIGHT; y++)
     {
         for (int x = 0; x < LCD_WIDTH; x++, p += 3)
         {
-            bool edge = x == 0 || y == 0 || x == LCD_WIDTH - 1 ||
-                        y == LCD_HEIGHT - 1;
-            bool bar = x >= 8 && x < LCD_WIDTH - 8 && y >= 160 && y < 304;
+            int column = x - 8;
 
-            for (int c = 0; c < 3; c++)
-                p[c] = edge ? 255 : bar ? bars[(x - 8) / 28][c] : 0;
+            if (x == 0 || y == 0 || x == LCD_WIDTH - 1 || y == LCD_HEIGHT - 1)
+                p[0] = p[1] = p[2] = 255;
+            else if (column < 0 || column >= 224 || y < 160 || y >= 304)
+                continue;
+            else if (y < 224)
+                memcpy(p, bars[column / 28], 3);
+            else if (y < 272) /* blue, green, red, all three */
+            {
+                int row = (y - 224) / 12;
+                for (int c = 0; c < 3; c++)
+                    p[c] = row == c || row == 3 ? column * 255 / 223 : 0;
+            }
+            else if (y >= 280) /* columns, lines, dots */
+                p[0] = p[1] = p[2] = (column < 72 ? x : column < 148 ? y :
+                                      x + y) & 1 ? 255 : 0;
         }
     }
 }
 
-static void draw_text(const char *name)
+/* Back to the text in Linux's picture */
+static void text_begin(void)
 {
-    con_init((void *)FRAME, FRAME_STRIDE, 24);
-    draw_test_picture();
-    con_status(3, " Screen test %s", name);
-    con_status(5, " White line on all four sides?");
-    con_status(6, " Bars from the left: white, yellow,");
-    con_status(7, " light blue, green, pink, red,");
-    con_status(8, " blue, grey");
-    con_status(10, " All right: press the middle button.");
-    con_status(11, " Not right: Power, or wait 10 s.");
-    /* The text's background may have covered the line */
-    for (int y = 0; y < LCD_HEIGHT; y++)
-    {
-        memset((uint8_t *)FRAME + y * FRAME_STRIDE, 255, 3);
-        memset((uint8_t *)FRAME + (y + 1) * FRAME_STRIDE - 3, 255, 3);
-    }
+    con_init(linux_text, FRAME_STRIDE, 24);
+    con_clear();
+}
+
+/* Before each test, as long as there is a screen to say it on */
+static void announce(int number, const char *what)
+{
+    if (!linux_text)
+        return;
+    con_printf("\nNext: picture %d, %s.\n"
+               "It has a large %d. Look at it, then:\n"
+               "  good = middle button\n"
+               "  not good = any other button\n"
+               "It goes on by itself after 30 s.\n\n"
+               "Press the middle button to see it.\n",
+               number, what, number);
+    stage_wait_button(60 * HZ);
 }
 
 /* Returns whether somebody confirmed the picture */
 static bool ask(const char *name)
 {
-    int button = stage_wait_button(10 * HZ);
-    bool good = button != BUTTON_NONE && !(button & BUTTON_POWER);
+    int button = stage_wait_button(30 * HZ);
 
-    ramlog_printf("screen %s: started, %s", name,
-                  good ? "confirmed with a key" :
-                  button ? "rejected with Power" : "nobody confirmed");
-    return good;
+    ramlog_printf("screen %s: %s (button %x)", name,
+                  button == BUTTON_SELECT ? "confirmed" :
+                  button ? "rejected" : "no answer", button);
+    return button == BUTTON_SELECT;
 }
 
-static void log_ipu(void)
+/* Once more, now that the text is readable again */
+static bool ask_again(const char *name)
+{
+    con_printf("Was picture %s good?\n"
+               "  yes = middle button\n"
+               "  no, or not seen = any other button\n", name);
+    return ask(name);
+}
+
+static void log_sent(void)
 {
     uint32_t errors;
     int frames = ipu_count_frames(500, &errors);
@@ -220,12 +264,82 @@ static void log_ipu(void)
                   (unsigned long)errors);
 }
 
+/* C: the IPU as Linux left it, with our frame. Nothing goes to the panel. */
+static bool test_linux(void)
+{
+    static const char name[] = "1 (C, Linux's setup)";
+
+    announce(1, "Linux's own setup");
+    draw_test_picture(1, name);
+    if (!ipu_take_over(FRAME, linux_frame))
+    {
+        ramlog_printf("screen %s: not possible", name);
+        ipu_log("C failed");
+        text_begin();
+        con_printf("Picture 1 is not possible, skipped.\n");
+        return false;
+    }
+    ipu_log("C");
+    log_sent();
+    bool good = ask(name);
+
+    bool back = ipu_take_over(linux_frame, FRAME);
+    ramlog_printf("screen: Linux's frame %s", back ? "back" : "NOT back");
+    text_begin();
+    return good || ask_again(name);
+}
+
+/* A: over SPI, while the IPU goes on unseen. The panel is then set up for the
+ * IPU again, which shows that the panel's half of B is right. */
+static bool test_spi(void)
+{
+    static const char name[] = "2 (A, SPI)";
+
+    announce(2, "sent over SPI");
+    draw_test_picture(2, name);
+    bool good = false, sent = start_spi();
+    if (sent)
+        good = ask(name);
+    else
+        ramlog_printf("screen %s: SPI timed out", name);
+
+    if (linux_text)
+    {
+        text_begin();
+        bool back = panel_setup(true) && panel_display_on();
+        ramlog_printf("screen: panel to the IPU again: %s",
+                      back ? "sent" : "SPI timed out");
+        con_printf("This is Linux's picture again.\n");
+        if (sent && !good)
+            good = ask_again(name);
+    }
+    return good;
+}
+
+/* B: everything ourselves, what Rockbox uses. Linux's picture ends here. */
+static bool test_ipu(void)
+{
+    static const char name[] = "3 (B, own IPU setup)";
+
+    announce(3, "our own setup");
+    draw_test_picture(3, name);
+    if (!start_ipu())
+    {
+        ramlog_printf("screen %s: failed", name);
+        ipu_log("B failed");
+        return false;
+    }
+    ipu_log("B");
+    log_sent();
+    ramlog_printf("frame: %08lx %08lx, bar %08lx", (unsigned long)REG32(FRAME),
+                  (unsigned long)REG32(FRAME + FRAME_STRIDE),
+                  (unsigned long)REG32(FRAME + 170 * FRAME_STRIDE + 60));
+    return ask(name);
+}
+
 int stage_screen(void)
 {
-    static const char linux_name[] = "C, Linux's setup";
-    static const char spi_name[] = "A, SPI";
-    static const char ipu_name[] = "B, own IPU setup";
-    int passed = 0, wanted = 3;
+    const struct loader_info *info = loader_info_get();
 
     ramlog_printf("ccm: CBCDR2-6 %08lx %08lx %08lx %08lx %08lx CAMR %08lx "
                   "CDCR %08lx",
@@ -236,49 +350,40 @@ int stage_screen(void)
                   (unsigned long)REG32(CCM_BASE_ADDR + 0x28),
                   (unsigned long)REG32(CCM_BASE_ADDR + 0x30),
                   (unsigned long)REG32(CCM_BASE_ADDR + 0x6c));
+    ipu_log("Linux");
 
-    /* C goes first: it needs what Linux left, and that is gone after B. It
-     * is also the only one that sends nothing to the panel. */
-    draw_text(linux_name);
-    if (start_linux())
+    /* Only the format that our own frame has too */
+    if (con_buffer() && info && info->fb_bpp == 24 &&
+        info->fb_stride == FRAME_STRIDE && (info->flags & LOADER_FLAG_FB_BGR))
     {
-        log_ipu();
-        passed += ask(linux_name);
-    }
-    else
-    {
-        /* Nothing wrong: Rockbox then uses B */
-        ramlog_printf("screen %s: not possible, skipped", linux_name);
-        wanted--;
+        linux_text = con_buffer();
+        linux_frame = info->fb_addr;
+        con_printf("Three pictures. In between the screen\n"
+                   "can flash or be dark for a second.\n");
     }
 
-    draw_text(spi_name);
-    if (start_spi())
-        passed += ask(spi_name);
-    else
-        ramlog_printf("screen %s: SPI timed out", spi_name);
+    bool linux_good = linux_text && test_linux();
+    bool spi_good = test_spi();
+    bool ipu_good = test_ipu();
 
-    draw_text(ipu_name);
-    bool ipu = start_ipu();
-    if (ipu)
-    {
-        log_ipu();
-        passed += ask(ipu_name);
-    }
-    else
-        ramlog_printf("screen %s: failed", ipu_name);
-
-    /* What follows goes to the console, which needs a picture that is sent
-     * all the time. If B didn't work there is only this last one over SPI. */
+    /* The rest of the text needs a picture that is sent all the time. If B is
+     * wrong, one last picture over SPI has to do. */
     con_init((void *)FRAME, FRAME_STRIDE, 24);
     con_clear();
-    con_printf("Screen: %d of %d confirmed\n", passed, wanted);
-    if (!ipu)
+    con_printf("Picture 1, Linux's setup: %s\n"
+               "Picture 2, SPI: %s\nPicture 3, own setup: %s\n",
+               linux_good ? "good" : "no", spi_good ? "good" : "no",
+               ipu_good ? "good" : "no");
+    if (!ipu_good)
     {
-        con_printf("B failed, this picture stays.\nPower = restart\n");
+        con_printf("\nSent over SPI, so it doesn't change.\n"
+                   "Power = restart. When the screen goes\n"
+                   "dark, press Power again and hold it\n"
+                   "for 2 seconds.\n");
         start_spi();
     }
     lcd_set_active(true);
-    return passed == wanted ? 0 : -1;
+    /* 1 is an extra, Rockbox doesn't use it yet */
+    return spi_good && ipu_good ? 0 : -1;
 }
 #endif /* BOOTLOADER */
