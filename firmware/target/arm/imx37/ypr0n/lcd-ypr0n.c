@@ -225,7 +225,7 @@ int stage_screen(void)
     static const char linux_name[] = "C, Linux's setup";
     static const char spi_name[] = "A, SPI";
     static const char ipu_name[] = "B, own IPU setup";
-    int passed = 0;
+    int passed = 0, wanted = 3;
 
     ramlog_printf("ccm: CBCDR2-6 %08lx %08lx %08lx %08lx %08lx CAMR %08lx "
                   "CDCR %08lx",
@@ -246,7 +246,11 @@ int stage_screen(void)
         passed += ask(linux_name);
     }
     else
-        ramlog_printf("screen %s: not possible", linux_name);
+    {
+        /* Nothing wrong: Rockbox then uses B */
+        ramlog_printf("screen %s: not possible, skipped", linux_name);
+        wanted--;
+    }
 
     draw_text(spi_name);
     if (start_spi())
@@ -268,13 +272,13 @@ int stage_screen(void)
      * all the time. If B didn't work there is only this last one over SPI. */
     con_init((void *)FRAME, FRAME_STRIDE, 24);
     con_clear();
-    con_printf("Screen: %d of 3 confirmed\n", passed);
+    con_printf("Screen: %d of %d confirmed\n", passed, wanted);
     if (!ipu)
     {
         con_printf("B failed, this picture stays.\nPower = restart\n");
         start_spi();
     }
     lcd_set_active(true);
-    return passed == 3 ? 0 : -1;
+    return passed == wanted ? 0 : -1;
 }
 #endif /* BOOTLOADER */
