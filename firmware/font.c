@@ -549,6 +549,7 @@ int font_load_ex( const char *path, size_t buf_size, int glyphs )
     pdata = core_get_data_pinned(handle);
     pdata->refcount     = 1;
     pdata->path = pdata->buffer + bufsize;
+    pdata->path_bufsz = path_bufsz;
     /* save load path so we can recognize this font later */
     memcpy(pdata->path, path, path_len+1);
 
