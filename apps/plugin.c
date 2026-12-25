@@ -73,8 +73,15 @@
 
 #define WRAPPER(_x_) _x_ ## _wrapper
 
-#if (CONFIG_PLATFORM & PLATFORM_HOSTED)
+#ifdef SAMSUNG_YPR0
+#include <sys/mman.h>
+/* page aligned, for plugin_release_pages() */
+static unsigned char pluginbuf[PLUGIN_BUFFER_SIZE] __attribute__((aligned(4096)));
+#elif (CONFIG_PLATFORM & PLATFORM_HOSTED)
 static unsigned char pluginbuf[PLUGIN_BUFFER_SIZE];
+#endif
+
+#if (CONFIG_PLATFORM & PLATFORM_HOSTED)
 void sim_lcd_ex_init(unsigned long (*getpixel)(int, int));
 void sim_lcd_ex_update_rect(int x, int y, int width, int height);
 #else
@@ -910,6 +917,14 @@ static const struct plugin_api rockbox_api = {
 static int plugin_buffer_handle;
 static size_t plugin_buffer_size;
 
+/* Give the memory a plugin used back to the system once it has been closed */
+static void plugin_release_pages(void)
+{
+#ifdef SAMSUNG_YPR0
+    madvise(pluginbuf, sizeof(pluginbuf), MADV_DONTNEED);
+#endif
+}
+
 int plugin_load(const char* plugin, const void* parameter)
 {
     struct plugin_header *p_hdr;
@@ -951,6 +966,7 @@ int plugin_load(const char* plugin, const void* parameter)
             lc_close(current_plugin_handle);
             current_plugin_handle = pfn_tsr_exit = NULL;
             plugin_buffer_handle = core_free(plugin_buffer_handle);
+            plugin_release_pages();
 
             if (!reenter)
                 resume_plugin = strdupa(current_plugin);
@@ -1064,6 +1080,7 @@ int plugin_load(const char* plugin, const void* parameter)
         lc_close(current_plugin_handle);
         current_plugin_handle = NULL;
         plugin_buffer_handle = core_free(plugin_buffer_handle);
+        plugin_release_pages();
     }
 
     talk_buffer_set_policy(TALK_BUFFER_DEFAULT);

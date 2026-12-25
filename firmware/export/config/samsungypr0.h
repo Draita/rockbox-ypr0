@@ -75,8 +75,9 @@
 /* The number of bytes reserved for loadable codecs */
 #define CODEC_SIZE 0x80000
 
-/* The number of bytes reserved for loadable plugins */
-#define PLUGIN_BUFFER_SIZE 0x100000
+/* The number of bytes reserved for loadable plugins. Linux only backs the pages
+ * that a plugin really uses, and they are given back when it exits */
+#define PLUGIN_BUFFER_SIZE 0x1000000
 
 #define AB_REPEAT_ENABLE
 #define ACTION_WPSAB_SINGLE ACTION_WPS_HOTKEY
