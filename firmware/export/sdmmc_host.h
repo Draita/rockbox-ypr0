@@ -405,6 +405,8 @@ void sdmmc_host_write_pass(uint32_t start, int count, bool sector_address);
 
 /** Is the card done with what it got? Waits a while for it. */
 bool sdmmc_host_write_settled(void);
+/* May the card be started over? Waits while it is still storing something. */
+bool sdmmc_host_can_restart(void);
 #endif
 
 #ifdef SDMMC_HOST_WINDOW
