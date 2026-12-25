@@ -19,6 +19,7 @@
  ****************************************************************************/
 #include "config.h"
 #include "system.h"
+#include "guarded_writes.h"
 #include "kernel.h"
 #include "panic.h"
 #include "imx37.h"
@@ -171,6 +172,9 @@ void NORETURN_ATTR USED_ATTR exception_handler(unsigned int num,
     if (again)
         system_reboot();
     again = true;
+#ifdef HAVE_GUARDED_WRITES
+    sdguard_kill();
+#endif
     gpio_mute(true);
 
     con_printf("*** %s\nat %08lx, from %08lx\n", names[num],
