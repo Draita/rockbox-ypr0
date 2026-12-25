@@ -4359,7 +4359,13 @@ static int pl_save_playlist(struct playlist_info* playlist,
         num_saved++;
 
         if ((num_saved % PLAYLIST_DISPLAY_COUNT) == 0)
+        {
             display_playlist_count(num_saved, ID2P(LANG_PLAYLIST_SAVE_COUNT), false);
+#ifdef HAVE_GUARDED_WRITES
+            /* a slow card and a long list: not for the watchdog */
+            sdguard_progress();
+#endif
+        }
     }
 
     display_playlist_count(num_saved, ID2P(LANG_PLAYLIST_SAVE_COUNT), true);
@@ -4643,7 +4649,12 @@ int playlist_save(struct playlist_info* playlist, char *filename)
         // resume, because replaying the old control file over the new playlist
         // won't work properly. We could simply choose to reset the control file,
         // seeing as by this point it only contains transient data (queued tracks).
+#ifdef HAVE_GUARDED_WRITES
+        /* writing went off just now: the list plays on */
+        notify_access_error();
+#else
         panicf("Failed to update control file: %d", rc);
+#endif
         goto error;
     }
 
