@@ -101,6 +101,10 @@
 /* The charger stays as it is found, we only look at it */
 #define CONFIG_CHARGING          CHARGING_MONITOR
 #define HAVE_RESET_BATTERY_FILTER
+/* Can sleep instead of powering off, see suspend-ypr0n.c */
+#ifndef BOOTLOADER
+#define HAVE_SUSPEND
+#endif
 #define CURRENT_NORMAL           24 /* measured under Linux */
 #define CURRENT_BACKLIGHT        62
 

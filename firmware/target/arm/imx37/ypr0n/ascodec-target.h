@@ -41,6 +41,9 @@ extern int pmu_id, pmu_id_expected;
 bool pmu_identified(void);
 /* In powermgmt-ypr0n.c: restarts when the battery can't be measured any more */
 void battery_watch_init(void);
+/* The same file, for sleep. Works with interrupts off. */
+enum sleep_battery { SLEEP_BATTERY_GOOD, SLEEP_BATTERY_LOW, SLEEP_BATTERY_LOST };
+enum sleep_battery battery_in_sleep(void);
 
 /* How many writes were refused since the start */
 extern unsigned int pmu_refused;

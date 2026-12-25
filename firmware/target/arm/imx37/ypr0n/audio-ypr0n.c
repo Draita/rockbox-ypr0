@@ -44,6 +44,16 @@ void audio_ypr0n_close(void)
     audiohw_close();
 }
 
+#ifndef BOOTLOADER
+void audio_ypr0n_reopen(void)
+{
+    audio_ypr0n_mute(true);
+    audiohw_preinit();
+    audiohw_postinit();
+    audio_ypr0n_mute(false);
+}
+#endif
+
 /** Clocks, pads, routing. As the kernel at 0xc002749c and 0xc01834e4 **/
 
 #define CCM_CSCMR1          REG32(CCM_BASE_ADDR + 0x34)

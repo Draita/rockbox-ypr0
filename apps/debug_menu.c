@@ -85,6 +85,11 @@
 #include "pcmbuf.h"
 #include "buffering.h"
 #include "playback.h"
+#ifdef SAMSUNG_YPR0N
+#include "ccm-imx37.h"
+#undef FREQ
+#define FREQ ((int)ccm_get_arm()) /* it is as Linux left it */
+#endif
 #if defined(HAVE_SPDIF_OUT) || defined(HAVE_SPDIF_IN)
 #include "spdif.h"
 #endif

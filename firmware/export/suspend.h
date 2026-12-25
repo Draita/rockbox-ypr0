@@ -44,7 +44,8 @@ enum storage_state
  * system_resume(), all from the main thread with playback stopped and
  * everything saved. The last two are needed whatever system_suspend() says. */
 
-/* Changes nothing. The mode is a word for /sys/power/state. */
+/* Changes nothing. The mode is a word for /sys/power/state, or on
+ * the native YP-R0 the name of a level: doze, wait, stop. */
 enum suspend_result suspend_check(const char *mode);
 
 /* Sleep, once. Comes back with the screen on. Nothing in here touches a file

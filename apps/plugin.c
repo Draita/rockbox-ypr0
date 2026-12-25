@@ -993,6 +993,7 @@ bool plugin_is_running(void)
 void plugin_leave(void)
 {
     longjmp(plugin_exit_env, 1);
+    while (1); /* never gets here */
 }
 
 static int NO_INLINE plugin_run(struct plugin_header *hdr,

@@ -15,6 +15,11 @@ SETJMPLIB = $(BUILDDIR)/lib/libsetjmp.a
 INCLUDES += -I$(SETJMPLIB_DIR)
 OTHER_SRC += $(SETJMPLIB_SRC)
 
+# HAVE_SUSPEND on a native target: apps/plugin.c needs it
+ifeq ($(MODELNAME),samsungypr0n)
+  CORE_LIBS += $(SETJMPLIB)
+endif
+
 $(SETJMPLIB): $(SETJMPLIB_OBJ)
 	$(SILENT)$(shell rm -f $@)
 	$(call PRINTS,AR $(@F))$(AR) rcs $@ $^ >/dev/null

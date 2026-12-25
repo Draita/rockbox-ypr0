@@ -1346,6 +1346,7 @@ drivers/audio/as3514.c
 #else
 target/arm/imx37/timer-imx37.c
 target/arm/imx37/debug-imx37.c
+target/arm/imx37/ypr0n/suspend-ypr0n.c
 #endif
 #endif /* SAMSUNG_YPR0N */
 

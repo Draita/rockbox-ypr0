@@ -65,8 +65,6 @@
 #define CHANNEL_BIT     (1u << CHANNEL)
 #define CHANNEL_MEM(w)  IPU_CPMEM(CHANNEL * 64 + (w) * 4)
 
-#define CCM_CCDR        REG32(CCM_BASE_ADDR + 0x04)
-#define   CCDR_IPU_MASK (1 << 17)           /* no handshake with the IPU */
 #define CCM_CBCDR2      REG32(CCM_BASE_ADDR + 0x18)
 #define CCM_CBCDR(n)    REG32(CCM_BASE_ADDR + 0x14 + ((n) - 1) * 4)
 #define CCM_CAMR        REG32(CCM_BASE_ADDR + 0x30)
@@ -89,13 +87,14 @@ static void ipu_clocks(bool on)
         return;
     clocks_on = on;
 
+    /* It stays on when Linux had it on: then nothing changes, and the
+     * handshake is left as it is too. See ccm_ipu_handshake() */
+    bool was_on = ccm_gate_is_on(CG_IPU);
     for (unsigned int i = 0; i < ARRAYLEN(ipu_gates); i++)
         ccm_gate(ipu_gates[i], on);
 
-    if (ccm_gate_is_on(CG_IPU))
-        CCM_CCDR &= ~CCDR_IPU_MASK;
-    else
-        CCM_CCDR |= CCDR_IPU_MASK;
+    if (ccm_gate_is_on(CG_IPU) != was_on)
+        ccm_ipu_handshake(on);
 }
 
 static unsigned int ipu_input_clock(void)

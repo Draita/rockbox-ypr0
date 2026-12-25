@@ -52,6 +52,16 @@
 void ccm_gate(int gate, bool on);
 bool ccm_gate_is_on(int gate);
 
+/* Whether the CCM waits for an answer from the IPU when clocks change. The
+ * only thing here, next to the gates, that writes a register which others
+ * share, and it can only change CCDR bit 17 (IPU_HS_MASK). Nobody else may
+ * write CCDR. Allowed when the display clock goes on or off, in the order of
+ * Samsung's kernel: 0xc0025900 switches the clock on (0xc0023e64) and then
+ * clears the bit, 0xc002592c switches it off (0xc0023e90) and then sets it.
+ * And around sleep levels 2 and 3, when the IPU can't answer. */
+void ccm_ipu_handshake(bool on);
+bool ccm_ipu_has_handshake(void);
+
 /* Current rates in Hz, computed from the registers. PLL is 1 to 3. */
 unsigned int ccm_get_pll(int pll);
 unsigned int ccm_get_arm(void);

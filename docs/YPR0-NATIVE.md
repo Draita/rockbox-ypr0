@@ -14,9 +14,12 @@ brings back the normal system.
 3. PLLs, CPU speed and voltage (GPIO1_9), and the memory controller (ESDCTL)
    are left as found. Clock gates may be switched on, and off only for clocks
    a driver switched on itself.
-   The one exception among the CCM's shared registers: sleep levels 2 and 3
-   set CCDR bit 17 (IPU_HS_MASK, CCM + 0x04) while the display clock is off.
-   It is a handshake mask, no clock setting, and Samsung's kernel writes it.
+   The one exception among the CCM's shared registers: CCDR bit 17 only (IPU
+   handshake mask), when the display clock goes on or off and in sleep levels
+   2 and 3, in the same order as Samsung's kernel: clock on (0xC0023E64), then
+   the bit cleared (0xC002591C); clock off (0xC0023E90), then the bit set
+   (0xC0025944). Only `ccm_ipu_handshake()` writes CCDR, and it can't change
+   another bit.
 4. SD card: read only. The write path does not exist unless built with
    `-DYPR0N_SD_WRITE`, which is off by default.
 5. The hardware watchdog (WDOG1, 0xC3F98000) is armed by the loader and fed
@@ -47,8 +50,9 @@ SoC code in `firmware/target/arm/imx37/`, board code in
   each (`tools/addcrc.pl`) and `firmware/lc-rock.c` refuses a file without a
   right one before anything in it runs. `battery_levels.cfg` is ignored. If the
   power chip isn't recognised Rockbox says so and restarts after 10 seconds.
-  The same when the battery couldn't be measured for a minute
-  (`powermgmt-ypr0n.c`).
+  The same when measuring the battery has failed for a minute, or when nobody
+  has tried for two minutes, as when a plugin computes without yielding
+  (`powermgmt-ypr0n.c`). Such a plugin is reset by the watchdog soon after.
 
 ## Interfaces between the parts
 | File | Offers |
@@ -65,7 +69,8 @@ SoC code in `firmware/target/arm/imx37/`, board code in
 | `ypr0n/lcd-ypr0n.c`, `lcd-spi-`, `lcd-ipu-` | slow SPI path first, IPU second |
 | `ypr0n/sd-ypr0n.c` | eSDHC1 behind Rockbox's `sd_*`/`storage` calls |
 | `ypr0n/pcm-ypr0n.c`, `audiohw` glue | SSI, AUDMUX, SDMA |
-| `imx37/sleep-imx37.c` | `imx37_sleep()`, called only from its own stage |
+| `imx37/sleep-imx37.c` | `imx37_sleep()`, called from stage 5 and `ypr0n/suspend-ypr0n.c` |
+| `ypr0n/suspend-ypr0n.c` | `system_suspend()` and the rest of `firmware/export/suspend.h`: sleep in Rockbox |
 
 ## Stages of the test program
 Each is a separate start menu entry and proves only itself.
@@ -84,6 +89,30 @@ Each is a separate start menu entry and proves only itself.
 
 Every stage writes its results to the RAM log. The next Linux start copies it
 to `/mnt/media0/native-log.txt`.
+
+## Sleep in Rockbox
+Off by default: Settings, General Settings, System, "Sleep Instead of Power
+Off". Then holding Power sleeps, a tap on Power wakes, and System gets a Power
+Off item. The shared part is `sleep_player()` in `apps/misc.c`, the same as in
+the hosted version. Idle power off, the sleep timer and a low battery still
+switch the player off.
+- Levels, `sleep mode` in config.cfg: `doze` (level 1, the default), `wait`
+  (2) and `stop` (3). They are `imx37_sleep()`'s levels. Use 2 and 3 only
+  after stage 5 has proved them on the player.
+- Order: radio and playback stop, settings saved, button released (at most
+  15 s, else refused), card, sound and screen off, sleep. Back in reverse.
+- The hardware watchdog keeps running. The CPU wakes about every minute to feed
+  it, and at least every 10 minutes to measure the battery with the screen
+  off. A low battery (3.47 V) switches off. If the power chip doesn't answer
+  in three tries the player wakes up, and the check above takes over.
+- After waking the card is asked for its status at its old address. The same
+  card goes on as it was; another or no card is announced as removed and
+  inserted, so nothing old is used.
+- A refusal (external power, a held button, a power chip that doesn't answer,
+  a clock alarm that doesn't work, another memory setup) says so and Rockbox
+  carries on.
+- A plugin is asked to quit first. One that ignores this (the menu of 2048
+  does) can't sleep: after about 10 seconds the player switches off normally.
 
 ## Clock gates
 On the real bus an access to a block without its clock may hang. So a driver

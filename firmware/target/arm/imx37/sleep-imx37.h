@@ -41,6 +41,7 @@ enum imx37_wake
     WAKE_BUTTON = 1,        /* Power, already released again */
     WAKE_EXTERNAL_POWER,
     WAKE_TIME,              /* max_seconds are over */
+    WAKE_CHECK,             /* check() said no. The screen is still off! */
     WAKE_UNKNOWN,           /* kept waking up without a reason */
 
     SLEEP_BAD_LEVEL      = -1,
@@ -61,13 +62,16 @@ struct imx37_sleep_info
     unsigned int clock_alarms;  /* rounds ended by the clock (SRTC) */
     unsigned int timer_alarms;  /* rounds ended by the timer (GPT) */
     unsigned int spurious;      /* rounds ended by neither, nor by a button */
+    unsigned int checks;        /* calls of check() */
 };
 
 /* From the main loop only. Sound and card must be idle: the sound is switched
  * off, and has to be set up again afterwards. Switches the screen off and on
- * again. max_seconds 0 = no limit. info may be NULL. */
+ * again. max_seconds 0 = no limit. check, if not NULL, is called about every 9
+ * minutes, with interrupts off and the power chip's lock held; it returns
+ * false to end the sleep. info may be NULL. */
 enum imx37_wake imx37_sleep(enum imx37_sleep_level level,
-                            unsigned int max_seconds,
+                            unsigned int max_seconds, bool (*check)(void),
                             struct imx37_sleep_info *info);
 const char *imx37_wake_name(enum imx37_wake wake);
 

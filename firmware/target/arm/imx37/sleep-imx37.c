@@ -34,9 +34,7 @@
 
 /** Registers. Names and bits as in the BSP's crm_regs.h and rtc-mxc_v2.c **/
 #define CCM_CCDR            REG32(CCM_BASE_ADDR + 0x04)
-#define CCDR_LOAD_DIVIDERS  (1 << 0)    /* clears itself */
 #define CCDR_EMI_HS_MASK    (1 << 16)
-#define CCDR_IPU_HS_MASK    (1 << 17)
 #define CCM_CLPCR           REG32(CCM_BASE_ADDR + 0x74)
 #define CLPCR_LPM_MASK      3
 #define CLPCR_SBYOS         (1 << 6)    /* STOP: the 24 MHz crystal too */
@@ -64,7 +62,9 @@
 
 #define GPT_SR              REG32(GPT1_BASE_ADDR + 0x08)
 #define GPT_IR              REG32(GPT1_BASE_ADDR + 0x0c)
+#define GPT_OCR1            REG32(GPT1_BASE_ADDR + 0x10)
 #define GPT_OCR2            REG32(GPT1_BASE_ADDR + 0x14)
+#define GPT_OF1             (1 << 0)
 #define GPT_OF2             (1 << 1)
 
 #define SRTC_LPSCMR         REG32(SRTC_BASE_ADDR + 0x00)    /* seconds */
@@ -104,11 +104,16 @@ static const struct { uint8_t port, pin; } wake_pins[] =
 };
 #define NUM_PINS            2
 
+/* See sleep_rounds(). Rounds: at half the watchdog's 127 s, 9 are 9.5 min */
+#define SLEEP_CHECK_SECONDS 480
+#define SLEEP_CHECK_ROUNDS  9
+
 /** Going to sleep **/
 
 struct lp_regs
 {
-    uint32_t lpc, clpcr, pgr, srpgc, empgc1, ccdr;
+    uint32_t lpc, clpcr, pgr, srpgc, empgc1;
+    bool ipu_handshake;
 };
 
 static struct lp_regs lp_read(void)
@@ -117,13 +122,13 @@ static struct lp_regs lp_read(void)
      * other voltages through a pin, so it is never written back. */
     struct lp_regs regs =
         { PLAT_LPC, CCM_CLPCR & ~CLPCR_VSTBY, GPC_PGR, SRPGC_ARM, EMPGC1_ARM,
-          CCM_CCDR & ~CCDR_LOAD_DIVIDERS };
+          ccm_ipu_has_handshake() };
     return regs;
 }
 
 static void lp_write(const struct lp_regs *regs)
 {
-    CCM_CCDR = regs->ccdr;
+    ccm_ipu_handshake(regs->ipu_handshake);
     PLAT_LPC = regs->lpc;
     CCM_CLPCR = regs->clpcr;
     GPC_PGR = regs->pgr;
@@ -154,7 +159,7 @@ static struct lp_regs lp_for_level(enum imx37_sleep_level level,
         /* Don't wait for an answer from the IPU when it is stopped or has no
          * clock. The kernel does this whenever it switches that clock off. */
         if (!ccm_gate_is_on(CG_IPU) || IPU_CONF == 0)
-            regs.ccdr |= CCDR_IPU_HS_MASK;
+            regs.ipu_handshake = false;
     }
 
     if (level == SLEEP_STOP)
@@ -368,7 +373,12 @@ static void put_back(const struct saved *s)
     SRTC_LPSR = LPSR_ALP;
     srtc_sync();
 
-    GPT_OCR2 = s->gpt_ocr2;
+    /* The timer went on, or not: both alarms can be far behind it, and half an
+     * hour behind looks like ahead. Start the tick afresh. A user timer, if
+     * there is one, fires now. */
+    GPT_OCR1 = GPTCNT + 1000000 / HZ;
+    GPT_OCR2 = s->gpt_ir & GPT_OF2 ? GPTCNT + 1000 : s->gpt_ocr2;
+    GPT_SR = GPT_OF1 | GPT_OF2;
     GPT_IR = s->gpt_ir;
 
     for (int i = 0; i < NUM_PINS; i++)
@@ -447,6 +457,7 @@ static void log_registers(const char *when)
 
 static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
                                     unsigned int max_seconds,
+                                    bool (*check)(void),
                                     const struct lp_regs *lp, bool clock,
                                     struct imx37_sleep_info *info)
 {
@@ -454,7 +465,7 @@ static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
      * back if waking up fails. */
     unsigned int period = watchdog_seconds(level) / 2;
     uint32_t start = clock ? srtc_seconds() : 0;
-    unsigned int idle_rounds = 0;
+    unsigned int idle_rounds = 0, checked = 0, unchecked = 0;
     uint64_t us = 0;
 
     while (1)
@@ -509,11 +520,24 @@ static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
 
         if (max_seconds && info->seconds >= max_seconds)
             return WAKE_TIME;
+
+        /* A round is at most 64 s, so this is well within 10 minutes. The
+         * clock could be wrong, the rounds can't. */
+        if (check && (info->seconds - checked >= SLEEP_CHECK_SECONDS ||
+                      ++unchecked >= SLEEP_CHECK_ROUNDS))
+        {
+            wdt_feed();
+            checked = info->seconds;
+            unchecked = 0;
+            info->checks++;
+            if (!check())
+                return WAKE_CHECK;
+        }
     }
 }
 
 enum imx37_wake imx37_sleep(enum imx37_sleep_level level,
-                            unsigned int max_seconds,
+                            unsigned int max_seconds, bool (*check)(void),
                             struct imx37_sleep_info *info)
 {
     struct imx37_sleep_info own;
@@ -557,7 +581,7 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level,
         else
         {
             log_registers("before");
-            wake = sleep_rounds(level, max_seconds, &saved.lp, clock, info);
+            wake = sleep_rounds(level, max_seconds, check, &saved.lp, clock, info);
         }
         put_back(&saved);
     }
@@ -568,10 +592,12 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level,
     ccm_gate(CG_GPC_DVFS, false);
     ccm_gate(CG_RTC, false);
     ramlog_printf("sleep: %s, %u s, timer %u ms, %u rounds, %u clock, %u timer, "
-                  "%u spurious", imx37_wake_name(wake), info->seconds,
+                  "%u spurious, %u checks", imx37_wake_name(wake), info->seconds,
                   info->timer_ms, info->rounds, info->clock_alarms,
-                  info->timer_alarms, info->spurious);
+                  info->timer_alarms, info->spurious, info->checks);
 
+    if (wake == WAKE_CHECK)
+        return wake;
     backlight_hw_on();
 
     /* The press that woke is not meant for anybody. Not for ever: holding the
@@ -593,6 +619,7 @@ const char *imx37_wake_name(enum imx37_wake wake)
     case WAKE_BUTTON:           return "Power button";
     case WAKE_EXTERNAL_POWER:   return "external power";
     case WAKE_TIME:             return "time is over";
+    case WAKE_CHECK:            return "check failed";
     case WAKE_UNKNOWN:          return "unknown reason";
     case SLEEP_EXTERNAL_POWER:  return "external power present";
     case SLEEP_BUTTON_HELD:     return "a button is held";
@@ -700,7 +727,7 @@ static int test_level(enum imx37_sleep_level level)
     show();
     sleep(HZ);
 
-    enum imx37_wake wake = imx37_sleep(level, TEST_SECONDS, &info);
+    enum imx37_wake wake = imx37_sleep(level, TEST_SECONDS, NULL, &info);
     wdt_feed();
 
     con_clear();

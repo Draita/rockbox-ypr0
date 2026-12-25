@@ -38,4 +38,14 @@ void sd_ypr0n_allow_high_speed(bool allow);
 /* Commands which failed since the start. sdmmc_host tries again by itself. */
 unsigned int sd_ypr0n_errors(void);
 
+#ifdef HAVE_SUSPEND
+/* Around a sleep, from the main thread. In between nobody gets to the card. */
+void sd_ypr0n_suspend(void);
+/* A card that stayed in the slot is still initialised and goes on as before.
+ * Any other is announced as removed, and inserted if there is one now. */
+void sd_ypr0n_resume(void);
+/* There is a card, but it isn't mounted yet */
+bool sd_ypr0n_resume_busy(void);
+#endif
+
 #endif /* SD_TARGET_H */

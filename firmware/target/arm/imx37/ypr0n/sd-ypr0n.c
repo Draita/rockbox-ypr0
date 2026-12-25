@@ -47,6 +47,10 @@
 #include "sdmmc_host.h"
 #include "sdmmc_poll.h"
 #include "sd-target.h"
+#ifdef HAVE_SUSPEND
+#include "mv.h"
+#include "ramlog.h"
+#endif
 
 #ifdef YPR0N_SD_WRITE
 #error "There is no write path in this driver"
@@ -684,6 +688,54 @@ void sdmmc_host_target_init(void)
     sdmmc_poll_init(&sd_poll, &sd_host, sd_ypr0n_inserted);
     sdmmc_poll_start(&sd_poll);
 }
+
+#ifdef HAVE_SUSPEND
+void sd_ypr0n_suspend(void)
+{
+    mutex_lock(&sd_host.lock);
+}
+
+/* Without power a card forgets that it was initialised, and its address. Only
+ * one that was in the slot all the time answers to that. */
+static bool same_card(void)
+{
+    const struct sdmmc_host_command cmd =
+    {
+        .command  = SD_SEND_STATUS,
+        .argument = sd_host.cardinfo.rca,
+        .flags    = SDMMC_RESP_SHORT,
+    };
+    struct sdmmc_host_response resp;
+
+    return sd_host.initialized && !sd_host.need_reset && sd_ypr0n_inserted() &&
+           esdhc_submit_command(NULL, &cmd, &resp) == SDMMC_STATUS_OK &&
+           (resp.data[0] >> 9 & 0xf) == 4; /* "tran": selected, ready */
+}
+
+void sd_ypr0n_resume(void)
+{
+    bool same = same_card();
+    mutex_unlock(&sd_host.lock);
+    ramlog_printf("sd: %s after sleep", same ? "same card" :
+                  sd_ypr0n_inserted() ? "card was changed" : "no card");
+    if (same)
+        return;
+
+    /* The poll announces what is there now, after this */
+    int oldlevel = disable_irq_save();
+    sd_poll.is_inserted = false;
+    sdmmc_host_set_medium_present(&sd_host, false);
+    restore_irq(oldlevel);
+
+    for (int i = 0; i < HZ && volume_ismounted(IF_MV(0)); i++)
+        sleep(1);
+}
+
+bool sd_ypr0n_resume_busy(void)
+{
+    return sd_ypr0n_inserted() && !volume_ismounted(IF_MV(0));
+}
+#endif /* HAVE_SUSPEND */
 
 uint32_t sd_ypr0n_bus_clock(void)
 {

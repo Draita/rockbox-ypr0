@@ -500,6 +500,7 @@ static bool clean_shutdown(enum shutdown_type sd_type,
 }
 
 #ifdef HAVE_SUSPEND
+#if (CONFIG_PLATFORM & PLATFORM_HOSTED)
 /* Without the storage no font, text or setting is safe to touch */
 static void wait_for_storage(void)
 {
@@ -533,14 +534,23 @@ static void wait_for_storage(void)
         while (state == STORAGE_WAIT);
     }
 }
+#else
+#define wait_for_storage() /* the RAM and the card are all there is */
+#endif
 
 /* Returns SYS_USB_CONNECTED once the screens that led here have to end, as
  * they do after USB: everything they had open was closed. */
 static long sleep_player(void (*callback)(void *), void *parameter)
 {
+#ifdef SAMSUNG_YPR0N
+    static const char * const modes[] = { "doze", "wait", "stop" };
+#else
     static const char * const modes[] = { "standby", "mem" };
+#endif
     static bool busy = false;
-    const char *mode = modes[global_settings.sleep_mode == 1];
+    const char *mode = modes[
+        (unsigned)global_settings.sleep_mode < ARRAYLEN(modes) ?
+        global_settings.sleep_mode : 0];
     long msg_id = -1;
 
     /* Asked again while still at it */

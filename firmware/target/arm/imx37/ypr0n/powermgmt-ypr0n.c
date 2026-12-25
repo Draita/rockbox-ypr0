@@ -58,6 +58,11 @@ unsigned short percent_to_volt_charge[11] =
 #define BATTERY_LOST    (HZ * 60)
 
 static volatile long last_measured; /* tick */
+/* Since when it is tried without success. When nobody tries, e.g. because a
+ * plugin computes without a pause, that isn't the chip's fault. The watchdog
+ * ends that after 127 s, this does after twice the time just in case. */
+static volatile bool measuring;
+static volatile long measuring_since;
 
 /* Millivolts, or < 0. adc_read() can't be used: it doesn't tell errors, and one
  * in the first byte even looks like a good voltage. */
@@ -114,7 +119,8 @@ static int battery_measure(void)
  * it from coming here */
 static void battery_tick(void)
 {
-    long age = current_tick - last_measured;
+    long age = measuring ? current_tick - measuring_since :
+                           current_tick - last_measured - BATTERY_LOST;
 
     /* So that the message can be seen */
     if (age == BATTERY_LOST - HZ * 2)
@@ -150,14 +156,39 @@ void battery_watch_init(void)
 int _battery_voltage(void)
 {
     static int last = 3700;
+
+    if (!measuring)
+    {
+        measuring_since = current_tick;
+        measuring = true;
+    }
     int mv = battery_measure();
 
     if (mv >= 0)
     {
         last = mv;
         last_measured = current_tick;
+        measuring = false;
     }
     return last;
+}
+
+/* While asleep, so without a load: three times, one good one is enough. The
+ * limit is the one below which nothing is saved any more. */
+enum sleep_battery battery_in_sleep(void)
+{
+    enum sleep_battery result = SLEEP_BATTERY_LOST;
+
+    for (int i = 0; i < 3; i++)
+    {
+        int mv = battery_measure();
+        if (mv >= battery_level_disksafe)
+            return SLEEP_BATTERY_GOOD;
+        if (mv >= 0)
+            result = SLEEP_BATTERY_LOW;
+        udelay(2000);
+    }
+    return result;
 }
 #else
 /* An error reads as 0, which is not a voltage a running player can have. Then

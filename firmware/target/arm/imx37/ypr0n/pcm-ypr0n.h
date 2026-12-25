@@ -39,5 +39,7 @@ void audio_ypr0n_init(void);
 void audio_ypr0n_mute(bool mute);
 /* Before power off: mute, then switch the codec off */
 void audio_ypr0n_close(void);
+/* The codec again after that, as at the start. The volume has to be set. */
+void audio_ypr0n_reopen(void);
 
 #endif /* PCM_YPR0N_H */

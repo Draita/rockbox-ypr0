@@ -23,7 +23,10 @@
 #include "ccm-imx37.h"
 
 /* Formulas as in the BSP's clock.c and crm_regs.h. This file never writes to a
- * PLL or a divider, only to the clock gates. */
+ * PLL or a divider, only to the clock gates and one bit of CCDR. */
+#define CCM_CCDR            REG32(CCM_BASE_ADDR + 0x04)
+#define CCDR_LOAD_DIVIDERS  (1 << 0)    /* clears itself, never set here */
+#define CCDR_IPU_HS_MASK    (1 << 17)
 #define CCM_CCSR            REG32(CCM_BASE_ADDR + 0x0c)
 #define CCM_CACRR           REG32(CCM_BASE_ADDR + 0x10)
 #define CCM_CBCDR2          REG32(CCM_BASE_ADDR + 0x18)
@@ -69,6 +72,21 @@ void ccm_gate(int gate, bool on)
                               (uint32_t)gate_was[gate] << shift;
 
     restore_irq(oldlevel);
+}
+
+void ccm_ipu_handshake(bool on)
+{
+    int oldlevel = disable_irq_save();
+    uint32_t reg = CCM_CCDR & ~CCDR_LOAD_DIVIDERS;
+
+    if (!(reg & CCDR_IPU_HS_MASK) != on)
+        CCM_CCDR = reg ^ CCDR_IPU_HS_MASK;
+    restore_irq(oldlevel);
+}
+
+bool ccm_ipu_has_handshake(void)
+{
+    return !(CCM_CCDR & CCDR_IPU_HS_MASK);
 }
 
 unsigned int ccm_get_pll(int pll)
