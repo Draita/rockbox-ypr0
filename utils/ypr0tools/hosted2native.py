@@ -17,6 +17,7 @@ that folder; it can be given more than once.
 """
 import argparse
 import os
+import re
 import struct
 import sys
 
@@ -384,10 +385,23 @@ def convert_database(files, note):
 
 
 def check_files(settings, folders, note):
+    def find(path):
+        for folder in folders:
+            if os.path.exists(folder + path):
+                return folder + path
+        note(f"not in the folders given: {NATIVE}{path}")
+        return None
+
     for name, value in settings:
-        if inside(value, NATIVE) and not any(
-                os.path.exists(f + value[len(NATIVE):]) for f in folders):
-            note(f"not in the folders given: {name}: {value}")
+        if not inside(value, NATIVE):
+            continue
+        file = find(value[len(NATIVE):])
+        if file and name in ("wps", "sbs", "fms"):
+            # Without one of its fonts a theme isn't loaded
+            with open(file, encoding="utf-8", errors="replace") as f:
+                fonts = re.findall(r"%Fl\(\s*\d+\s*,\s*([^,)]+)", f.read())
+            for font in dict.fromkeys(fonts):
+                find("/fonts/" + font.strip())
 
 
 def main():
@@ -433,7 +447,7 @@ def main():
         with open(os.path.join(a.new, name), "xb") as f:
             f.write(data)
     print(f"{len(settings)} settings, {len(result)} files in {a.new}")
-    for x in notes:
+    for x in dict.fromkeys(notes):
         print("-", x)
 
 
