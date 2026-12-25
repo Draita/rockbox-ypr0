@@ -24,9 +24,13 @@
  * set, so that the idle loop spins. Clearing the flag would start a wait mode
  * with the power of the core off, which never ran on this player. This is a
  * plain WFI instead: the core stops its own clock until the next interrupt, and
- * the clock and power controllers stay out of it. They only do that when they
- * are set to 'run', which is checked before every WFI and never changed: the
- * kernel leaves them at 'stop' after a suspend (c0023b14). */
+ * the clock controller and the ARM platform stay out of it. They only do that
+ * when they are set to 'run', which is checked before every WFI and never
+ * changed: the kernel leaves them at 'stop' after a suspend (c0023b14).
+ *
+ * The power controller (GPC) can't be asked: its clock is off while Linux
+ * runs, and then the bus may hang. Linux only sets it to switch off the core
+ * in the same function that takes the clock controller out of 'run'. */
 
 #include "kmod.h"
 
@@ -46,7 +50,6 @@ int sprintf(char *buf, const char *fmt, ...) __attribute__((format(printf, 2, 3)
 
 #define PLAT_LPC    (*(volatile u32 *)0xfa004014)   /* 0xb0404014 */
 #define CCM_CLPCR   (*(volatile u32 *)0xfc28c074)   /* 0xe3f8c074 */
-#define SRPGC_ARM   (*(volatile u32 *)0xfc2902a0)   /* 0xe3f902a0 */
 #define GPT_CNT     (*(volatile u32 *)0xfc0a0024)   /* as mxc_gpt_read */
 #define GPT_PER_MS  8000                            /* mxc_init_time c000c5a8 */
 
@@ -68,19 +71,25 @@ static const struct kernel_word words[] =
     { 0xc0023ba8, 0xc02437d0 },
     /* cpu_v6_do_idle: WFI and return */
     { 0xc0022804, 0xee071f90 }, { 0xc0022808, 0xe1a0f00e },
-    /* mxc_cpu_lp_set: ARM platform, GPC and CCM are mapped here */
-    { 0xc0023b38, 0xfa004000 }, { 0xc0023b3c, 0xfc290000 },
-    { 0xc0023b40, 0xfc28c000 },
+    /* mxc_cpu_lp_set: ARM platform and CCM are mapped here */
+    { 0xc0023b38, 0xfa004000 }, { 0xc0023b40, 0xfc28c000 },
     /* mxc_gpt_read */
     { 0xc002f2c8, 0xe5930024 }, { 0xc002f2d4, 0xfc0a0000 },
 };
 
 static u32 start, rests, rest_ms, rest_ticks, refused;
+static u32 clpcr, lpc = ~0u;    /* as last read; lpc only if clpcr is 'run' */
 
-/* 'run': no wait or stop mode, and no power switch for the core */
+/* 'run': no wait or stop mode in CCM, no low power in the ARM platform. There
+ * is no clock for the platform's registers in the kernel's table; it reads
+ * them as they are (c0023a4c). */
 static int only_core_clock(void)
 {
-    return !(CCM_CLPCR & 3) && !(PLAT_LPC & 1 << 16) && !(SRPGC_ARM & 1);
+    clpcr = CCM_CLPCR;
+    if (clpcr & 3)
+        return 0;
+    lpc = PLAT_LPC;
+    return !(lpc & 1 << 16);
 }
 
 /* As default_idle c001c0c0. A pending interrupt ends WFI also while it is
@@ -117,9 +126,9 @@ static int stats_get(char *buf, struct kernel_param *kp)
 {
     (void)kp;
     return sprintf(buf, "rests %u, %u of %u ms, refused %u, "
-                   "CLPCR %08x LPC %08x SRPGC %08x", rests, rest_ms,
+                   "CLPCR %08x LPC %08x", rests, rest_ms,
                    (u32)(jiffies - start) * 10, refused,
-                   CCM_CLPCR, PLAT_LPC, SRPGC_ARM);
+                   clpcr, lpc);
 }
 
 static const char stats_name[] = "stats";
@@ -135,13 +144,13 @@ static int idlefix_init(void)
         return -EBUSY;
     if (!only_core_clock())
     {
-        printk("<3>idlefix: not in run mode: CLPCR %08x LPC %08x SRPGC %08x\n",
-               CCM_CLPCR, PLAT_LPC, SRPGC_ARM);
+        printk("<3>idlefix: not in run mode: CLPCR %08x LPC %08x\n",
+               clpcr, lpc);
         return -EIO;
     }
     start = jiffies;
     pm_idle = idlefix_idle;
-    printk("<6>idlefix: CLPCR %08x\n", CCM_CLPCR);
+    printk("<6>idlefix: CLPCR %08x LPC %08x\n", clpcr, lpc);
     return 0;
 }
 
