@@ -4359,7 +4359,13 @@ static int pl_save_playlist(struct playlist_info* playlist,
         num_saved++;
 
         if ((num_saved % PLAYLIST_DISPLAY_COUNT) == 0)
+        {
             display_playlist_count(num_saved, ID2P(LANG_PLAYLIST_SAVE_COUNT), false);
+#ifdef HAVE_GUARDED_WRITES
+            /* a slow card and a long list: not for the watchdog */
+            sdguard_progress();
+#endif
+        }
     }
 
     display_playlist_count(num_saved, ID2P(LANG_PLAYLIST_SAVE_COUNT), true);
