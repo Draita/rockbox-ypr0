@@ -84,9 +84,11 @@ static struct
 {
     volatile bool on;
     volatile bool dead;
-    volatile bool hold;     /* start no write now */
+    /* Start no write now. Two, as each has its own owner: */
+    volatile bool hold;     /* sdguard_hold() and sdguard_finish() */
+    volatile bool paused;   /* sdguard_pause() until sdguard_resume() */
     volatile bool busy;     /* one is under way */
-    uint32_t print;         /* fingerprint() before the hold */
+    uint32_t print;         /* fingerprint() before the pause */
     bool checking;
     const char *reason;
     struct sdguard_layout l;
@@ -496,7 +498,7 @@ int sdguard_write(uint32_t start, int count, const void *buf)
         return -1;
 
     mutex_lock(&g.lock);
-    while (g.hold && sdguard_on())
+    while ((g.hold || g.paused) && sdguard_on())
         sleep(1);
     g.busy = true;
     int rc = sdguard_on() ? write_locked(start, count, buf) : -1;
@@ -547,7 +549,7 @@ static bool fingerprint(uint32_t *crc)
 }
 
 /* With the file system locked: nobody is in the middle of a change. True if
- * no file is half written either; then writes are held. */
+ * no file is half written either; then writing is paused. */
 static bool settle(void)
 {
     file_internal_lock_WRITER();
@@ -556,7 +558,7 @@ static bool settle(void)
     dc_unlock_cache();
     bool done = !fileobj_mgr_writers(IF_MV(SDGUARD_VOLUME));
     if (done)
-        g.hold = true;
+        g.paused = true;
     file_internal_unlock_WRITER();
     return done;
 }
@@ -585,10 +587,10 @@ void sdguard_resume(bool same_card)
 {
     uint32_t now;
 
-    if (g.hold && sdguard_on() &&
-        (!same_card || !fingerprint(&now) || now != g.print))
+    if (!same_card || (g.paused && sdguard_on() &&
+                       (!fingerprint(&now) || now != g.print)))
         sdguard_stop("the card was changed during the sleep");
-    g.hold = false;
+    g.paused = false;
 }
 
 bool sdguard_hold(bool hold)
