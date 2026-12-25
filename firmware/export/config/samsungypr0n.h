@@ -51,7 +51,7 @@
 #if defined(YPR0N_SD_WRITE) && !defined(BOOTLOADER)
 #define HAVE_GUARDED_WRITES
 /* The settings are saved from this thread, through the file system, the guard
- * and the driver: about 1950 bytes at most */
+ * and the driver. By calculation that takes up to about 2400 bytes. */
 #define SD_THREAD_STACK_SIZE 0xc00
 #endif
 
