@@ -3,19 +3,22 @@
 Unofficial copy of [Rockbox](https://www.rockbox.org), based on `cd7a6c107f` (24 December 2026).
 It is not made or supported by the Rockbox project.
 
-**Not yet tried on a real player.** Everything was tested on a PC, running the player's
-own system files under an ARM emulator. Keep a way back (see below).
+**Starts on a real YP-R0 with LightROM 4.6.** Music, Doom, gpSP and waking the screen were tested
+on a PC, running the player's program in an emulator. How well they run on the player itself, and
+how long the battery lasts, hasn't been measured yet.
 
 ## What is different from Rockbox
 | Change | Effect |
 |---|---|
 | One lasting thread for the kernel tick | No longer creates 100 threads a second; less processor work with the screen off |
 | Buttons are read less often while the screen is off | Fewer system calls |
-| No needless waits at startup | Rockbox's own startup went from about 1.6 to 0.25 seconds in the emulator |
+| No needless waits at startup | Rockbox itself starts in about 1.1 seconds on the player; Linux takes about 7 seconds before that |
 | Fonts that are already loaded are not loaded again | Fixes a bug in Rockbox |
 | Theme pictures are read in large pieces | Faster startup |
 | Startup times are written to `.rockbox/boot_times.txt` | To find what is slow on the real player |
-| Plugins get 16 MB of memory instead of 1 MB | Only used while a plugin needs it, given back afterwards |
+| Plugins get 16 MB of memory instead of 1 MB | Reserved when the first plugin needs it and given back afterwards. As a fixed 16 MB array Linux refused to start Rockbox |
+| Fewer wake-ups while the screen is off | About 10% less processor time during music, 16% when paused, 34% when idle (measured in the emulator) |
+| Panics and crashes are printed to stderr, with an error code | A panic stays on the screen for 5 seconds, so that a failed start can be explained |
 | Doom fixes | Missing episode 4 menu picture; sprite crash on 64-bit builds |
 | gpSP | Plays Game Boy Advance games (`.gba`). Speed on the player is unknown |
 
