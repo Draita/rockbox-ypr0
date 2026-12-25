@@ -33,7 +33,8 @@ CODEC_HEADER
 
 #define PCM_SAMPLE_SIZE (1024*2)
 
-static int32_t samples[PCM_SAMPLE_SIZE] IBSS_ATTR;
+/* some more, as the size of an ADPCM block is counted with its header */
+static int32_t samples[PCM_SAMPLE_SIZE + 16] IBSS_ATTR;
 
 enum
 {
@@ -223,7 +224,7 @@ enum codec_status codec_run(void)
      * the buffer holds, whatever samplesperblock says */
     if (format.bitspersample < 8 &&
         (uint64_t)format.chunksize * 8 / MAX(format.bitspersample, 1)
-            > PCM_SAMPLE_SIZE)
+            > PCM_SAMPLE_SIZE + 16)
     {
         DEBUGF("CODEC_ERROR: ADPCM block too large\n");
         return CODEC_ERROR;
