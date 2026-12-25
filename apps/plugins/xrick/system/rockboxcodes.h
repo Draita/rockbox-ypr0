@@ -88,6 +88,15 @@
 #define XRICK_BTN_PAUSE    BUTTON_FFWD
 #define XRICK_BTN_MENU     BUTTON_REW
 
+#elif (CONFIG_KEYPAD == SAMSUNG_YPR0_PAD)
+#define XRICK_BTN_UP       BUTTON_UP
+#define XRICK_BTN_DOWN     BUTTON_DOWN
+#define XRICK_BTN_LEFT     BUTTON_LEFT
+#define XRICK_BTN_RIGHT    BUTTON_RIGHT
+#define XRICK_BTN_FIRE     BUTTON_SELECT
+#define XRICK_BTN_PAUSE    BUTTON_USER
+#define XRICK_BTN_MENU     BUTTON_MENU
+
 /* place other keypad mappings here
 #elif CONFIG_KEYPAD ==...
 #define XRICK_BTN...
