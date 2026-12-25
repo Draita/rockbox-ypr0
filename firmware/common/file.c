@@ -1054,8 +1054,10 @@ int rbfs_rename(const char *old, const char *new)
 
     file_internal_lock_WRITER();
 
+#ifdef HAVE_GUARDED_WRITES
     if (CHECK_WRITABLE_PATH(old) < 0 || CHECK_WRITABLE_PATH(new) < 0)
         FILE_ERROR(ERRNO, -11);
+#endif
 
     /* open 'old'; it must exist */
     open1rc = open_stream_internal(old, FF_ANYTYPE | FF_PARENTINFO, &oldstr,
@@ -1229,8 +1231,10 @@ int rbfs_modtime(const char *path, time_t modtime)
 
     file_internal_lock_WRITER();
 
+#ifdef HAVE_GUARDED_WRITES
     if (CHECK_WRITABLE_PATH(path) < 0)
         FILE_ERROR(ERRNO, -11);
+#endif
 
     open1rc = open_stream_internal(path, FF_ANYTYPE | FF_PARENTINFO,
                                    &pathstr, &pathinfo);
