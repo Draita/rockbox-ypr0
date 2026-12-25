@@ -1201,6 +1201,10 @@ static int sdmmc_host_reinit(struct sdmmc_host *host)
 {
     bool quirk = host->quirk_rdwrsingleblock_delay;
 
+#ifdef HAVE_GUARDED_WRITES
+    if (!sdmmc_host_can_restart())
+        return SDMMC_STATUS_TIMEOUT;
+#endif
     sdmmc_host_bus_reset(host);
     int rc = sdmmc_host_device_init(host);
     host->quirk_rdwrsingleblock_delay = quirk;
@@ -1254,6 +1258,11 @@ static int sdmmc_host_transfer(struct sdmmc_host *host,
 
     if (!sdmmc_host_medium_present(host))
         goto out;
+
+#ifdef HAVE_GUARDED_WRITES
+    if ((host->need_reset || !host->initialized) && !sdmmc_host_can_restart())
+        goto out;
+#endif
 
     if (host->need_reset)
     {
@@ -1374,6 +1383,14 @@ static int sdmmc_host_transfer(struct sdmmc_host *host,
         {
             logf("sdmmc_host: enabling quirk_rdwrsingleblock_delay");
 
+#ifdef HAVE_GUARDED_WRITES
+            if (!sdmmc_host_can_restart())
+            {
+                sdmmc_host_release_bus(host);
+                host->need_reset = true;
+                goto out;
+            }
+#endif
             sdmmc_host_bus_reset(host);
             rc = sdmmc_host_device_init(host);
             sdmmc_host_release_bus(host);

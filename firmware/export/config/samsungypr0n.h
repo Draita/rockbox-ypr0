@@ -50,6 +50,9 @@
  * can be written, see sd-guard.c. Otherwise the driver has no write command. */
 #if !defined(YPR0N_SD_READONLY) && !defined(BOOTLOADER)
 #define HAVE_GUARDED_WRITES
+/* The settings are saved from this thread, through the file system, the guard
+ * and the driver: about 1950 bytes at most */
+#define SD_THREAD_STACK_SIZE 0xc00
 #endif
 
 /** Screen: the same layout as under Linux **/

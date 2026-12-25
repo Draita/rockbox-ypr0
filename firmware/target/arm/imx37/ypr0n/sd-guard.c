@@ -28,12 +28,14 @@
  * /.rocknative or /Playlists or of anything in them. From then on, for each
  * write:
  *
- *  - file data goes to clusters which are ours or free;
+ *  - file data goes to clusters which are ours or free, and for a free one
+ *    the FAT on the card is asked again;
  *  - a folder sector must be one of ours, and what changes in it is compared
  *    with the card: entries may only lead to clusters which are ours;
  *  - a FAT sector is compared with the card: only entries of clusters which
  *    are ours or free may change, and only to lead to clusters which are ours;
- *  - the second FAT gets what the first one holds;
+ *  - the second FAT is written first, so that a card which stores something
+ *    else spoils the copy that nobody reads;
  *  - in FSInfo only the two counters may change;
  *  - all else is refused: partition table, boot sector, root folder, other
  *    folders, other partitions.
@@ -431,6 +433,32 @@ static enum kind classify(uint32_t start, uint32_t count)
     return REFUSED;
 }
 
+/* The map says that a cluster is free. Ask the card too, before what may be
+ * there is gone. */
+static bool free_on_card(uint32_t start, uint32_t count)
+{
+    static uint8_t buf[SECTOR] CACHEALIGN_ATTR;
+    const uint32_t first = (start - g.l.start - g.l.data) / g.l.cluster_sectors + 2;
+    const uint32_t last = (start - g.l.start - g.l.data + count - 1) /
+                          g.l.cluster_sectors + 2;
+    uint32_t sector = ~0u;
+
+    for (uint32_t c = first; c <= last; c++)
+    {
+        if (get(USED, c))
+            continue;
+        if (sector != c / FAT_ENTRIES)
+        {
+            sector = c / FAT_ENTRIES;
+            if (storage_read_sectors(g.l.start + g.l.fat + sector, 1, buf))
+                return false;
+        }
+        if (le32(buf + c % FAT_ENTRIES * 4) & ENTRY_MASK)
+            return false;
+    }
+    return true;
+}
+
 /* Is this change of one of the file system's own sectors all right? */
 static bool change_ok(enum kind kind, uint32_t start)
 {
@@ -442,10 +470,19 @@ static bool change_ok(enum kind kind, uint32_t start)
     case FOLDER:
         return dir_write_ok(out_buf, card_buf);
     case FAT_1:
-        return fat_write_ok(start - g.l.start - g.l.fat, out_buf, card_buf);
+        /* last: everybody reads this one, so the other has to be good */
+        return !storage_read_sectors(start + g.l.fat_sectors, 1, check_buf) &&
+               !memcmp(check_buf, out_buf, SECTOR) &&
+               fat_write_ok(start - g.l.start - g.l.fat, out_buf, card_buf);
     case FAT_2:
-        return !storage_read_sectors(start - g.l.fat_sectors, 1, check_buf) &&
-               !memcmp(check_buf, out_buf, SECTOR);
+        /* what the first one holds: the repair at the start. Otherwise both
+         * must be the same still. */
+        if (storage_read_sectors(start - g.l.fat_sectors, 1, check_buf))
+            return false;
+        return !memcmp(check_buf, out_buf, SECTOR) ||
+               (!memcmp(check_buf, card_buf, SECTOR) &&
+                fat_write_ok(start - g.l.start - g.l.fat - g.l.fat_sectors,
+                             out_buf, card_buf));
     case INFO:
         return !memcmp(card_buf, out_buf, 488) &&
                !memcmp(card_buf + 496, out_buf + 496, SECTOR - 496);
@@ -466,7 +503,8 @@ static int write_locked(uint32_t start, int count, const void *buf)
         buf = out_buf;
     }
 
-    if (kind == REFUSED || (system && !change_ok(kind, start)))
+    if (kind == REFUSED || (system ? !change_ok(kind, start)
+                                   : !free_on_card(start, count)))
     {
         sdguard_stop("a write was refused");
         return -1;
@@ -1035,6 +1073,44 @@ static const char * copy_fat_sector(uint32_t s)
             ? "the card did not take a write" : NULL;
 }
 
+/* Does the card give back what it was given? Find out where it can't hurt:
+ * in the first cluster which both FATs call free. */
+static const char * try_card(uint32_t differs)
+{
+    static const char bad[] = "the card did not take a write";
+    const uint32_t count = MIN(g.l.cluster_sectors, FAT_CHUNK);
+    uint8_t *back = chunk + FAT_CHUNK * SECTOR;
+    uint32_t c = 2;
+
+    while (in_range(c) && (get(USED, c) || c / FAT_ENTRIES == differs))
+        c++;
+    if (!in_range(c))
+        return "the card is full";
+
+    const uint32_t fat = g.l.start + g.l.fat + c / FAT_ENTRIES;
+    if (storage_read_sectors(fat, 1, chunk) ||
+        storage_read_sectors(fat + g.l.fat_sectors, 1, back))
+        return reading;
+    if ((le32(chunk + c % FAT_ENTRIES * 4) & ENTRY_MASK) ||
+        (le32(back + c % FAT_ENTRIES * 4) & ENTRY_MASK))
+        return broken;
+
+    /* something else each time and in each sector */
+    uint32_t x = (uint32_t)current_tick * 2654435761u + c;
+    for (uint32_t i = 0; i < count * SECTOR; i += 4)
+    {
+        x = x * 1664525 + 1013904223;
+        memcpy(chunk + i, &x, 4);
+    }
+    memset(back, 0, count * SECTOR);
+
+    if (sdguard_write(cluster_sector(c), count, chunk))
+        return bad;
+    if (storage_read_sectors(cluster_sector(c), count, back))
+        return reading;
+    return memcmp(chunk, back, count * SECTOR) ? bad : NULL;
+}
+
 const char * sdguard_start(void)
 {
     static bool done;
@@ -1089,7 +1165,8 @@ const char * sdguard_start(void)
     if (!why)
     {
         g.on = true;
-        if (differs != ~0u)
+        why = try_card(differs);
+        if (!why && differs != ~0u)
             why = copy_fat_sector(differs);
         if (!why && twice.count)
             why = drop_twin();

@@ -134,6 +134,7 @@
 #define LIMIT_DATA          500000  /* a card may take 100 ms */
 #define LIMIT_BUSY          500000
 #define LIMIT_WRITE_BUSY    1000000 /* the standard has 250 or 500 ms */
+#define LIMIT_STORING       (10*HZ) /* before it is started over; in ticks */
 /* From here on other threads run while waiting */
 #define PATIENCE            200
 
@@ -594,6 +595,40 @@ bool sdmmc_host_write_settled(void)
 {
     return esdhc.usable && !esdhc.abort && sd_ypr0n_inserted() &&
            wait_present(PRS_DAT0_HIGH, PRS_DAT0_HIGH, LIMIT_WRITE_BUSY);
+}
+
+/*
+ * A card that is still storing something must not get a CMD0. One which goes
+ * on for longer than this counts as gone: nobody waits for it again, but it is
+ * used again if it gets ready after all.
+ */
+bool sdmmc_host_can_restart(void)
+{
+    static bool gave_up;
+
+    if (!esdhc.usable || !sd_ypr0n_inserted())
+        return true;    /* there is nothing to disturb */
+    if (ESDHC_PRSSTAT & PRS_DAT0_HIGH)
+    {
+        gave_up = false;
+        return true;
+    }
+    if (gave_up)
+    {
+        sleep(1);       /* let the others go on if somebody keeps trying */
+        return false;
+    }
+
+    /* not wait_present(): after a removal has been noticed that one gives up
+     * at once, and this may be another card */
+    for (long end = current_tick + LIMIT_STORING; TIME_BEFORE(current_tick, end); )
+    {
+        if (!sd_ypr0n_inserted() || (ESDHC_PRSSTAT & PRS_DAT0_HIGH))
+            return true;
+        sleep(1);
+    }
+    gave_up = true;
+    return false;
 }
 #endif /* HAVE_GUARDED_WRITES */
 
