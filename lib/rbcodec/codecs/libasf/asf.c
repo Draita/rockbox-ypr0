@@ -204,7 +204,12 @@ int asf_read_packet(uint8_t** audiobuf, int* audiobufsize, int* packetlength,
         return -1;
     }
 
+    const uint8_t *end = buf + bufsize;
+
     for (i=0; i<payload_count; i++) {
+        /* the longest header: stream, 3 numbers of 4 bytes, length */
+        if (end - datap < 1 + 3*4 + 2)
+            break;
         stream_id = datap[0]&0x7f;
         datap++;
         bytesread++;
@@ -235,6 +240,9 @@ int asf_read_packet(uint8_t** audiobuf, int* audiobufsize, int* packetlength,
 
         /* TODO: Validate replicated_length */
         /* TODO: Is the content of this important for us? */
+        if (replicated_length + 3 > (uint32_t)(end - datap) ||
+            replicated_length > length)
+            return ASF_ERROR_INVALID_LENGTH;
         datap += replicated_length;
         bytesread += replicated_length;
 
@@ -266,6 +274,10 @@ int asf_read_packet(uint8_t** audiobuf, int* audiobufsize, int* packetlength,
 
         if (replicated_length==1)
             datap++;
+
+        /* not past the packet, or the end of a file that was cut off */
+        if (payload_datalen > (uint32_t)(end - datap))
+            payload_datalen = end - datap;
 
         if (stream_id == wfx->audiostream)
         {
