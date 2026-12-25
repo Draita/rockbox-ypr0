@@ -32,15 +32,15 @@
 
 static int last_key = BUTTON_NONE;
 static bool last_headphones, skip_poll;
+static unsigned int poll_count;
 
 int button_read_device(void)
 {
-    static int count;
     int key = BUTTON_NONE;
 
     /* a held button is still read every tick, so repeats are unaffected */
     skip_poll = !is_backlight_on(false) && last_key == BUTTON_NONE &&
-                ++count % SCREEN_OFF_DIVIDER != 0;
+                ++poll_count % SCREEN_OFF_DIVIDER != 0;
     if (skip_poll)
         return last_key;
 
@@ -75,6 +75,15 @@ int button_read_device(void)
 
     last_key = key;
     return key;
+}
+
+/* Ticks until the pins are looked at again (tick thread only) */
+int button_poll_ticks(void)
+{
+    if (is_backlight_on(false) || last_key != BUTTON_NONE)
+        return 1;
+
+    return SCREEN_OFF_DIVIDER - poll_count % SCREEN_OFF_DIVIDER;
 }
 
 bool headphones_inserted(void)

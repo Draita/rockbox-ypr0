@@ -1451,3 +1451,17 @@ void pcmbuf_set_low_latency(bool state)
 {
     low_latency_mode = state;
 }
+
+/* Return how many ticks to wait for space after pcmbuf_request_buffer() found
+   none */
+int pcmbuf_full_wait(void)
+{
+#if defined(SAMSUNG_YPR0) && !defined(SIMULATOR)
+    /* No space comes free while paused and there are seconds of data to resume
+       with, so don't keep waking the CPU. Low-latency mode has only 1/4s. */
+    if (!low_latency_mode &&
+        mixer_channel_status(PCM_MIXER_CHAN_PLAYBACK) == CHANNEL_PAUSED)
+        return HZ/2;
+#endif
+    return HZ/20;
+}

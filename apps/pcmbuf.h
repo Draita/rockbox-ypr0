@@ -79,5 +79,6 @@ void pcmbuf_sync_position_update(void);
 /* Misc */
 bool pcmbuf_is_lowdata(void);
 void pcmbuf_set_low_latency(bool state);
+int pcmbuf_full_wait(void);
 
 #endif /* PCMBUF_H */

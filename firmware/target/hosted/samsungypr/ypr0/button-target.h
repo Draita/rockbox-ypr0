@@ -22,6 +22,7 @@
 #define _BUTTON_TARGET_H_
 
 void button_close_device(void);
+int button_poll_ticks(void);
 
 /* Logical buttons key codes */
 #define BUTTON_UP           0x00000001

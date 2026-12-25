@@ -133,6 +133,9 @@ struct blocker_splay
 };
 
 void core_idle(void);
+#ifdef HAVE_LAZY_TICK
+long core_sleep_ticks(void);
+#endif
 void core_wake(IF_COP_VOID(unsigned int core));
 
 /* Allocate a thread in the scheduler */

@@ -113,6 +113,9 @@
 #define HAVE_FMRADIO_IN
 #define INPUT_SRC_CAPS SRC_CAP_FMRADIO
 
+/* Sleep through several ticks when idle with the screen off (kernel-unix.c) */
+#define HAVE_LAZY_TICK
+
 #define REC_SAMPR_CAPS HW_SAMPR_CAPS /* Same as playback */
 #define HAVE_RECORDING
 

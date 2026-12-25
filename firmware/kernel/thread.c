@@ -1174,6 +1174,23 @@ void core_idle(void)
     core_sleep(IF_COP(CURRENT_CORE));
 }
 
+#ifdef HAVE_LAZY_TICK
+/*---------------------------------------------------------------------------
+ * Number of ticks the scheduler can stay in core_sleep(), 0 if it has work
+ * now. Only valid while the core is kept from leaving core_sleep().
+ *---------------------------------------------------------------------------
+ */
+long core_sleep_ticks(void)
+{
+    struct core_entry *corep = __core_id_entry(CURRENT_CORE);
+
+    if (!RTR_EMPTY(&corep->rtr))
+        return 0;
+
+    return MAX(corep->next_tmo_check - current_tick, 0);
+}
+#endif /* HAVE_LAZY_TICK */
+
 /*---------------------------------------------------------------------------
  * Create a thread. If using a dual core architecture, specify which core to
  * start the thread on.

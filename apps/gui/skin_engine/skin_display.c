@@ -859,6 +859,12 @@ int skin_wait_for_action(enum skinnable_screens skin, int context, int timeout)
     bool peak_meter_enabled = false;
     FOR_NB_SCREENS(i)
         peak_meter_enabled |= skin_get_gwps(skin, i)->data->peak_meter_enabled;
+#ifdef SAMSUNG_YPR0
+    /* Nobody sees the meter while the screen is off: wait for the action
+     * instead of measuring and drawing. Turning on wakes this up again. */
+    if (!lcd_active())
+        peak_meter_enabled = false;
+#endif
     if (!peak_meter_enabled)
         return get_action(context, timeout);
 

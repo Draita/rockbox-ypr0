@@ -245,7 +245,7 @@ static void codec_pcmbuf_insert_callback(
 
             /* It may be awhile before space is available but we want
                "instant" response to any message */
-            queue_wait_w_tmo(&codec_queue, NULL, HZ/20);
+            queue_wait_w_tmo(&codec_queue, NULL, pcmbuf_full_wait());
         }
         else
         {

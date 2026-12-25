@@ -41,6 +41,54 @@ static pthread_cond_t wfi_cond = PTHREAD_COND_INITIALIZER;
 static pthread_mutex_t wfi_mtx = PTHREAD_MUTEX_INITIALIZER;
 static long tick_interval_ns;
 
+#ifdef HAVE_LAZY_TICK
+/* The normal tick tasks (button_tick and car_adapter_tick) may be called for
+ * several ticks in one go. With any more of them every tick is kept. */
+#define NUM_LAZY_TASKS  2
+
+static bool wfi_waiting; /* protected by wfi_mtx */
+static int timer_prio;
+
+/*
+ * Wake the scheduler up if it has something to do. Returns the number of
+ * ticks to sleep.
+ *
+ * The main thread holds wfi_mtx all the time, except when it is idle in
+ * wait_for_interrupt(). It cannot leave that before wfi_waiting is cleared
+ * here, right after the tick tasks were run. So it never sees the late
+ * current_tick of a long sleep. */
+static int tick_wakeup(void)
+{
+    extern void (*tick_funcs[MAX_NUM_TICK_TASKS+1])(void);
+    long ticks = 1;
+    bool wakeup = false;
+
+    if (pthread_mutex_trylock(&wfi_mtx) != 0)
+        return 1; /* busy */
+
+    if (wfi_waiting)
+    {
+        ticks = core_sleep_ticks();
+        if (ticks == 0)
+        {
+            wakeup = true;
+            wfi_waiting = false;
+        }
+        /* timer callbacks run in other threads and can wake up ours */
+        if (wakeup || timer_prio >= 0 || tick_funcs[NUM_LAZY_TASKS] != NULL)
+            ticks = 1;
+        else
+            ticks = MIN(ticks, button_poll_ticks());
+    }
+
+    pthread_mutex_unlock(&wfi_mtx);
+    if (wakeup)
+        pthread_cond_signal(&wfi_cond);
+
+    return ticks;
+}
+#endif /* HAVE_LAZY_TICK */
+
 /*
  * Call the tick tasks and wake the scheduler up, once per tick.
  *
@@ -49,13 +97,14 @@ static long tick_interval_ns;
 static void * tick_thread(void *arg)
 {
     struct timespec next, now;
+    int i, ticks = 1;
     (void)arg;
 
     clock_gettime(CLOCK_MONOTONIC, &next);
 
     while (1)
     {
-        next.tv_nsec += tick_interval_ns;
+        next.tv_nsec += ticks * tick_interval_ns;
         if (next.tv_nsec >= 1000000000)
         {
             next.tv_nsec -= 1000000000;
@@ -70,8 +119,13 @@ static void * tick_thread(void *arg)
         if (now.tv_sec - next.tv_sec > 1)
             next = now;
 
-        call_tick_tasks();
+        for (i = 0; i < ticks; i++)
+            call_tick_tasks();
+#ifdef HAVE_LAZY_TICK
+        ticks = tick_wakeup();
+#else
         interrupt();
+#endif
     }
 
     return NULL;
@@ -83,7 +137,11 @@ static void * tick_thread(void *arg)
  * other mechanisms could use them as well */
 void wait_for_interrupt(void)
 {
-    pthread_cond_wait(&wfi_cond, &wfi_mtx);
+#ifdef HAVE_LAZY_TICK
+    wfi_waiting = true;
+    while (wfi_waiting)
+#endif
+        pthread_cond_wait(&wfi_cond, &wfi_mtx);
 }
 
 /*
