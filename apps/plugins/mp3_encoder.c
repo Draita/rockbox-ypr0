@@ -2694,6 +2694,12 @@ enum plugin_status plugin_start(const void* parameter)
             init_mp3_encoder_engine((cfg.channels==2), brate[srat], cfg.samplerate);
             get_mp3_filename(wav_filename);
             mp3file = rb->open(mp3_name , O_WRONLY|O_CREAT|O_TRUNC, 0666);
+            if (mp3file < 0)
+            {
+                rb->close(wavfile);
+                rb->splash(HZ*2, "could not create file!");
+                return PLUGIN_ERROR;
+            }
             frames  = 0;
 
             tim = *rb->current_tick;
