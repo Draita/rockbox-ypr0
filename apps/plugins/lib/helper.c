@@ -20,6 +20,7 @@
 
 #include "plugin.h"
 #include "helper.h"
+#include "pluginlib_exit.h"
 
 int talk_val(long n, int unit, bool enqueue)
 {
@@ -197,3 +198,20 @@ void buttonlight_brightness_set(int brightness)
 
 void buttonlight_brightness_use_setting(void){}
 #endif /* !HAVE_BUTTONLIGHT_BRIGHTNESS */
+
+void handle_system_events(void)
+{
+    int button;
+
+    while ((button = rb->button_get(false)) != BUTTON_NONE)
+        if (button & SYS_EVENT)
+            exit_on_usb(button);
+}
+
+void warn_no_saves(void)
+{
+#ifdef HAVE_READONLY_STORAGE
+    if (!rb->file_exists(ROCKBOX_DIR "/allow-writes"))
+        rb->splash(HZ*2, "Read-only card: the game can't be saved");
+#endif
+}
