@@ -921,6 +921,44 @@ static const char * copy_fat_sector(uint32_t s)
             ? "the card did not take a write" : NULL;
 }
 
+/* Does the card give back what it was given? Find out where it can't hurt:
+ * in the first cluster which both FATs call free. */
+static const char * try_card(uint32_t differs)
+{
+    static const char bad[] = "the card did not take a write";
+    const uint32_t count = MIN(g.l.cluster_sectors, FAT_CHUNK);
+    uint8_t *back = chunk + FAT_CHUNK * SECTOR;
+    uint32_t c = 2;
+
+    while (in_range(c) && (get(USED, c) || c / FAT_ENTRIES == differs))
+        c++;
+    if (!in_range(c))
+        return "the card is full";
+
+    const uint32_t fat = g.l.start + g.l.fat + c / FAT_ENTRIES;
+    if (storage_read_sectors(fat, 1, chunk) ||
+        storage_read_sectors(fat + g.l.fat_sectors, 1, back))
+        return reading;
+    if ((le32(chunk + c % FAT_ENTRIES * 4) & ENTRY_MASK) ||
+        (le32(back + c % FAT_ENTRIES * 4) & ENTRY_MASK))
+        return broken;
+
+    /* something else each time and in each sector */
+    uint32_t x = (uint32_t)current_tick * 2654435761u + c;
+    for (uint32_t i = 0; i < count * SECTOR; i += 4)
+    {
+        x = x * 1664525 + 1013904223;
+        memcpy(chunk + i, &x, 4);
+    }
+    memset(back, 0, count * SECTOR);
+
+    if (sdguard_write(cluster_sector(c), count, chunk))
+        return bad;
+    if (storage_read_sectors(cluster_sector(c), count, back))
+        return reading;
+    return memcmp(chunk, back, count * SECTOR) ? bad : NULL;
+}
+
 const char * sdguard_start(void)
 {
     static bool done;
@@ -975,7 +1013,8 @@ const char * sdguard_start(void)
     if (!why)
     {
         g.on = true;
-        if (differs != ~0u)
+        why = try_card(differs);
+        if (!why && differs != ~0u)
             why = copy_fat_sector(differs);
         if (!why && twice.count)
             why = drop_twin();
