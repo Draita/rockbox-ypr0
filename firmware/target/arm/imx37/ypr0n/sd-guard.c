@@ -33,7 +33,8 @@
  *    with the card: entries may only lead to clusters which are ours;
  *  - a FAT sector is compared with the card: only entries of clusters which
  *    are ours or free may change, and only to lead to clusters which are ours;
- *  - the second FAT gets what the first one holds;
+ *  - the second FAT is written first, so that a card which stores something
+ *    else spoils the copy that nobody reads;
  *  - in FSInfo only the two counters may change;
  *  - all else is refused: partition table, boot sector, root folder, other
  *    folders, other partitions.
@@ -428,10 +429,19 @@ static bool change_ok(enum kind kind, uint32_t start)
     case FOLDER:
         return dir_write_ok(out_buf, card_buf);
     case FAT_1:
-        return fat_write_ok(start - g.l.start - g.l.fat, out_buf, card_buf);
+        /* last: everybody reads this one, so the other has to be good */
+        return !storage_read_sectors(start + g.l.fat_sectors, 1, check_buf) &&
+               !memcmp(check_buf, out_buf, SECTOR) &&
+               fat_write_ok(start - g.l.start - g.l.fat, out_buf, card_buf);
     case FAT_2:
-        return !storage_read_sectors(start - g.l.fat_sectors, 1, check_buf) &&
-               !memcmp(check_buf, out_buf, SECTOR);
+        /* what the first one holds: the repair at the start. Otherwise both
+         * must be the same still. */
+        if (storage_read_sectors(start - g.l.fat_sectors, 1, check_buf))
+            return false;
+        return !memcmp(check_buf, out_buf, SECTOR) ||
+               (!memcmp(check_buf, card_buf, SECTOR) &&
+                fat_write_ok(start - g.l.start - g.l.fat - g.l.fat_sectors,
+                             out_buf, card_buf));
     case INFO:
         return !memcmp(card_buf, out_buf, 488) &&
                !memcmp(card_buf + 496, out_buf + 496, SECTOR - 496);

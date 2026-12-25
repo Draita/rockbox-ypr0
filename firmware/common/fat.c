@@ -538,14 +538,18 @@ void dc_writeback_callback(IF_MV(int volume,) sector_t sector, void *buf)
 
     sector += fat_bpb->startsector;
 
+#ifdef HAVE_GUARDED_WRITES
+    /* The first FAT last: it is the one that is read */
+    for (sector += (copies - 1) * fat_bpb->fatsize; copies--;
+         sector -= fat_bpb->fatsize)
+        if (storage_write_sectors(IF_MD(fat_bpb->drive,) sector, 1, buf) < 0)
+            return;     /* writing is off now, see guard_check() */
+#else
     while (1)
     {
         int rc = storage_write_sectors(IF_MD(fat_bpb->drive,) sector, 1, buf);
         if (rc < 0)
         {
-#ifdef HAVE_GUARDED_WRITES
-            return;     /* writing is off now, see guard_check() */
-#endif
             panicf("%s() - Could not write sector %llu"
                    " (error %d)\n", __func__, (uint64_t)sector, rc);
         }
@@ -556,6 +560,7 @@ void dc_writeback_callback(IF_MV(int volume,) sector_t sector, void *buf)
         /* Update next FAT */
         sector += fat_bpb->fatsize;
     }
+#endif /* HAVE_GUARDED_WRITES */
 }
 
 static void raw_dirent_set_fstclus(union raw_dirent *ent, long fstclus)
