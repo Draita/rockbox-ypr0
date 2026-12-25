@@ -157,6 +157,47 @@
 // #define AUTOROCK     VIEWERS_DATA_DIR"/imageviewer.rock"
 // #define AUTOROCK_ARG "/jpegs/sample.jpg"
 
+#if defined(SAMSUNG_YPR0) && !defined(SIMULATOR)
+/* Note how long each part of the startup takes in /.rockbox/boot_times.txt */
+#include <time.h>
+#define BOOT_MARKS 16
+static struct { const char *name; long ms; } boot_marks[BOOT_MARKS];
+static int boot_mark_count;
+
+static void boot_mark(const char *name)
+{
+    struct timespec ts;
+    if (boot_mark_count >= BOOT_MARKS)
+        return;
+    clock_gettime(CLOCK_MONOTONIC, &ts); /* counts from the start of Linux */
+    boot_marks[boot_mark_count].name = name;
+    boot_marks[boot_mark_count++].ms = ts.tv_sec*1000 + ts.tv_nsec/1000000;
+}
+
+static void boot_log_write(void)
+{
+    long last = 0;
+    int fd = open(ROCKBOX_DIR "/boot_times.txt", O_WRONLY|O_CREAT|O_APPEND, 0666);
+    if (fd < 0)
+        return;
+    if (ffilesize(fd) > 16*1024) /* keep the last few dozen starts only */
+        ftruncate(fd, 0);
+    fdprintf(fd, "-- start, milliseconds\n");
+    for (int i = 0; i < boot_mark_count; i++)
+    {
+        fdprintf(fd, "%6ld  %s\n", boot_marks[i].ms - last, boot_marks[i].name);
+        last = boot_marks[i].ms;
+    }
+    fdprintf(fd, "%6ld  total\n", last);
+    close(fd);
+}
+#define BOOT_MARK(name)  boot_mark(name)
+#define BOOT_LOG_WRITE() boot_log_write()
+#else
+#define BOOT_MARK(name)
+#define BOOT_LOG_WRITE()
+#endif
+
 static void init(void);
 /* main(), and various functions called by main() and init() may be
  * be INIT_ATTR. These functions must not be called after the final call
@@ -243,6 +284,8 @@ int main(void)
     validate_start_directory_init();
     /* no calls INIT_ATTR functions after this point anymore!
      * see definition of INIT_ATTR in config.h */
+    BOOT_MARK("menus");
+    BOOT_LOG_WRITE();
     CHART(">root_menu");
     root_menu();
 }
@@ -363,6 +406,7 @@ static void init_tagcache(void)
 
 static void init(void)
 {
+    BOOT_MARK("Linux, until Rockbox starts");
     system_init();
     core_allocator_init();
     kernel_init();
@@ -374,6 +418,7 @@ static void init(void)
 #endif
     enable_irq();
     lcd_init();
+    BOOT_MARK("kernel, screen");
 #ifdef HAVE_REMOTE_LCD
     lcd_remote_init();
 #endif
@@ -381,6 +426,7 @@ static void init(void)
         global_status.font_id[i] = FONT_SYSFIXED;
     font_init();
     show_logo_boot();
+    BOOT_MARK("logo");
     button_init();
     powermgmt_init();
     backlight_init();
@@ -402,6 +448,7 @@ static void init(void)
 #if CONFIG_TUNER
     radio_init();
 #endif
+    BOOT_MARK("buttons, battery, radio");
     prng_init();
 
     /* Keep the order of this 3 (viewportmanager handles statusbars)
@@ -412,15 +459,18 @@ static void init(void)
     viewportmanager_init();
 
     storage_init();
+    BOOT_MARK("SD card");
 #ifdef HOSTED_USES_STORAGEAPI
     if (disk_mount_all() <= 0)
         panicf("No usable FAT16/FAT32 partition found");
 #endif
     pcm_init();
     dsp_init();
+    BOOT_MARK("sound");
     settings_reset();
     settings_load();
     settings_apply(true);
+    BOOT_MARK("settings, font");
     init_battery_tables();
 #ifdef HAVE_DIRCACHE
     init_dircache(true);
@@ -429,13 +479,16 @@ static void init(void)
 #ifdef HAVE_TAGCACHE
     init_tagcache();
 #endif
+    BOOT_MARK("music database");
     tree_mem_init();
     filetype_init();
     playlist_init();
     shortcuts_init();
     audio_init();
+    BOOT_MARK("playlist, playback");
     talk_announce_voice_invalid(); /* notify user w/ voice prompt if voice file invalid */
     settings_apply_skins();
+    BOOT_MARK("theme");
 
 /* do USB last so prompt (if enabled) can work correctly if USB was inserted with device off,
  * also doesn't hurt that it will display the nice pretty backdrop this way too. */
