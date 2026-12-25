@@ -29,6 +29,9 @@
 #include "ccm-imx37.h"
 #include "console-ypr0n.h"
 #include "ramlog.h"
+#ifdef YPR0N_MENU
+#include "lcd-target.h"
+#endif
 
 /** Watchdog **/
 #define WDOG_WCR        REG16(WDOG1_BASE_ADDR + 0)
@@ -120,7 +123,9 @@ void system_wfi_is_wait(void)
 /** Start **/
 void system_init(void)
 {
+#ifndef YPR0N_MENU /* that has its own limit too, see button_tick() */
     wdt_require();
+#endif
     gpt_start();
     ramlog_init();
     con_init(NULL, 0, 0);
@@ -220,6 +225,11 @@ void system_exception_wait(void)
 {
     con_printf("Power = restart. When the screen goes\n"
                "dark, hold Power for 2 seconds.\n");
+#ifdef YPR0N_MENU
+    /* Nothing sends the picture by itself */
+    panel_write_rect((uint8_t *)FRAME, FRAME_STRIDE, 0, 0,
+                     LCD_WIDTH, LCD_HEIGHT);
+#endif
     /* A button that is stuck, or still held, doesn't count */
     bool released = false;
     for (int i = 0; i < 30 * 100; i++)

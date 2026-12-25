@@ -50,6 +50,10 @@ void ascodec_init(void)
     const struct loader_info *info = loader_info_get();
     pmu_id_expected = info && info->pmu_version & LOADER_PMU_KNOWN ?
                       (int)(info->pmu_version & 0xff) : -1;
+#ifdef YPR0N_MENU
+    if (!info)  /* started before Linux: what this player's chip has */
+        pmu_id_expected = 0x61;
+#endif
     pmu_id = read_reg(AS3514_SYSTEM);
     identified = pmu_id >= 0 && pmu_id == pmu_id_expected &&
                  read_reg(AS3514_SYSTEM) == pmu_id;
