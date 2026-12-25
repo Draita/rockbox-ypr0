@@ -1,0 +1,5 @@
+gpSP, https://github.com/libretro/gpsp
+Commit b512f784e8404a5c917e1012ce0970d6e55ab68e, GPL version 2 (see COPYING).
+
+Only the files needed for ARM are included. Changed for Rockbox: gba_memory.c
+takes its ROM memory from gpsp_rom_block() in ../rockbox.c instead of malloc().
