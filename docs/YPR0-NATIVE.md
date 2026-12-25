@@ -82,7 +82,8 @@ Each is a separate start menu entry and proves only itself.
 1. core: MMU, caches, interrupts, tick, I2C reads, battery, clock.
 2. screen: own screen setup, SPI, then IPU.
 3. sd: read-only card test with checksums.
-4. audio: quiet tone, muted first, Up/Down volume within a low limit.
+4. audio: a soft tone that rises to a normal level (-18 dB), muted first,
+   Up/Down volume with a limit of -12 dB. The log has the registers.
 5. sleep: wait mode, then deep sleep, woken by the power button.
    Linux proves only the deep sleep. Its idle loop never uses wait mode:
    mxc_clocks_init (0xC000B914) sets mxc_jtag_enabled, so arch_idle
