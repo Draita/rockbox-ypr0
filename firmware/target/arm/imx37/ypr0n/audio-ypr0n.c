@@ -17,6 +17,7 @@
  * KIND, either express or implied.
  *
  ****************************************************************************/
+#include <stdio.h>
 #include "config.h"
 #include "system.h"
 #include "kernel.h"
@@ -37,6 +38,10 @@ void audio_ypr0n_mute(bool mute)
     gpio_mute(mute || !pmu_identified());
     /* Times as the kernel: 50 + 100 ms and 100 ms */
     sleep(mute ? HZ * 15 / 100 : HZ / 10);
+    /* Then the kernel lets go of the pin, and the pad keeps the level. Muted
+     * it stays driven here. */
+    if (!mute && pmu_identified())
+        gpio_dir(2, 17, false);
 }
 
 void audio_ypr0n_close(void)
@@ -173,13 +178,17 @@ void audio_input_mux(int source, unsigned flags)
 #include "ascodec-target.h"
 #include "console-ypr0n.h"
 #include "ypr0n-stages.h"
+#include "ramlog.h"
 
-/* Tenths of a dB. The tone itself is 12 dB below full scale, so the loudest
- * this can get is 42 dB below what the output can do. */
-#define VOL_START           (-540)
+/* Tenths of a dB, one step of the chip at a time. The tone is 15 dB (RMS) below
+ * full scale, about as loud as music at the same setting. The owner of the
+ * player listens at -18 dB: it rises to that by itself. */
+#define VOL_START           (-420)
+#define VOL_NORMAL          (-180)
 #define VOL_MIN             (-690)
-#define VOL_MAX             (-300)
-#define VOL_STEP            30
+#define VOL_MAX             (-120)
+#define VOL_STEP            15
+#define VOL_RISE_TIME       HZ  /* per step: 16 s in all */
 
 /* Made in the interrupt while the FIFO holds 90 us, so keep it short */
 #define TONE_FRAMES         128
@@ -298,54 +307,145 @@ static bool codec_as_linux_left_it(void)
     return ok;
 }
 
-/* Sample rate over half a second, 0 if the SSI has no clock */
+/** What the hardware says, for the log **/
+
+static void log_regs(const char *name, uint32_t base, const uint16_t *offset,
+                     int count)
+{
+    char line[120];
+    int len = 0;
+
+    for (int i = 0; i < count; i++)
+        len += snprintf(line + len, sizeof (line) - len, " %03x=%lx",
+                        offset[i], (unsigned long)REG32(base + offset[i]));
+    ramlog_printf("%s%s", name, line);
+}
+
+#define LOG_REGS(name, base, ...) do { \
+        static const uint16_t offset[] = { __VA_ARGS__ }; \
+        log_regs(name, base, offset, ARRAYLEN(offset)); } while (0)
+
+static bool mute_pin_high(void)
+{
+    return gpio_read(2, 17);
+}
+
+/* Not the SSI's status register, the driver needs what it says. Without its
+ * clock the SSI can't be read at all. */
+static void log_sound(const char *when, bool ssi_clock)
+{
+    char line[80];
+    int len = 0;
+
+    ramlog_printf("-- %s: mute pin %s, plug %s", when,
+                  mute_pin_high() ? "high" : "low",
+                  headphones_inserted() ? "in" : "out");
+    LOG_REGS("GPIO2", GPIO2_BASE_ADDR, 0x00, 0x04, 0x08);
+    LOG_REGS("CCM", CCM_BASE_ADDR, 0x34, 0x44, 0x94, 0x9c);
+    /* Mute pin, data out, data in, bit clock, frame clock, GPIO1_6 */
+    LOG_REGS("pad mux", IOMUXC_BASE_ADDR,
+             0x118, 0x124, 0x128, 0x12c, 0x130, 0x228);
+    LOG_REGS("pad ctl", IOMUXC_BASE_ADDR,
+             0x378, 0x384, 0x388, 0x38c, 0x390, 0x4ec);
+    LOG_REGS("AUDMUX", AUDMUX_BASE_ADDR, 0x08, 0x0c, 0x20, 0x24);
+    if (ssi_clock)
+    {
+        LOG_REGS("SSI2", SSI2_BASE_ADDR, 0x10, 0x18, 0x1c, 0x24, 0x2c, 0x48);
+        ramlog_printf("frames %lu gaps %lu", pcm_ypr0n_stats.frames,
+                      pcm_ypr0n_stats.underruns);
+    }
+    for (int reg = 0; reg < AS3514_NUM_AUDIO_REGS; reg++)
+        len += snprintf(line + len, sizeof (line) - len, " %02x",
+                        (unsigned)pmu_read(reg, 0) & 0xff);
+    ramlog_printf("chip 00:%s", line);
+}
+
+/* How often the four pads of the codec are seen high. Something between none
+ * and all of them moves. All or none proves nothing: a pad that belongs to
+ * the AUDMUX may not be visible for the GPIO block. */
+static void log_pads(void)
+{
+    int high[4] = { 0 };
+
+    for (int n = 0; n < 2000; n++)
+    {
+        uint32_t pins = REG32(GPIO2_BASE_ADDR + 0x08) >> 20;
+        for (int i = 0; i < 4; i++)
+            high[i] += pins >> i & 1;
+    }
+    ramlog_printf("GPIO2_20-23 high in %d %d %d %d of 2000",
+                  high[0], high[1], high[2], high[3]);
+}
+
+/* Frames that left the FIFO in a second of the timer, 0 if the SSI has no
+ * clock. This says nothing about what is behind the SSI. */
 static unsigned int measure_rate(void)
 {
-    /* Start at a tick */
-    stage_wait_button(1);
+    unsigned long start = usec_timer(), us;
     unsigned long frames = pcm_ypr0n_stats.frames;
-    long tick = current_tick;
-    long ticks;
 
-    while ((ticks = current_tick - tick) < HZ / 2)
+    while ((us = usec_timer() - start) < 1000000)
         stage_wait_button(1);
+    frames = pcm_ypr0n_stats.frames - frames;
+    ramlog_printf("%lu frames in %lu us", frames, us);
 
-    return (pcm_ypr0n_stats.frames - frames) * HZ / ticks;
+    return (uint64_t)frames * 1000000 / us;
 }
+
+static int volume;
+static bool rising;
 
 static void set_volume(int vol)
 {
+    volume = vol;
     audiohw_set_volume(vol, vol);
-    con_printf("volume %d dB\n", vol / 10);
+    ramlog_printf("volume %d.%d dB", vol / 10, -vol % 10);
 }
 
-/* Play for a while (0: until Power). False if Power was pressed. */
-static bool tone_run(int ticks, int *vol)
+/* Play for a while, or with 0 ticks until one of these buttons, which is
+ * returned. Power always ends it. */
+static int tone_run(int ticks, int buttons)
 {
     long end = current_tick + ticks;
+    long next_step = current_tick + VOL_RISE_TIME;
 
     while (ticks == 0 || TIME_BEFORE(current_tick, end))
     {
         int button = stage_wait_button(HZ / 10);
 
-        if (button & BUTTON_POWER)
-            return false;
-        if ((button & BUTTON_UP) && *vol < VOL_MAX)
-            set_volume(*vol += VOL_STEP);
-        if ((button & BUTTON_DOWN) && *vol > VOL_MIN)
-            set_volume(*vol -= VOL_STEP);
+        if (button & (buttons | BUTTON_POWER))
+            return button;
+        if (button & (BUTTON_UP | BUTTON_DOWN))
+            rising = false;
+        if ((button & BUTTON_UP) && volume < VOL_MAX)
+            set_volume(volume + VOL_STEP);
+        if ((button & BUTTON_DOWN) && volume > VOL_MIN)
+            set_volume(volume - VOL_STEP);
 
-        con_status(CON_LINES - 1, "%lu s, %lu gaps",
-                   pcm_ypr0n_stats.frames / 44100, pcm_ypr0n_stats.underruns);
+        if (rising && !TIME_BEFORE(current_tick, next_step))
+        {
+            if (volume < VOL_NORMAL)
+                set_volume(volume + VOL_STEP);
+            else
+                rising = false;
+            next_step = current_tick + VOL_RISE_TIME;
+        }
+
+        con_status(CON_LINES - 2, "Level %d.%d dB%s", volume / 10,
+                   -volume % 10, rising ? ", getting louder" :
+                   volume >= VOL_MAX ? ", the loudest here" : "");
+        con_status(CON_LINES - 1, "Headphones: %s    %lu gaps",
+                   headphones_inserted() ? "yes" : "NO",
+                   pcm_ypr0n_stats.underruns);
     }
 
-    return true;
+    return BUTTON_NONE;
 }
 
 int stage_audio(void)
 {
-    int vol = VOL_START;
     int button;
+    bool heard = false, sides = false;
 
     con_clear();
     if (!pmu_identified())
@@ -354,12 +454,18 @@ int stage_audio(void)
                    "the volume can't be set: no sound.\n");
         return -1;
     }
-    con_printf("SOUND TEST\n\nheadphones not on your ears yet\n\n"
-               "Lay them on the table. A quiet tone\n"
-               "comes: left, right, both.\n\n"
-               "Up/Down: volume, with a low limit\n"
-               "Power:   mute and stop\n\n"
-               "Middle: start   Power: back\n\n");
+    con_printf("SOUND TEST\n\n"
+               "Plug in the headphones and keep them\n"
+               "OFF your ears.\n\n"
+               "A tone starts softly and gets louder\n"
+               "by itself, to a normal music level.\n"
+               "Hold one side near your ear. Put them\n"
+               "on once you hear it.\n\n");
+    con_printf("Up/Down: set the level yourself\n"
+               "Power:   stop\n\n"
+               "Headphones: %s\n\n"
+               "Middle: start   Power: back\n\n",
+               headphones_inserted() ? "yes" : "NO");
 
     do
         button = stage_wait_button(TIMEOUT_BLOCK);
@@ -367,21 +473,21 @@ int stage_audio(void)
     if (button & BUTTON_POWER)
         return -1;
 
+    con_clear();
     if (!codec_as_linux_left_it())
         con_printf("There may be no sound.\n");
+    log_sound("before", false);
 
     /* Muted by the pin from here on */
     builtin_pcm_sink.ops.init();
-    con_printf("clock select %08lx divider %08lx\n",
-               (unsigned long)CCM_CSCMR1, (unsigned long)CCM_CS2CDR);
 
     /* Silence, so that the codec gets its clock before it is switched on */
     pcm_ypr0n_stats.frames = pcm_ypr0n_stats.underruns = 0;
     tone_start();
     unsigned int rate = measure_rate();
     con_printf("sample rate %u, should be 44100\n", rate);
+    log_sound("silence, muted", true);
 
-    /* The end of the measurement is one tick (2%) uncertain */
     if (rate < 42500 || rate > 45800)
     {
         con_printf("%s\n", rate ? "Wrong audio clock." :
@@ -391,23 +497,44 @@ int stage_audio(void)
         return -1;
     }
 
-    set_volume(vol);
+    set_volume(VOL_START);
     builtin_pcm_sink.ops.postinit();
+    bool unmuted = mute_pin_high();
+    con_printf("Mute pin: %s\n", unmuted ? "high, sound is on" :
+                                          "LOW, STILL MUTED");
 
-    con_printf("LEFT\n");
-    tone_sides(true, false);
-    bool on = tone_run(HZ * 3, &vol);
-    if (on)
+    con_printf("\nBOTH SIDES play now, getting louder\n\n"
+               "Middle: I hear it\n"
+               "Back:   nothing, after 20 seconds\n");
+    rising = true;
+    tone_sides(true, true);
+    sleep(HZ / 2);
+    log_sound("tone", true);
+    log_pads();
+    button = tone_run(0, BUTTON_SELECT | BUTTON_BACK);
+    log_sound("tone, end", true);
+
+    rising = false;
+    if (button & BUTTON_SELECT)
     {
-        con_printf("RIGHT\n");
-        tone_sides(false, true);
-        on = tone_run(HZ * 3, &vol);
-    }
-    if (on)
-    {
-        con_printf("BOTH. Up/Down, Power ends\n");
-        tone_sides(true, true);
-        tone_run(0, &vol);
+        heard = true;
+        con_printf("\nNow LEFT\n");
+        tone_sides(true, false);
+        button = tone_run(HZ * 4, 0);
+        if (button == BUTTON_NONE)
+        {
+            con_printf("Now RIGHT\n");
+            tone_sides(false, true);
+            button = tone_run(HZ * 4, 0);
+        }
+        if (button == BUTTON_NONE)
+        {
+            con_printf("Was that left first, then right?\n"
+                       "Middle: yes   Back: no\n");
+            tone_sides(false, false);
+            sides = tone_run(0, BUTTON_SELECT | BUTTON_BACK) &
+                    BUTTON_SELECT;
+        }
     }
 
     /* Fade out, mute, then stop */
@@ -416,9 +543,22 @@ int stage_audio(void)
     audio_ypr0n_mute(true);
     tone_stop();
     audio_ypr0n_close();
+    log_sound("after", true);
 
-    con_printf("muted. %lu gaps\n", pcm_ypr0n_stats.underruns);
-    return pcm_ypr0n_stats.underruns ? -1 : 0;
+    con_clear();
+    con_printf("SOUND TEST, RESULT\n\n"
+               "Sound heard:     %s, at %d dB\n"
+               "Left and right:  %s\n",
+               heard ? "yes" : "NO", volume / 10,
+               sides ? "good" : heard ? "NOT CONFIRMED" : "-");
+    con_printf("Mute pin:        %s\n"
+               "Headphones:      %s\n"
+               "Sample rate:     %u\n"
+               "Gaps:            %lu\n",
+               unmuted ? "good" : "STAYED LOW",
+               headphones_inserted() ? "yes" : "NO",
+               rate, pcm_ypr0n_stats.underruns);
+    return heard && sides && unmuted && !pcm_ypr0n_stats.underruns ? 0 : -1;
 }
 
 #endif /* BOOTLOADER */

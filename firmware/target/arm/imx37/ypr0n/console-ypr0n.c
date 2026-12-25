@@ -42,18 +42,43 @@ void con_init(void *fb, int stride, int bpp)
     con_x = con_y = 0;
 }
 
+void *con_buffer(void)
+{
+    return (void *)con_fb;
+}
+
+static const unsigned char *glyph_bits(unsigned char c)
+{
+    unsigned int glyph = c - sysfont.firstchar;
+    if (glyph >= (unsigned int)sysfont.size)
+        glyph = '?' - sysfont.firstchar;
+    /* Equal glyphs are stored once */
+    return sysfont.bits + ((const uint16_t *)sysfont.offset)[glyph];
+}
+
+void con_big(int x, int y, int scale, const char *text)
+{
+    if (!con_fb || con_bpp != 24)
+        return;
+
+    for (; *text; text++, x += CHAR_W * scale)
+    {
+        const unsigned char *bits = glyph_bits(*text);
+
+        for (int py = 0; py < CHAR_H * scale; py++)
+            for (int px = 0; px < CHAR_W * scale * 3; px++)
+                con_fb[(y + py) * con_stride + x * 3 + px] =
+                    bits[px / 3 / scale] >> (py / scale) & 1 ? 0xff : 0;
+    }
+}
+
 /* Black or white, so the order of the colours does not matter */
 static void draw_char(int col, int line, unsigned char c)
 {
     if (!con_fb || col >= CON_COLS || line >= CON_LINES)
         return;
 
-    unsigned int glyph = c - sysfont.firstchar;
-    if (glyph >= (unsigned int)sysfont.size)
-        glyph = '?' - sysfont.firstchar;
-    /* Equal glyphs are stored once */
-    const unsigned char *bits = sysfont.bits +
-                                ((const uint16_t *)sysfont.offset)[glyph];
+    const unsigned char *bits = glyph_bits(c);
 
     for (int y = 0; y < CHAR_H; y++)
     {

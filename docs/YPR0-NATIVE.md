@@ -80,9 +80,11 @@ Each is a separate start menu entry and proves only itself.
 0. hello: draws into Linux's framebuffer, feeds the watchdog, buttons on the
    screen, Power = reset. Nothing else is set up.
 1. core: MMU, caches, interrupts, tick, I2C reads, battery, clock.
-2. screen: own screen setup, SPI, then IPU.
+2. screen: three pictures: in Linux's running setup, over SPI, with our own
+   setup. The questions are asked in Linux's picture until the third one.
 3. sd: read-only card test with checksums.
-4. audio: quiet tone, muted first, Up/Down volume within a low limit.
+4. audio: a soft tone that rises to a normal level (-18 dB), muted first,
+   Up/Down volume with a limit of -12 dB. The log has the registers.
 5. sleep: wait mode, then deep sleep, woken by the power button.
    Linux proves only the deep sleep. Its idle loop never uses wait mode:
    mxc_clocks_init (0xC000B914) sets mxc_jtag_enabled, so arch_idle

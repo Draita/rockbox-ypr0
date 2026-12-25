@@ -29,6 +29,10 @@
 /* bpp 16, 24 or 32. fb NULL: only the log. */
 void con_init(void *fb, int stride, int bpp);
 void con_clear(void);
+/* Where it writes, NULL = nowhere */
+void *con_buffer(void);
+/* Text of `scale` times the size, at a pixel position. 24 bits only. */
+void con_big(int x, int y, int scale, const char *text);
 /* Lines wrap, and the screen starts over at the top when it is full */
 void con_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* One line at a fixed place, not in the log: counters and button states */
