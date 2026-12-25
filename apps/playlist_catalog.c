@@ -71,17 +71,17 @@ static size_t get_directory(char* dirbuf, size_t dirbuf_sz)
 {
     const char *pl_dir = PLAYLIST_CATALOG_DEFAULT_DIR;
 
-#ifdef HAVE_GUARDED_WRITES
-    /* In the root of the card nothing can be made */
-    if (!dir_exists(pl_dir))
-        pl_dir = ROCKBOX_DIR "/Playlists";
-#endif
-
     /* directory config is of the format: "dir: /path/to/dir" */
     if (global_settings.playlist_catalog_dir[0] != '\0')
     {
         pl_dir = global_settings.playlist_catalog_dir;
     }
+
+#ifdef HAVE_GUARDED_WRITES
+    /* In the root of the card nothing can be made */
+    if (!strcmp(pl_dir, PLAYLIST_CATALOG_DEFAULT_DIR) && !dir_exists(pl_dir))
+        pl_dir = ROCKBOX_DIR "/Playlists";
+#endif
 
     return path_append(dirbuf, pl_dir, PA_SEP_SOFT, dirbuf_sz);
 }
