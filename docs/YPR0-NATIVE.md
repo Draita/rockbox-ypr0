@@ -18,7 +18,8 @@ brings back the normal system.
    set CCDR bit 17 (IPU_HS_MASK, CCM + 0x04) while the display clock is off.
    It is a handshake mask, no clock setting, and Samsung's kernel writes it.
 4. SD card: read only. The write path does not exist unless built with
-   `-DYPR0N_SD_WRITE`, which is off by default.
+   `-DYPR0N_SD_WRITE`, which is off by default, and then does nothing unless
+   `/.rocknative/allow-writes` is on the card. See "Writing to the card".
 5. The hardware watchdog (WDOG1, 0xC3F98000) is armed by the loader and fed
    only by the main loop. A hang resets the player.
 6. Start only without external power and with at least 40% battery.
@@ -150,3 +151,51 @@ Evidence:
 At every start register 0x20 (design version) is read twice and compared with
 what the loader read under Linux (`pmu_version` in loader-info.h). If that is
 missing or different, all writes to the chip are refused until the next start.
+
+## Writing to the card
+Only in a build with `-DYPR0N_SD_WRITE` (never in the test program), and only
+if the file `/.rocknative/allow-writes` is there at the start. Otherwise no
+write command is sent.
+
+What may change: files and folders in `/.rocknative`, and in `/Playlists` if
+that exists. These two folders themselves can't be removed or renamed.
+
+Four layers, each of which refuses on its own:
+1. `file.c`, `dir.c`: the path (`path_is_writable_internal()`). `EROFS` for
+   everything elsewhere.
+2. `sd-guard.c`: the sector. At the start it reads both FATs and all folders,
+   and keeps for each cluster whether it is used and whether it is ours. File
+   data only goes to clusters which are ours or free; FAT and folder sectors
+   are compared with the card, and only entries which are ours may change.
+   Partition table, boot sector, root folder and all else are refused.
+3. `sdmmc_host.c`: writes only come from the guard.
+4. `sd-ypr0n.c`: the command filter. CMD24 and CMD25 pass, erase, lock, CSD,
+   CID and write protect commands never do.
+
+Each write: status, CRC, busy with a time limit, CMD13. FAT and folder sectors
+are read back. At most three tries, then writing is off until the next start,
+with one message. Panic and exceptions switch it off first.
+
+It stays read only, with a message, if: not FAT32, the dirty or error flag is
+set, the FATs differ in more than one sector, the folders have a mistake, the
+card is write protected, or less than 2 MB is free. Also when it gets full
+while in use.
+
+Power loss: after each sector the card must be in order. `cache_barrier()` in
+`fat.c` puts out what something else depends on; what is dirty at the same time
+may be written in any order. A file which is written again keeps its old
+contents until it is closed, so there is the old or the new one. What waits to
+be saved goes out within about 5 seconds.
+
+What remains after a cut: lost clusters and parts of long names, which do no
+harm and which a disk check on a computer clears. One FAT sector which differs
+from its copy, and one file with two names, are put right at the next start.
+When a file is renamed over another one whose entry is in another sector, a cut
+in between keeps the old one and loses the new one.
+
+What the guard can't see: whether data goes to the right one of our own files,
+and whether a cluster that is freed is still used elsewhere in our folders. A
+sector which the card itself wrote by half, or lost from its own cache, can
+only be noticed at the next start.
+
+Not saved: the database (it can't be built on this player).
