@@ -23,6 +23,7 @@
 #include "synth.h"
 #include "sequencer.h"
 #include "midifile.h"
+#include "lib/pluginlib_exit.h"
 
 
 /* variable button definitions */
@@ -526,6 +527,12 @@ static const struct mixer_play_cbs mixer_cbs = {
     .get_more = get_more,
 };
 
+static void midi_sound_stop(void)
+{
+    rb->pcmbuf_fade(false, false);
+    rb->mixer_channel_stop(PCM_MIXER_CHAN_PLAYBACK);
+}
+
 static int midimain(const void * filename)
 {
     int a, notes_used, vol;
@@ -646,6 +653,7 @@ static int midimain(const void * filename)
     rb->pcmbuf_fade(false, true);
     rb->mixer_channel_play_data(PCM_MIXER_CHAN_PLAYBACK, &mixer_cbs, NULL, 0);
 
+    rb_atexit(midi_sound_stop);
     while (!quit)
     {
     #ifndef SYNC
@@ -657,7 +665,8 @@ static int midimain(const void * filename)
         rb->reset_poweroff_timer();
 
         /* Code taken from Oscilloscope plugin */
-        switch (rb->button_get(false))
+        int button = rb->button_get(false);
+        switch (button)
         {
             case MIDI_VOL_UP:
             case MIDI_VOL_UP | BUTTON_REPEAT:
@@ -744,13 +753,14 @@ static int midimain(const void * filename)
 #endif
             case MIDI_QUIT:
                 quit = true;
+                break;
+
+            default:
+                exit_on_usb(button);
         }
     }
 
-    rb->pcmbuf_fade(false, false);
-    rb->mixer_channel_stop(PCM_MIXER_CHAN_PLAYBACK);
-
-    return 0;
+    return 0; /* midi_sound_stop() follows */
 }
 
 enum plugin_status plugin_start(const void* parameter)
