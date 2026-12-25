@@ -25,6 +25,7 @@
 /* Clock gates: register CCGRn * 16 + field, as in the BSP's clock.c. Only
  * clocks that drivers here need are listed. */
 #define CCM_GATE(reg, cg)   ((reg) * 16 + (cg))
+#define CG_TMAX2            CCM_GATE(1, 1)  /* eSDHC's way to the bus */
 #define CG_I2C1             CCM_GATE(1, 14)
 #define CG_I2C2             CCM_GATE(1, 15)
 #define CG_GPT_IPG          CCM_GATE(2, 7)
@@ -43,6 +44,7 @@
 #define CG_IPU              CCM_GATE(4, 15)
 #define CG_SDMA             CCM_GATE(5, 0)
 #define CG_SPBA             CCM_GATE(5, 1)
+#define CG_GPC_DVFS         CCM_GATE(5, 15)
 
 /* Switch a clock on (running and wait mode), or off again. Off only works
  * for a clock that was switched on here and was off before; clocks that were

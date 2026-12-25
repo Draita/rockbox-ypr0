@@ -25,6 +25,7 @@
 #include "gpio-imx37.h"
 #include "tzic-imx37.h"
 #include "mmu-imx37.h"
+#include "ccm-imx37.h"
 #include "console-ypr0n.h"
 #include "ramlog.h"
 
@@ -103,6 +104,8 @@ void system_wfi_is_wait(void)
     /* mxc_cpu_lp_set(WAIT_CLOCKED), kernel 0xc0023a34. Without this the first
      * WFI would do what Linux chose last: switch off the core, and wake up
      * through the boot ROM. */
+    ccm_gate(CG_GPC_DVFS, true); /* Linux has it off here. Stays on: the bus
+                                  * may hang without it. */
     PLAT_LPC &= ~(1 << 16);
     CCM_CLPCR &= ~3;
     GPC_PGR &= ~(3 << 8);

@@ -236,7 +236,11 @@ int codec_load_buf(int hid, struct codec_api *api)
         return CODEC_ERROR;
     }
 
+#ifdef HAVE_LC_CHECKSUM
+    curr_handle = lc_open_from_mem(codecbuf, rc, CODEC_SIZE);
+#else
     curr_handle = lc_open_from_mem(codecbuf, rc);
+#endif
 
     if (curr_handle == NULL) {
         logf("Codec: load error");
@@ -257,6 +261,13 @@ int codec_load_file(const char *plugin, struct codec_api *api)
 
     if (curr_handle == NULL) {
         logf("Codec: cannot read file");
+#ifdef HAVE_LC_CHECKSUM
+        /* This is the codec's thread, the screen belongs to another */
+        static char msg[80];
+        snprintf(msg, sizeof(msg), "%s.%s: %s", plugin, CODEC_EXTENSION,
+                 lc_error);
+        button_queue_post(SYS_CODEC_REFUSED, (intptr_t)msg);
+#endif
         return CODEC_ERROR;
     }
 

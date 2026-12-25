@@ -836,7 +836,9 @@ static void power_thread(void)
     }
 } /* power_thread */
 
-#if (BATTERY_CAPACITY_DEFAULT > 0) && !defined(BOOTLOADER)
+/* Not from a file on the YP-R0: a wrong one would let the battery run empty */
+#if (BATTERY_CAPACITY_DEFAULT > 0) && !defined(BOOTLOADER) && \
+    !defined(SAMSUNG_YPR0N)
 static bool battery_table_readln(int fd, char * buf, size_t bufsz,
                         const char *name, char **value, int* linect) INIT_ATTR;
 static bool battery_table_readln(int fd, char * buf, size_t bufsz,
@@ -884,7 +886,8 @@ static bool battery_table_readln(int fd, char * buf, size_t bufsz,
 
 void init_battery_tables(void)
 {
-#if (BATTERY_CAPACITY_DEFAULT > 0) && !defined(BOOTLOADER)
+#if (BATTERY_CAPACITY_DEFAULT > 0) && !defined(BOOTLOADER) && \
+    !defined(SAMSUNG_YPR0N)
     /* parse and load user battery levels file */
 #define PWRELEMS (ARRAYLEN(percent_to_volt_discharge))
 

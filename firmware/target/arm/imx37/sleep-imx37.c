@@ -89,7 +89,6 @@
 #define ESDCFG0_MBOOT       0x101557a8
 
 #define CG_RTC              CCM_GATE(4, 13)
-#define CG_GPC_DVFS         CCM_GATE(5, 15)
 
 /** What wakes: two pins, both active high (kernel 0xc0140bb4) **/
 #define PORT_REG(port, reg) REG32(GPIO1_BASE_ADDR + ((port) - 1) * 0x4000 + (reg))
@@ -565,9 +564,9 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level,
 
     restore_irq(oldlevel);
     ascodec_unlock();
+    log_registers("after");     /* reads the GPC, so before its clock goes */
     ccm_gate(CG_GPC_DVFS, false);
     ccm_gate(CG_RTC, false);
-    log_registers("after");
     ramlog_printf("sleep: %s, %u s, timer %u ms, %u rounds, %u clock, %u timer, "
                   "%u spurious", imx37_wake_name(wake), info->seconds,
                   info->timer_ms, info->rounds, info->clock_alarms,

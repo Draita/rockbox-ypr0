@@ -43,6 +43,12 @@ SoC code in `firmware/target/arm/imx37/`, board code in
   the stages below.
 - Normal build: Rockbox itself, everything from the SD card (`/.rocknative` on
   the card).
+  Plugins and codecs run with full rights, so the build puts a CRC32 behind
+  each (`tools/addcrc.pl`) and `firmware/lc-rock.c` refuses a file without a
+  right one before anything in it runs. `battery_levels.cfg` is ignored. If the
+  power chip isn't recognised Rockbox says so and restarts after 10 seconds.
+  The same when the battery couldn't be measured for a minute
+  (`powermgmt-ypr0n.c`).
 
 ## Interfaces between the parts
 | File | Offers |
@@ -78,6 +84,51 @@ Each is a separate start menu entry and proves only itself.
 
 Every stage writes its results to the RAM log. The next Linux start copies it
 to `/mnt/media0/native-log.txt`.
+
+## Clock gates
+On the real bus an access to a block without its clock may hang. So a driver
+switches on every clock of its block before the first access, also those that
+Linux happens to leave on, and `ccm_gate()` reads the gate back before it
+returns. The gates are from the clock table in the player's kernel (0xC022A6F8
+and on): the block's own clock, and of the clocks it depends on those that the
+kernel ever switches fully off. "Linux" is the state it leaves in the
+emulator's `linux.snap`: 0 off, 1 on while running, 3 on.
+
+In the order of the first access:
+
+| Block | Address | Gate | Linux | Switched on by |
+|---|---|---|---|---|
+| WDOG1 | 0xC3F98000 | none in the table; the kernel asks for a `wdog_clk` and finds none | - | - |
+| CCM | 0xE3F8C000 | none | - | - |
+| GPT | 0xC3FA0000 | CCGR2.CG8, CG7 | 3, 0 | `gpt_start()` |
+| RAM log, console | RAM; the picture is the IPU's work | none | - | - |
+| ARM platform | 0xB0404000 | none | - | - |
+| **GPC** | 0xE3F90000 | **CCGR5.CG15** | **0** | `system_wfi_is_wait()`, stays on; also `imx37_sleep()` |
+| TZIC | 0xB0800000 | none | - | - |
+| GPIO1-3 | 0xC3F84000, 88000, 8C000 | none | - | - |
+| L2 | 0xB0000000 | none | - | - |
+| I2C2 (power chip) | 0xE3FC4000 | CCGR1.CG15 | 0 | `i2c_init()`, `transfer()`, off again after each |
+| IOMUX | 0xC3FA8000 | none | - | - |
+| PLL1-3, only read | 0xE3F80000, 84000, 88000 | none | - | - |
+| **eSDHC1** | 0xC0004000 | CCGR2.CG13, CG14 | 0, 0 | `esdhc_clock_init()` |
+| | | **CCGR1.CG1 (TMAX2)** | **0** | the same |
+| | | CCGR5.CG1 (SPBA) | 3 | the same |
+| IPU | 0x9E000000-0x9F0FFFFF | CCGR4.CG15 | 3 | looked at first in `ipu_is_running()`, `ipu_stop()` and `lp_for_level()`, on in `ipu_clocks()` |
+| | | CCGR5.CG12, CG4, CCGR0.CG12 | 3, 3, 3 | the same |
+| CSPI3 (panel) | 0xE3FA8000 | CCGR4.CG11, CG12 | 0, 0 | `spi_open()`, off again in `spi_close()` |
+| SPBA | 0xC003C000 | CCGR5.CG1 | 3 | `audio_ypr0n_init()` |
+| AUDMUX | 0xE3FD0000 | none | - | - |
+| SSI2 | 0xC0014000 | CCGR3.CG9, CG10, CCGR5.CG1 | 0, 0, 3 | `audio_ypr0n_init()` |
+| SDMA | 0xC3FB4000 | CCGR5.CG0, CG1 | 3, 3 | `sdma_init()` |
+| ESDCTL, only read, sleep level 3 | 0xE3FD9000 | none | - | - |
+| SRTC, sleep | 0xC3FA4000 | CCGR4.CG13 | 3 | `imx37_sleep()` |
+
+"None" means that the kernel uses the block without a clock of that name, not
+that somebody has tried it with every gate off. The bus clocks behind it
+(CCGR0.CG0-2, CG12-14, CCGR5.CG12-14) are never switched fully off by Linux and
+not touched here. Not used at all: UART, I2C1, SSI1, CSPI1/2, EPIT, PWM, KPP,
+USB, IIM, SRC, M4IF. Crash reports and the debug screens only use blocks that
+are on by then.
 
 ## I2C buses
 

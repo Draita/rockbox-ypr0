@@ -39,6 +39,8 @@ int pmu_write_allowed(int reg, int sub, int value);
  * what the loader read under Linux (-1: unknown), all writes are refused. */
 extern int pmu_id, pmu_id_expected;
 bool pmu_identified(void);
+/* In powermgmt-ypr0n.c: restarts when the battery can't be measured any more */
+void battery_watch_init(void);
 
 /* How many writes were refused since the start */
 extern unsigned int pmu_refused;

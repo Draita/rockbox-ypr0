@@ -195,6 +195,36 @@ static void plugin_check_open_close__exit(void)
 
 #endif /* HAVE_PLUGIN_CHECK_OPEN_CLOSE */
 
+#ifdef HAVE_LC_CHECKSUM
+/* Before anything is loaded. Whoever loads it still checks that it is the kind
+ * he asked for. */
+const char *lc_check_type(const struct lc_header *hdr)
+{
+    bool plugin = hdr->magic == PLUGIN_MAGIC;
+
+    if (!plugin && hdr->magic != CODEC_MAGIC)
+        return "Not a plugin or codec";
+    if (hdr->target_id != TARGET_ID)
+        return "Made for another player";
+    if (plugin ? hdr->api_version != PLUGIN_API_VERSION &&
+                 hdr->api_version != 1 /* IMGDEC_API_VERSION */ :
+                 hdr->api_version != CODEC_API_VERSION)
+        return "Made for another version";
+    return NULL;
+}
+
+/* For overlays: the plugins only say that it can't be opened */
+static void *plugin_lc_open(const char *filename, unsigned char *buf,
+                            size_t buf_size)
+{
+    void *handle = lc_open(filename, buf, buf_size);
+    if (!handle)
+        splashf(HZ*3, "%s: %s", filename, lc_error);
+    return handle;
+}
+#define lc_open plugin_lc_open
+#endif
+
 static const struct plugin_api rockbox_api = {
     rbversion,
     &global_settings,
@@ -945,6 +975,7 @@ static void plugin_release_pages(void)
 #endif
 }
 
+#undef lc_open /* the plugin itself: see below */
 int plugin_load(const char* plugin, const void* parameter)
 {
     struct plugin_header *p_hdr;
@@ -1010,6 +1041,9 @@ int plugin_load(const char* plugin, const void* parameter)
         }
         /* (voiced above) */
         splashf(HZ*2, str(LANG_PLUGIN_CANT_OPEN), plugin);
+#ifdef HAVE_LC_CHECKSUM
+        splash(HZ*3, lc_error);
+#endif
         return -1;
     }
 

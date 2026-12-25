@@ -651,6 +651,10 @@ static bool esdhc_clock_init(void)
     if (!esdhc.base_clock)
         return false;
 
+    /* All that the kernel's esdhc_clk depends on (its table at 0xc022acd0) and
+     * that can be off. It switches TMAX2 off again after every request. */
+    ccm_gate(CG_SPBA, true);
+    ccm_gate(CG_TMAX2, true);
     ccm_gate(CG_SDHC1_IPG, true);
     ccm_gate(CG_SDHC1, true);
     return true;

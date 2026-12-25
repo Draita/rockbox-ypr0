@@ -24,7 +24,13 @@
 
 void *lc_open(const char *filename, unsigned char *buf, size_t buf_size);
 
-#if defined(HAVE_LC_OPEN_FROM_MEM)
+#ifdef HAVE_LC_CHECKSUM
+/* Why the last lc_open failed */
+extern const char *lc_error;
+/* In apps/plugin.c, which knows the versions: NULL or what is wrong */
+const char *lc_check_type(const struct lc_header *hdr);
+void *lc_open_from_mem(void *addr, size_t blob_size, size_t buf_size);
+#elif defined(HAVE_LC_OPEN_FROM_MEM)
 /* header is always at the beginning of the blob, and handle actually points
  * to the start of the blob (the header is there) */
 static inline void *lc_open_from_mem(void* addr, size_t blob_size)

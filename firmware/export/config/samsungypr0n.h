@@ -111,6 +111,11 @@
 /* As under Linux, so that the same plugins fit */
 #define PLUGIN_BUFFER_SIZE 0x1000000
 
+/* A CRC32 behind every plugin and codec, checked before they run */
+#ifndef BOOTLOADER
+#define HAVE_LC_CHECKSUM
+#endif
+
 #define BOOTFILE_EXT "r0n"
 #define BOOTFILE     "rockbox." BOOTFILE_EXT
 #define BOOTDIR      "/.rockbox"

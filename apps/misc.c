@@ -723,6 +723,11 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
             unpause_action(true);
             return SYS_CAR_ADAPTER_RESUME;
 #endif
+#ifdef HAVE_LC_CHECKSUM
+        case SYS_CODEC_REFUSED:
+            splash(HZ*3, (const char *)button_get_data());
+            return SYS_CODEC_REFUSED;
+#endif
 #ifdef IPOD_ACCESSORY_PROTOCOL
         case SYS_IAP_LOAD_PLAYLIST:
             iap_load_playlist_ui();

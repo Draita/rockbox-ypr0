@@ -59,6 +59,9 @@ void ccm_gate(int gate, bool on)
         {
             gate_was[gate] = reg >> shift & 3;
             CCM_CCGR(gate / 16) = reg | 3u << shift;
+            /* Read back: the clock runs before anything touches its block,
+             * which may be on the other peripheral bus */
+            (void)CCM_CCGR(gate / 16);
         }
     }
     else if (gate_count[gate] && --gate_count[gate] == 0)

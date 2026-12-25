@@ -32,6 +32,9 @@
 void power_init(void)
 {
     ascodec_init();
+#ifndef BOOTLOADER
+    battery_watch_init();
+#endif
 }
 
 /* As Linux's mxc_system_off (kernel 0xc00273f0) */

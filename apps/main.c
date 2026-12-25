@@ -503,6 +503,9 @@ static void init(void)
 #else /* ! (CONFIG_PLATFORM & PLATFORM_HOSTED) */
 
 #include "errno.h"
+#ifdef SAMSUNG_YPR0N
+#include "ascodec-target.h"
+#endif
 
 static void init(void) INIT_ATTR;
 static void init(void)
@@ -552,6 +555,22 @@ static void init(void)
     FOR_NB_SCREENS(i)
         global_status.font_id[i] = FONT_SYSFIXED;
     font_init();
+
+#ifdef SAMSUNG_YPR0N
+    /* Then the battery can't be read either, and nothing would switch the
+     * player off before it is empty */
+    if (!pmu_identified())
+    {
+        lcd_clear_display();
+        lcd_puts(0, 1, "Power chip not recognised.");
+        lcd_puts(0, 2, "The battery can't be checked,");
+        lcd_puts(0, 3, "so Rockbox doesn't start.");
+        lcd_puts(0, 5, "Restarting in 10 seconds");
+        lcd_update();
+        sleep(HZ*10);
+        system_reboot();
+    }
+#endif
 
     settings_reset();
 

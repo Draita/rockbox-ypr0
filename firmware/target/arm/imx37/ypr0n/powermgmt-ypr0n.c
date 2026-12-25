@@ -24,6 +24,14 @@
 #include "ascodec-target.h"
 #include "power.h"
 #include "powermgmt.h"
+#ifndef BOOTLOADER
+#include "backlight.h"
+#include "font.h"
+#include "gpio-imx37.h"
+#include "kernel.h"
+#include "lcd.h"
+#include "ramlog.h"
+#endif
 
 /* Voltages as in the build for Linux, powermgmt-ypr0.c */
 unsigned short battery_level_disksafe = 3470;
@@ -43,6 +51,115 @@ unsigned short percent_to_volt_charge[11] =
     3450, 3670, 3721, 3751, 3782, 3821, 3876, 3941, 4034, 4125, 4200
 };
 
+#ifndef BOOTLOADER
+/** Without the battery's voltage nothing switches off in time. So a bus error
+ ** may last a while, but not longer than this since the last measurement that
+ ** really succeeded. **/
+#define BATTERY_LOST    (HZ * 60)
+
+static volatile long last_measured; /* tick */
+
+/* Millivolts, or < 0. adc_read() can't be used: it doesn't tell errors, and one
+ * in the first byte even looks like a good voltage. */
+static int battery_measure(void)
+{
+    /* The chip says when a measurement is done, in a bit that reading clears
+     * (Rockbox's other AS3543 players). Whether it does so here, where its
+     * interrupt is off, only shows on the player: if the first five all have
+     * it, then a measurement without it has not taken place, and the value is
+     * an old one. */
+    enum { TRIES = 5 };
+    static int tries, seen;
+    bool learning = tries < TRIES;
+    bool flag = learning || seen == TRIES;
+    int irq = 0, high, low;
+
+    ascodec_lock();
+    if (flag)
+        irq = pmu_read(AS3514_IRQ_ENRD2, 0);    /* clears an old one */
+    int rc = irq < 0 ? irq : pmu_write(AS3514_ADC_0, 0, ADC_BATTERY << 4);
+    irq = 0;
+    if (rc >= 0)
+    {
+        /* Well under a millisecond, usually */
+        for (int i = 0; i < 6 && !(irq & IRQ_ADC) && irq >= 0; i++)
+        {
+            ascodec_wait_adc_finished();
+            if (!flag)
+                break;
+            irq = pmu_read(AS3514_IRQ_ENRD2, 0);
+        }
+    }
+    high = pmu_read(AS3514_ADC_0, 0);
+    low = pmu_read(AS3514_ADC_1, 0);
+    ascodec_unlock();
+
+    if (rc < 0 || irq < 0 || high < 0 || low < 0)
+        return -1;
+
+    if (learning)
+    {
+        seen += irq & IRQ_ADC;
+        if (++tries == TRIES)
+            ramlog_printf("battery: done flag in %d of %d", seen, TRIES);
+    }
+    else if (flag && !(irq & IRQ_ADC))
+        return -1;
+
+    int mv = ((high & 3) << 8 | low) * ADC_BATTERY_MV;
+    return mv > 2500 && mv < 5000 ? mv : -1;
+}
+
+/* In the timer's interrupt: whatever runs or hangs, a plugin too, can't keep
+ * it from coming here */
+static void battery_tick(void)
+{
+    long age = current_tick - last_measured;
+
+    /* So that the message can be seen */
+    if (age == BATTERY_LOST - HZ * 2)
+        backlight_on();
+    if (age < BATTERY_LOST)
+        return;
+
+    disable_interrupt(IRQ_FIQ_STATUS);
+    gpio_mute(true);
+    ramlog_puts("battery: no measurement for 60 s, restart");
+
+    lcd_set_viewport(NULL);
+    lcd_set_backdrop(NULL);
+    lcd_set_drawinfo(DRMODE_SOLID, LCD_WHITE, LCD_BLACK);
+    lcd_setfont(FONT_SYSFIXED);
+    lcd_clear_display();
+    lcd_puts(0, 1, "The battery can't be measured");
+    lcd_puts(0, 2, "any more, so Rockbox stops.");
+    lcd_puts(0, 4, "Restarting in 10 seconds");
+    lcd_update();
+
+    for (int i = 0; i < 100; i++)
+        udelay(100000);
+    system_reboot();
+}
+
+void battery_watch_init(void)
+{
+    last_measured = current_tick;
+    tick_add_task(battery_tick);
+}
+
+int _battery_voltage(void)
+{
+    static int last = 3700;
+    int mv = battery_measure();
+
+    if (mv >= 0)
+    {
+        last = mv;
+        last_measured = current_tick;
+    }
+    return last;
+}
+#else
 /* An error reads as 0, which is not a voltage a running player can have. Then
  * the last good value counts, so that a bus error can't switch off. */
 int _battery_voltage(void)
@@ -54,6 +171,7 @@ int _battery_voltage(void)
         last = mv;
     return last;
 }
+#endif
 
 /* The charger is never set up here, only looked at: it goes on as Linux left
  * it, and is safe by itself (the chip regulates). */
