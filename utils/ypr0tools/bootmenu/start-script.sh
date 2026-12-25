@@ -57,7 +57,21 @@ from_tmp() {
     rm -f /tmp/$P
 }
 
-echo "=== start" > $L
+# Only 2-10 mean that it didn't try to sleep. After a sleep the storage gets a
+# fresh start: the script that called this one switches the player off.
+sleep_test() {
+    R=
+    from_tmp sleeptest /mnt/media0/sleep-test.txt $1
+    case "$R" in
+    0|1[1-3])
+        sync
+        exit 0
+        ;;
+    esac
+}
+
+# A damaged storage can be read-only; nothing starts without a log
+echo "=== start" > $L || L=/tmp/rockbox-start.txt
 
 # The last start was a native image: save its log from RAM before anything
 # else uses that memory. Doesn't start the image again. The mark goes away
@@ -94,18 +108,18 @@ poweroff)
     exit 0
     ;;
 sleeptest)
-    from_tmp sleeptest /mnt/media0/sleep-test.txt standby
+    sleep_test standby
     ;;
 sleepfix-*)
     # the kernel module that keeps one more clock on during the sleep
     if insmod boot/sleepfix.ko >> $L 2>&1; then
         now "sleepfix is loaded"
-        from_tmp sleeptest /mnt/media0/sleep-test.txt ${choice#sleepfix-}
+        sleep_test ${choice#sleepfix-}
         rmmod sleepfix >> $L 2>&1
     fi
     ;;
 sleep-mem)
-    from_tmp sleeptest /mnt/media0/sleep-test.txt mem
+    sleep_test mem
     ;;
 native-[0-5])
     # Checksums of the card, to compare with those of stage 3

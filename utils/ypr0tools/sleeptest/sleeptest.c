@@ -525,7 +525,7 @@ static int run_child(int (*fn)(void *), void *arg, int timeout)
 }
 
 struct sample { char path[96]; int max; struct result res; };
-static struct sample s_media, s_root, s_card;
+static struct sample s_media, s_root, s_card, s_log;
 
 static int do_checksum(void *arg)
 {
@@ -549,15 +549,15 @@ static int take_sample(struct sample *s, const char *path, int max)
     return ret;
 }
 
-static int compare(struct sample *s)
+static int compare(struct sample *s, const char *when)
 {
     int ret = run_child(do_checksum, s, CHECK_MS);
     struct result r = sh->res;
 
     if (!ret && (r.crc != s->res.crc || r.bytes != s->res.bytes))
         ret = 2;
-    say("after: %s %d bytes crc %08x, %d ms, %d pages were cached: %s",
-        s->path, r.bytes, r.crc, r.ms, r.cached, !ret ? "same" :
+    say("%s: %s %d bytes crc %08x, %d ms, %d pages were cached: %s",
+        when, s->path, r.bytes, r.crc, r.ms, r.cached, !ret ? "same" :
         ret == 2 ? "DIFFERENT" : ret < 0 ? "STUCK" : "READ ERROR");
     return ret;
 }
@@ -923,8 +923,16 @@ int main(int argc, char **argv)
     close(log_fd);
     log_fd = -1;
     sync();
+    if (take_sample(&s_log, log_path + strlen(ROOT), MAX_READ))
+        refuse(R_LOG, "Can't read the log");
     if (remount(1))
         refuse(R_FS_BUSY, "Storage is in use");
+    /* Samsung's flash layer only looks at the result of its last write at the
+     * next access. That has to be now and not after the sleep. */
+    write_text(DROP_CACHES, "3");
+    if (compare(&s_log, "written") || compare(&s_media, "written") ||
+        compare(&s_root, "written"))
+        refuse(R_SETUP, "The storage check\nfailed");
     write_text(DROP_CACHES, "3");   /* so the check really reads it */
     light(0);
     blank(FB_BLANK_POWERDOWN);      /* suspend does this one as well */
@@ -978,7 +986,7 @@ int main(int argc, char **argv)
     }
 
     /* storage; after one failure the internal storage is left alone */
-    stuck = compare(&s_root) || compare(&s_media);
+    stuck = compare(&s_root, "after") || compare(&s_media, "after");
     if (card.changed)
     {
         card_bad = run_child(do_card, 0, CARD_MS + CHECK_MS);
@@ -1014,7 +1022,8 @@ int main(int argc, char **argv)
         snprintf(text, sizeof text, "\1Awake\n\nSlept %lld seconds\nWoken by: "
                  "%s\n", slept / 1000, woken);
     i = strlen(text);
-    snprintf(text + i, sizeof text - i, "\nStorage: OK\nCard: %s\n\nCode %d",
+    snprintf(text + i, sizeof text - i, "\nStorage: OK\nCard: %s\n\nCode %d\n\n"
+             "The player switches\noff. Start it normally.",
              !card.changed ? "none" : card_bad ? "FAILED" : "OK", code);
     show(text);
     sleep(8);
