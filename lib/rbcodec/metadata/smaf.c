@@ -216,6 +216,9 @@ static unsigned int search_chunk(int fd, const unsigned char *name, int nlen)
         if (memcmp(buf, name, nlen) == 0)
             return chunksize;
 
+        /* that would go back in the file */
+        if (chunksize > 0x7fffffff)
+            break;
         lseek(fd, chunksize, SEEK_CUR);
     }
     DEBUGF("metadata error: missing '%s' chunk\n", name);

@@ -207,6 +207,9 @@ static bool parse_nsfe(int fd, struct mp3entry *id3)
             }
         } /* end switch */
 
+        /* that would go back in the file */
+        if (chunk_size > 0x7fffffff)
+            return false;
         lseek(fd, chunk_size, SEEK_CUR);
     } /* end while */
 
