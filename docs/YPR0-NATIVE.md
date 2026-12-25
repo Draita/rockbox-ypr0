@@ -70,6 +70,10 @@ Each is a separate start menu entry and proves only itself.
 3. sd: read-only card test with checksums.
 4. audio: quiet tone, muted first, Up/Down volume within a low limit.
 5. sleep: wait mode, then deep sleep, woken by the power button.
+   Linux proves only the deep sleep. Its idle loop never uses wait mode:
+   mxc_clocks_init (0xC000B914) sets mxc_jtag_enabled, so arch_idle
+   (0xC0023B50) returns at once and the CPU spins. So level 2 (wait mode with
+   the core's power off) is code that Samsung wrote but never ran here.
 6. Rockbox.
 
 Every stage writes its results to the RAM log. The next Linux start copies it
