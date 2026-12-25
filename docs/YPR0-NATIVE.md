@@ -39,6 +39,18 @@ stage, battery mV, framebuffer address, flags. The image must also run without
 it. The 64 kB at 0x40410000 hold the RAM log: three copies of
 magic, length, checksum; not cleared at start.
 
+`0x4041f800` holds the start marker (`marker-ypr0n.h`, 16 bytes): how far a
+start came. A step that is still there at the next start has failed. Rockbox
+wipes it after half a minute, when it goes to sleep or when it switches off.
+
+## Start from the menu
+The start menu (`YPR0N_MENU`, at 0x41000000) calls `native_start()`. That reads
+`/.rocknative/rockbox.r0n`, makes the same checks as nativeboot, and returns the
+reason if one fails; nothing but the marker has changed then. Otherwise it
+starts the watchdog, `native-jump.S` turns MMU, caches, interrupts and DMA off,
+copies image and hand-over data, compares them and jumps. The menu needs no
+other start for the two cases: from Linux and right after MBoot.
+
 ## Layout
 SoC code in `firmware/target/arm/imx37/`, board code in
 `firmware/target/arm/imx37/ypr0n/`. Target name `samsungypr0n`, define

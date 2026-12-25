@@ -25,6 +25,7 @@
 #include "ascodec.h"
 #include "ascodec-target.h"
 #include "gpio-imx37.h"
+#include "marker-ypr0n.h"
 #include "ramlog.h"
 #ifndef BOOTLOADER
 #include "pcm-ypr0n.h"
@@ -57,6 +58,7 @@ void power_off(void)
 #ifndef BOOTLOADER
     audio_ypr0n_close();        /* mutes first, so that nothing pops */
 #endif
+    marker_clear();             /* somebody wants it off, nothing failed */
     pmu_write(0x1b, 1, 0x00);   /* backlight */
     gpio_mute(true);
     pmu_write(0x20, 0, 0x03);

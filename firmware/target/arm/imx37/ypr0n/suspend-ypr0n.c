@@ -33,6 +33,7 @@
 #include "button.h"
 #include "gpio-imx37.h"
 #include "guarded_writes.h"
+#include "marker-ypr0n.h"
 #include "pcm-ypr0n.h"
 #include "pcm_mixer.h"
 #include "power.h"
@@ -112,6 +113,7 @@ enum suspend_result system_suspend(const char *mode)
 #endif
     else
     {
+        marker_clear();     /* it ran, whatever ends the sleep */
         sd_ypr0n_suspend();
         battery = SLEEP_BATTERY_GOOD;
         enum imx37_wake wake = imx37_sleep(level_by_name(mode), 0,

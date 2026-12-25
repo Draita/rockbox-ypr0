@@ -1335,6 +1335,7 @@ target/arm/imx37/ypr0n/lcd-ypr0n.c
 target/arm/imx37/ypr0n/lcd-ipu-ypr0n.c
 target/arm/imx37/ypr0n/lcd-spi-ypr0n.c
 target/arm/imx37/ypr0n/loader-info.c
+target/arm/imx37/ypr0n/marker-ypr0n.c
 target/arm/imx37/ypr0n/pcm-ypr0n.c
 target/arm/imx37/ypr0n/pmu-list.c
 target/arm/imx37/ypr0n/power-ypr0n.c
@@ -1343,6 +1344,10 @@ target/arm/imx37/ypr0n/ramlog.c
 target/arm/imx37/ypr0n/sd-ypr0n.c
 #ifdef HAVE_GUARDED_WRITES
 target/arm/imx37/ypr0n/sd-guard.c
+#endif
+#ifdef YPR0N_MENU
+target/arm/imx37/ypr0n/native-jump.S
+target/arm/imx37/ypr0n/native-start.c
 #endif
 #ifdef BOOTLOADER
 drivers/audio/as3514.c
