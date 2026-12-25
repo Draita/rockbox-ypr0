@@ -1758,8 +1758,15 @@ void M_Drawer (void)
    for (i=0;i<max;i++)
    {
       if (currentMenu->menuitems[i].name[0])
-         V_DrawNamePatch(x,y,0,currentMenu->menuitems[i].name,
-                         CR_DEFAULT, VPT_STRETCH);
+      {
+         /* Some Ultimate Doom WADs lack the title graphic of episode 4 */
+         if (currentMenu == &EpiDef && i == 3 &&
+             W_CheckNumForName(currentMenu->menuitems[i].name) == -1)
+            M_WriteText(x, y+4, "THY FLESH CONSUMED");
+         else
+            V_DrawNamePatch(x,y,0,currentMenu->menuitems[i].name,
+                            CR_DEFAULT, VPT_STRETCH);
+      }
       y += LINEHEIGHT;
    }
 
