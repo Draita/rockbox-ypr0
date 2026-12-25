@@ -358,7 +358,8 @@ bool ipu_start(uint32_t frame)
         CHANNEL_MEM(i) = channel_mem[i];
     set_buffer(0, frame);
     set_buffer(1, frame);
-    IPU_DMFC(0x14) = 0;
+    /* As the kernel (0xc0149698). The other bits are 3 on a real player */
+    IPU_DMFC(0x14) &= ~(1 << 20);
 
     /* Two buffers as in Linux, but both are this frame */
     IPU_DB_MODE |= CHANNEL_BIT;
