@@ -61,13 +61,16 @@ bool panel_write_rect(const uint8_t *src, int stride,
                       int x, int y, int width, int height);
 
 /** lcd-ipu-ypr0n.c **/
-/* Is the IPU showing a picture in exactly the format of FRAME? */
-bool ipu_is_running(void);
-/* Let the running IPU show this frame instead */
-bool ipu_take_over(uint32_t frame);
+/* Let the running IPU show this frame instead. Only if its picture has exactly
+ * the format of FRAME. That can't be seen if its memory reads as 0; then it
+ * is only done if the caller knows the address that is shown now and that its
+ * format is right. shown = 0: not known. */
+bool ipu_take_over(uint32_t frame, uint32_t shown);
 /* Complete setup. Stops it first if it runs. */
 bool ipu_start(uint32_t frame);
 void ipu_stop(void);
+/* The state in the RAM log, test program only */
+void ipu_log(const char *when);
 /* Pictures sent in the next `ms` milliseconds; errors gets the error flags
  * that came up meanwhile, 0 = none */
 int ipu_count_frames(int ms, uint32_t *errors);
