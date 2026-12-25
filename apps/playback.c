@@ -4233,6 +4233,15 @@ void playback_release_aa_slot(int slot)
 
 void playback_update_aa_dims(void)
 {
+    /* During startup the audio thread is still waiting for the outputs to
+     * settle. Nothing is buffered yet, so there is no need to wait for it. */
+    if (!audio_thread_ready)
+    {
+        LOGFQUEUE("audio > audio Q_AUDIO_REMAKE_AUDIO_BUFFER");
+        audio_queue_post(Q_AUDIO_REMAKE_AUDIO_BUFFER, 0);
+        return;
+    }
+
     LOGFQUEUE("audio >| audio Q_AUDIO_REMAKE_AUDIO_BUFFER");
     audio_queue_send(Q_AUDIO_REMAKE_AUDIO_BUFFER, 0);
 }

@@ -53,6 +53,8 @@
 #endif
 
 bool audio_is_initialized = false;
+/* set once the audio thread handles its queue */
+bool audio_thread_ready = false;
 
 /* Event queues */
 struct event_queue audio_queue SHAREDBSS_ATTR;
@@ -69,6 +71,7 @@ static void NORETURN_ATTR audio_thread(void)
     ev.id = Q_NULL; /* something not in switch below */
 
     pcm_postinit();
+    audio_thread_ready = true;
 
     while (1)
     {

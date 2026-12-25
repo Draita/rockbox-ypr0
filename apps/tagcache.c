@@ -5332,11 +5332,9 @@ static void tagcache_thread(void)
 
     cpu_boost(false);
 
-    /* Don't delay bootup with the header check but do it on background. */
+    /* Startup waits for this in tagcache_splash_build(), so don't sleep here */
     if (tc_stat.ready_state < TC_READYSTATE_READY)
     {
-        sleep(HZ);
-
         /* Updates ready_state internally to either READY or ERR */
         tagcache_commit_finalize();
     }
@@ -5615,9 +5613,10 @@ bool tagcache_splash_build(bool commit_only, bool run_once, bool voice)
          * (Most relevant to startup of tagcache_thread()) */
         do
         {
-            sleep(HZ/4);
+            sleep(HZ/50);
         }
-        while(tc_stat.ready_state == TC_READYSTATE_NOTSTARTED);
+        while(tc_stat.ready_state == TC_READYSTATE_NOTSTARTED ||
+              tc_stat.ready_state == TC_READYSTATE_VERIFYING);
     }
     logf("tc_stat.ready_state: %d", tc_stat.ready_state);
     while (tagcache_is_modifying())
