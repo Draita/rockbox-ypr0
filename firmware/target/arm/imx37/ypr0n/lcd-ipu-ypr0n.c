@@ -24,6 +24,7 @@
 #include "imx37.h"
 #include "ccm-imx37.h"
 #include "gpio-imx37.h"
+#include "ramlog.h"
 
 /* IPUv3: DMA channel 23 fetches the frame, through DMFC and DP to the DC,
  * which feeds display interface 0. The values are the ones that Samsung's
@@ -136,7 +137,7 @@ static bool wait_event(uint32_t bits, int limit_us)
 }
 
 /* Channel parameters: 240x320 (each - 1), 720 bytes per line, 24 bits, bursts
- * of 16 pixels, positions of red, green and blue. Words 8 and 9 hold the two
+ * of 20 pixels, positions of red, green and blue. Words 8 and 9 hold the two
  * buffer addresses. */
 static const uint32_t channel_mem[16] =
 {
@@ -145,7 +146,8 @@ static const uint32_t channel_mem[16] =
 };
 
 /* Their addresses, 29 bits each. Kept here: on a real player this memory read
- * as 0 while Linux was showing a picture from it. */
+ * as 0 while Linux was showing a picture from it. With the channel off it must
+ * be readable, the kernel changes word 10 by reading it (0xc0148318). */
 static uint32_t buffers[2];
 
 static void set_buffer(int n, uint32_t frame)
@@ -155,7 +157,18 @@ static void set_buffer(int n, uint32_t frame)
     CHANNEL_MEM(9) = buffers[1] >> 3;
 }
 
-bool ipu_is_running(void)
+/* Does the channel memory hold this format? Not the buffer addresses. */
+static bool format_is(const uint32_t *words)
+{
+    for (int i = 0; i < 16; i++)
+    {
+        if (i != 8 && i != 9 && CHANNEL_MEM(i) != (words ? words[i] : 0))
+            return false;
+    }
+    return true;
+}
+
+static bool display_is_on(void)
 {
     /* Without its clock the IPU doesn't answer, so look at that first */
     for (unsigned int i = 0; i < ARRAYLEN(ipu_gates); i++)
@@ -172,26 +185,25 @@ bool ipu_is_running(void)
     if (div >= 2 && !(DI0_CLKGEN0 & 0xf))
         found_divider = div;
 
-    if (DP_COM_CONF & 1) /* a second picture on top */
-        return false;
-    for (int i = 0; i < 16; i++)
-    {
-        if (i != 8 && i != 9 && CHANNEL_MEM(i) != channel_mem[i])
-            return false;
-    }
-
-    return wait_event(INT15_DP_END, 50000);
+    /* bit 0: a second picture on top */
+    return !(DP_COM_CONF & 1) && wait_event(INT15_DP_END, 50000);
 }
 
-bool ipu_take_over(uint32_t frame)
+bool ipu_take_over(uint32_t frame, uint32_t shown)
 {
-    if (!ipu_is_running())
+    if (!display_is_on())
+        return false;
+
+    if (format_is(channel_mem))
+    {
+        buffers[0] = CHANNEL_MEM(8) & 0x1fffffff;
+        buffers[1] = CHANNEL_MEM(8) >> 29 | (CHANNEL_MEM(9) & 0x03ffffff) << 3;
+    }
+    else if (shown && format_is(NULL))
+        buffers[0] = buffers[1] = shown >> 3;
+    else
         return false;
     ipu_clocks(true);
-
-    /* Linux's; they can be read, or it would not count as running */
-    buffers[0] = CHANNEL_MEM(8) & 0x1fffffff;
-    buffers[1] = CHANNEL_MEM(8) >> 29 | (CHANNEL_MEM(9) & 0x03ffffff) << 3;
 
     /* Put our frame in the buffer that isn't shown and switch, as the
      * kernel's ipu_update_channel_buffer and ipu_select_buffer do; twice, so
@@ -298,7 +310,7 @@ static void setup_di0(void)
 
 bool ipu_start(uint32_t frame)
 {
-    ipu_is_running(); /* learns Linux's divider */
+    display_is_on(); /* learns Linux's divider */
     ipu_stop();
     ipu_clocks(true);
 
@@ -358,6 +370,9 @@ bool ipu_start(uint32_t frame)
         CHANNEL_MEM(i) = channel_mem[i];
     set_buffer(0, frame);
     set_buffer(1, frame);
+#ifdef BOOTLOADER
+    ipu_log("own, channel still off");
+#endif
     /* As the kernel (0xc0149698). The other bits are 3 on a real player */
     IPU_DMFC(0x14) &= ~(1 << 20);
 
@@ -381,6 +396,43 @@ bool ipu_start(uint32_t frame)
     ipu_stop();
     return false;
 }
+
+#ifdef BOOTLOADER
+/* Everything that says which picture is sent. Only reads. */
+void ipu_log(const char *when)
+{
+    for (unsigned int i = 0; i < ARRAYLEN(ipu_gates); i++)
+    {
+        if (!ccm_gate_is_on(ipu_gates[i]))
+        {
+            ramlog_printf("ipu (%s): no clock", when);
+            return;
+        }
+    }
+
+    ramlog_printf("ipu (%s): conf %lx gen %lx channels %lx double %lx "
+                  "current %lx ready %lx %lx", when,
+                  (unsigned long)IPU_CONF, (unsigned long)IPU_DISP_GEN,
+                  (unsigned long)IDMAC_CHA_EN, (unsigned long)IPU_DB_MODE,
+                  (unsigned long)IPU_CUR_BUF, (unsigned long)IPU_BUF0_RDY,
+                  (unsigned long)IPU_BUF1_RDY);
+    ramlog_printf(" dmfc %lx %lx dp %lx dc %lx di %lx %lx events %lx",
+                  (unsigned long)IPU_DMFC(0x00), (unsigned long)IPU_DMFC(0x14),
+                  (unsigned long)DP_COM_CONF, (unsigned long)DC_CH5_CONF,
+                  (unsigned long)IPU_DI0(0x000), (unsigned long)DI0_CLKGEN0,
+                  (unsigned long)IPU_INT_STAT(15));
+    for (int i = 0; i < 16; i += 8)
+        ramlog_printf(" mem%d %lx %lx %lx %lx %lx %lx %lx %lx", i,
+                      (unsigned long)CHANNEL_MEM(i),
+                      (unsigned long)CHANNEL_MEM(i + 1),
+                      (unsigned long)CHANNEL_MEM(i + 2),
+                      (unsigned long)CHANNEL_MEM(i + 3),
+                      (unsigned long)CHANNEL_MEM(i + 4),
+                      (unsigned long)CHANNEL_MEM(i + 5),
+                      (unsigned long)CHANNEL_MEM(i + 6),
+                      (unsigned long)CHANNEL_MEM(i + 7));
+}
+#endif
 
 int ipu_count_frames(int ms, uint32_t *errors)
 {

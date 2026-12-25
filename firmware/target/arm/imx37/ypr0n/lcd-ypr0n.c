@@ -75,7 +75,7 @@ static bool start_linux(void)
 {
     const struct loader_info *info = loader_info_get();
 
-    if (info && (info->flags & LOADER_FLAG_FB) && ipu_take_over(FRAME))
+    if (info && (info->flags & LOADER_FLAG_FB) && ipu_take_over(FRAME, 0))
     {
         path = LCD_PATH_LINUX;
         return true;
