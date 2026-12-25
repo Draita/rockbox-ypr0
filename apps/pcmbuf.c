@@ -1456,7 +1456,7 @@ void pcmbuf_set_low_latency(bool state)
    none */
 int pcmbuf_full_wait(void)
 {
-#if defined(SAMSUNG_YPR0) && !defined(SIMULATOR)
+#if (defined(SAMSUNG_YPR0) && !defined(SIMULATOR)) || defined(SAMSUNG_YPR0N)
     /* No space comes free while paused and there are seconds of data to resume
        with, so don't keep waking the CPU. Low-latency mode has only 1/4s. */
     if (!low_latency_mode &&
