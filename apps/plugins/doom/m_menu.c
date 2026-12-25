@@ -1,7 +1,6 @@
 // Emacs style mode select   -*- C++ -*-
 //-----------------------------------------------------------------------------
 //
-// $Id$
 //
 // Copyright (C) 1993-1996 by id Software, Inc.
 //
@@ -878,7 +877,6 @@ void M_SystemVol(int choice)
       {
          systemvol-=5;
          rb->sound_set(SOUND_VOLUME, systemvol);
-         rb->global_settings->volume = systemvol;
       }
       break;
    case 1:
@@ -886,7 +884,6 @@ void M_SystemVol(int choice)
       {
          systemvol+=5;
          rb->sound_set(SOUND_VOLUME, systemvol);
-         rb->global_settings->volume = systemvol;
       }
       break;
    }
@@ -1762,9 +1759,10 @@ void M_Drawer (void)
    {
       if (currentMenu->menuitems[i].name[0])
       {
-         /* some Ultimate Doom releases have episode 4 but not its menu title */
-         if (W_CheckNumForName(currentMenu->menuitems[i].name) == -1)
-            M_WriteText(x, y+4, i == 3 ? "THY FLESH CONSUMED" : "?");
+         /* Some Ultimate Doom WADs lack the title graphic of episode 4 */
+         if (currentMenu == &EpiDef && i == 3 &&
+             W_CheckNumForName(currentMenu->menuitems[i].name) == -1)
+            M_WriteText(x, y+4, "THY FLESH CONSUMED");
          else
             V_DrawNamePatch(x,y,0,currentMenu->menuitems[i].name,
                             CR_DEFAULT, VPT_STRETCH);

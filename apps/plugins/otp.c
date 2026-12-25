@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2016 Franklin Wei
  *
@@ -44,7 +43,7 @@ struct account_t {
 
     union {
         uint64_t hotp_counter;
-        int totp_period;
+        unsigned long totp_period;
     };
 
     int digits;
@@ -208,17 +207,16 @@ static int base32_encode(const uint8_t *data, int length, uint8_t *result,
 
 static bool browse( char *dst, int dst_size, const char *start )
 {
-    struct browse_context browse;
-
-    rb->browse_context_init(&browse, SHOW_ALL,
-                            BROWSE_SELECTONLY|BROWSE_NO_CONTEXT_MENU,
-                            NULL, NOICON, start, NULL);
-
-    browse.buf = dst;
-    browse.bufsize = dst_size;
+    struct browse_context browse = {
+        .dirfilter = SHOW_ALL,
+        .flags = BROWSE_SELECTONLY | BROWSE_NO_CONTEXT_MENU,
+        .icon = Icon_NOICON,
+        .root = start,
+        .buf = dst,
+        .bufsize = dst_size,
+    };
 
     rb->rockbox_browse(&browse);
-
     return (browse.flags & BROWSE_SELECTED);
 }
 
@@ -332,6 +330,10 @@ static void add_acct_file(void)
                 if(!tok)
                     continue;
 
+                char* tok_val = rb->strtok_r(NULL, "&", &save);
+                if(!tok_val)
+                    continue;
+
                 if(!rb->strcmp(tok, "secret"))
                 {
                     if(have_secret)
@@ -340,8 +342,7 @@ static void add_acct_file(void)
                         goto fail;
                     }
                     have_secret = true;
-                    tok = rb->strtok_r(NULL, "&", &save);
-                    if((accounts[next_slot].sec_len = base32_decode(accounts[next_slot].secret, SECRET_MAX, tok)) <= 0)
+                    if((accounts[next_slot].sec_len = base32_decode(accounts[next_slot].secret, SECRET_MAX, tok_val)) <= 0)
                         goto fail;
                 }
                 else if(!rb->strcmp(tok, "counter"))
@@ -351,8 +352,7 @@ static void add_acct_file(void)
                         rb->splash(HZ * 2, "Counter parameter specified for TOTP!? Skipping...");
                         goto fail;
                     }
-                    tok = rb->strtok_r(NULL, "&", &save);
-                    accounts[next_slot].hotp_counter = rb->atoi(tok);
+                    accounts[next_slot].hotp_counter = rb->atoi(tok_val);
                 }
                 else if(!rb->strcmp(tok, "period"))
                 {
@@ -361,13 +361,11 @@ static void add_acct_file(void)
                         rb->splash(HZ * 2, "Period parameter specified for HOTP!? Skipping...");
                         goto fail;
                     }
-                    tok = rb->strtok_r(NULL, "&", &save);
-                    accounts[next_slot].totp_period = rb->atoi(tok);
+                    accounts[next_slot].totp_period = rb->atoi(tok_val);
                 }
                 else if(!rb->strcmp(tok, "digits"))
                 {
-                    tok = rb->strtok_r(NULL, "&", &save);
-                    accounts[next_slot].digits = rb->atoi(tok);
+                    accounts[next_slot].digits = rb->atoi(tok_val);
                     if(accounts[next_slot].digits < 1 || accounts[next_slot].digits > 9)
                     {
                         rb->splashf(HZ * 2, "Digits parameter not in acceptable range, skipping.");
@@ -411,10 +409,11 @@ static void add_acct_manual(void)
     memset(accounts + next_slot, 0, sizeof(struct account_t));
 
     rb->splash(HZ * 1, "Enter account name.");
-    if(rb->kbd_input(accounts[next_slot].name, sizeof(accounts[next_slot].name)) < 0)
+    char* buf = accounts[next_slot].name;
+    if(rb->kbd_input(buf, sizeof(accounts[next_slot].name), NULL) < 0)
         return;
 
-    if(acct_exists(accounts[next_slot].name))
+    if(acct_exists(buf))
     {
         rb->splash(HZ * 2, "Duplicate account name!");
         return;
@@ -425,7 +424,7 @@ static void add_acct_manual(void)
     char temp_buf[SECRET_MAX * 2];
     memset(temp_buf, 0, sizeof(temp_buf));
 
-    if(rb->kbd_input(temp_buf, sizeof(temp_buf)) < 0)
+    if(rb->kbd_input(temp_buf, sizeof(temp_buf), NULL) < 0)
         return;
 
     if((accounts[next_slot].sec_len = base32_decode(accounts[next_slot].secret, SECRET_MAX, temp_buf)) <= 0)
@@ -457,7 +456,7 @@ static void add_acct_manual(void)
         temp_buf[1] = '0';
     }
 
-    if(rb->kbd_input(temp_buf, sizeof(temp_buf)) < 0)
+    if(rb->kbd_input(temp_buf, sizeof(temp_buf), NULL) < 0)
         return;
 
     if(!accounts[next_slot].is_totp)
@@ -470,7 +469,7 @@ static void add_acct_manual(void)
     memset(temp_buf, 0, sizeof(temp_buf));
     temp_buf[0] = '6';
 
-    if(rb->kbd_input(temp_buf, sizeof(temp_buf)) < 0)
+    if(rb->kbd_input(temp_buf, sizeof(temp_buf), NULL) < 0)
         return;
 
     accounts[next_slot].digits = rb->atoi(temp_buf);
@@ -516,26 +515,24 @@ static void add_acct(void)
 
 static void show_code(int acct)
 {
-    /* rockbox's printf doesn't support a variable field width afaik */
-    char format_buf[64];
     if(!accounts[acct].is_totp)
     {
-        rb->snprintf(format_buf, sizeof(format_buf), "%%0%dd", accounts[acct].digits);
-        rb->splashf(0, format_buf, HOTP(accounts[acct].secret,
-                                        accounts[acct].sec_len,
-                                        accounts[acct].hotp_counter,
-                                        accounts[acct].digits));
+        rb->splashf(0, "%0*d", accounts[acct].digits,
+                               HOTP(accounts[acct].secret,
+                                    accounts[acct].sec_len,
+                                    accounts[acct].hotp_counter,
+                                    accounts[acct].digits));
         ++accounts[acct].hotp_counter;
     }
 #if CONFIG_RTC
     else
     {
-        rb->snprintf(format_buf, sizeof(format_buf), "%%0%dd (%%ld second(s) left)", accounts[acct].digits);
-        rb->splashf(0, format_buf, TOTP(accounts[acct].secret,
-                                        accounts[acct].sec_len,
-                                        accounts[acct].totp_period,
-                                        accounts[acct].digits),
-                    accounts[acct].totp_period - get_utc() % accounts[acct].totp_period);
+        rb->splashf(0, "%0*d (%lu seconds(s) left)", accounts[acct].digits,
+                                                     TOTP(accounts[acct].secret,
+                                                          accounts[acct].sec_len,
+                                                          accounts[acct].totp_period,
+                                                          accounts[acct].digits),
+                    accounts[acct].totp_period - (unsigned long) get_utc() % accounts[acct].totp_period);
     }
 #else
     else
@@ -543,7 +540,6 @@ static void show_code(int acct)
         rb->splash(0, "TOTP not supported on this device!");
     }
 #endif
-    rb->sleep(HZ * 2);
     while(1)
     {
         int button = rb->button_get(true);
@@ -669,7 +665,7 @@ static void edit_menu(int acct)
         case 0: // rename
             rb->splash(HZ, "Enter new name.");
             rb->strlcpy(data_buf, accounts[acct].name, sizeof(data_buf));
-            if(rb->kbd_input(data_buf, sizeof(data_buf)) < 0)
+            if(rb->kbd_input(data_buf, sizeof(data_buf), NULL) < 0)
                 break;
             if(acct_exists(data_buf))
             {
@@ -695,9 +691,9 @@ static void edit_menu(int acct)
             if(accounts[acct].is_totp)
                 rb->snprintf(data_buf, sizeof(data_buf), "%d", (int)accounts[acct].hotp_counter);
             else
-                rb->snprintf(data_buf, sizeof(data_buf), "%d", accounts[acct].totp_period);
+                rb->snprintf(data_buf, sizeof(data_buf), "%lu", accounts[acct].totp_period);
 
-            if(rb->kbd_input(data_buf, sizeof(data_buf)) < 0)
+            if(rb->kbd_input(data_buf, sizeof(data_buf), NULL) < 0)
                 break;
 
             if(accounts[acct].is_totp)
@@ -711,7 +707,7 @@ static void edit_menu(int acct)
             break;
         case 3: // digits
             rb->snprintf(data_buf, sizeof(data_buf), "%d", accounts[acct].digits);
-            if(rb->kbd_input(data_buf, sizeof(data_buf)) < 0)
+            if(rb->kbd_input(data_buf, sizeof(data_buf), NULL) < 0)
                 break;
 
             accounts[acct].digits = rb->atoi(data_buf);
@@ -724,7 +720,7 @@ static void edit_menu(int acct)
             memcpy(temp_sec, accounts[acct].secret, accounts[acct].sec_len);
             base32_encode(accounts[acct].secret, accounts[acct].sec_len, data_buf, sizeof(data_buf));
 
-            if(rb->kbd_input(data_buf, sizeof(data_buf)) < 0)
+            if(rb->kbd_input(data_buf, sizeof(data_buf), NULL) < 0)
                 break;
 
             int ret = base32_decode(accounts[acct].secret, sizeof(accounts[acct].secret), data_buf);
@@ -1008,15 +1004,13 @@ static void show_help(void)
     rb->lcd_set_background(LCD_BLACK);
 #endif
 
-#ifdef HAVE_LCD_BITMAP
     rb->lcd_setfont(FONT_UI);
-#endif
 
     static char *help_text[] = { "One-Time Password Manager", "",
                                  "Introduction", "",
                                  "This", "plugin", "allows", "you", "to", "generate", "one-time", "passwords", "to", "provide", "a", "second", "factor", "of", "authentication", "for", "services", "that", "support", "it.",
                                  "It", "suppports", "both", "event-based", "(HOTP),", "and", "time-based", "(TOTP)", "password", "schemes.",
-                                 "In", "order", "to", "ensure", "proper", "functioning", "of", "time-based", "passwords", "ensure", "that", "the", "clock", "is", "accurate", "to", "within", "30", "seconds", "of", "actual", "time."
+                                 "In", "order", "to", "ensure", "proper", "functioning", "of", "time-based", "passwords", "ensure", "that", "the", "clock", "is", "accurate", "to", "within", "30", "seconds", "of", "actual", "time.",
                                  "Note", "that", "some", "devices", "lack", "a", "real-time", "clock,", "so", "time-based", "passwords", "are", "not", "supported", "on", "those", "targets." };
 
     struct style_text style[] = {
@@ -1055,8 +1049,8 @@ enum plugin_status plugin_start(const void* parameter)
 #endif
 
     MENUITEM_STRINGLIST(menu, "One-Time Password Manager", NULL,
-                        "Add Account",
                         "Generate Code",
+                        "Add Account",
                         "Help",
                         "Advanced",
                         "Quit");
@@ -1068,10 +1062,10 @@ enum plugin_status plugin_start(const void* parameter)
         switch(rb->do_menu(&menu, &sel, NULL, false))
         {
         case 0:
-            add_acct();
+            gen_codes();
             break;
         case 1:
-            gen_codes();
+            add_acct();
             break;
         case 2:
             show_help();

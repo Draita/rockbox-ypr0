@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2009 by Jens Arnold
  *
@@ -102,7 +101,7 @@ static void (*screen_dump_hook)(int fh) = NULL;
 void screen_dump(void)
 {
     int fd, y;
-    char filename[32];
+    char filename[MAX_PATH];
 
     fb_data *src;
 #if LCD_DEPTH == 1
@@ -234,8 +233,8 @@ void screen_dump(void)
 #endif
             }
             while (dst < dst_end);
-#elif LCD_DEPTH == 24
-            dst_end = dst + LCD_WIDTH*3;
+#elif LCD_DEPTH >= 24
+            dst_end = dst + LCD_WIDTH*sizeof(fb_data);
             src = FBADDR(0, y);
             do
             {
@@ -306,7 +305,7 @@ static const unsigned char rbmpheader[] =
 void remote_screen_dump(void)
 {
     int fd, y;
-    char filename[32];
+    char filename[MAX_PATH];
 
     fb_remote_data *src;
 #if LCD_REMOTE_DEPTH == 1

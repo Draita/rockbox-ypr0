@@ -152,7 +152,9 @@ void R_DrawColumn (void)
    }
    else
    {
-      register unsigned heightmask = dc_texheight-1; // CPhipps - specify type
+      /* Must be signed: sprites have dc_texheight 0, and an index of -1
+         would end up 4 GB past dc_source on 64-bit builds. */
+      register int heightmask = dc_texheight-1;
       if (! (dc_texheight & heightmask) )   // power of 2 -- killough
       {
          while (count>0)   // texture height is a power of 2 -- killough
@@ -243,7 +245,9 @@ void R_DrawTLColumn (void)
    {
       register const byte *source = dc_source;
       register const lighttable_t *colormap = dc_colormap;
-      register unsigned heightmask = dc_texheight-1; // CPhipps - specify type
+      /* Must be signed: sprites have dc_texheight 0, and an index of -1
+         would end up 4 GB past dc_source on 64-bit builds. */
+      register int heightmask = dc_texheight-1;
       if (dc_texheight & heightmask)   // not a power of 2 -- killough
       {
          heightmask++;
@@ -324,8 +328,8 @@ void R_DrawFuzzColumn(void)
 {
    int      count;
    byte     *dest;
-   fixed_t  frac;
-   fixed_t  fracstep;
+//   fixed_t  frac;
+//   fixed_t  fracstep;
 
    // Adjust borders. Low...
    if (!dc_yl)
@@ -356,8 +360,8 @@ void R_DrawFuzzColumn(void)
    dest = topleft + dc_yl*SCREENWIDTH + dc_x;
 
    // Looks familiar.
-   fracstep = dc_iscale;
-   frac = dc_texturemid + (dc_yl-centery)*fracstep;
+//   fracstep = dc_iscale;
+//   frac = dc_texturemid + (dc_yl-centery)*fracstep;
 
    // Looks like an attempt at dithering,
    // using the colormap #6 (of 0-31, a bit brighter than average).
@@ -383,7 +387,7 @@ void R_DrawFuzzColumn(void)
 
       dest += SCREENWIDTH;
 
-      frac += fracstep;
+//      frac += fracstep;
    }
    while (count--);
 }

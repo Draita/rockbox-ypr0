@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2014 by Amaury Pouly
  *
@@ -43,7 +42,7 @@ typedef int soc_id_t;
 const soc_id_t DEFAULT_ID = 0xcafebabe;
 
 /** Error class */
-class error_t
+class err_t
 {
 public:
     enum level_t
@@ -52,7 +51,7 @@ public:
         WARNING,
         FATAL
     };
-    error_t(level_t lvl, const std::string& loc, const std::string& msg)
+    err_t(level_t lvl, const std::string& loc, const std::string& msg)
         :m_level(lvl), m_loc(loc), m_msg(msg) {}
     level_t level() const { return m_level; }
     std::string location() const { return m_loc; }
@@ -66,11 +65,11 @@ protected:
 class error_context_t
 {
 public:
-    void add(const error_t& err) { m_list.push_back(err); }
+    void add(const err_t& err) { m_list.push_back(err); }
     size_t count() const { return m_list.size(); }
-    error_t get(size_t i) const { return m_list[i]; }
+    err_t get(size_t i) const { return m_list[i]; }
 protected:
-    std::vector< error_t > m_list;
+    std::vector< err_t > m_list;
 };
 
 /**
@@ -230,7 +229,8 @@ struct instance_t
     enum type_t
     {
         SINGLE, /** There is a single instance at a specified address */
-        RANGE /** There are multiple addresses forming a range */
+        RANGE, /** There are multiple addresses forming a range */
+        FLOATING, /** Instance generates child register offsets/fields only */
     };
 
     soc_id_t id; /** ID (must be unique among node instances) */
@@ -240,9 +240,10 @@ struct instance_t
     type_t type; /** Instance type */
     soc_word_t addr; /** Address (for SINGLE) */
     range_t range; /** Range (for RANGE) */
+    bool nochild; /** Disable child node generation if set */
 
     /** Default constructor: single instance at 0 */
-    instance_t():id(DEFAULT_ID), type(SINGLE), addr(0) {}
+    instance_t():id(DEFAULT_ID), type(SINGLE), addr(0), nochild(false) {}
 };
 
 /** Node information */
@@ -544,6 +545,8 @@ public:
     node_inst_t child(const std::string& name, size_t index) const;
     /** Returns a list of all instances of subnodes of this node's instance */
     std::vector< node_inst_t > children() const;
+    /** Check if the instance's nochild flag is set */
+    bool is_nochild() const;
     /** Returns the name of the instance */
     std::string name() const;
     /** Checks whether this instance is indexed */

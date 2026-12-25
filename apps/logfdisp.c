@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2005 Daniel Stenberg
  *
@@ -35,16 +34,17 @@
 #include "logfdisp.h"
 #include "action.h"
 #include "splash.h"
-
-#ifdef HAVE_LCD_BITMAP
+#if CONFIG_RTC
+#include "misc.h"
+#endif /*CONFIG_RTC*/
 int compute_nb_lines(int w, struct font* font)
 {
     int i, nb_lines;
     int cur_x, delta_x;
-    
+
     if(logfindex == 0 && !logfwrap)
         return 0;
-        
+
     if(logfwrap)
         i = logfindex;
     else
@@ -209,14 +209,6 @@ bool logfdisplay(void)
 
     return false;
 }
-#else /* HAVE_LCD_BITMAP */
-bool logfdisplay(void)
-
-{
-    /* TODO: implement a browser for charcell bitmaps */
-    return false;
-}
-#endif /* HAVE_LCD_BITMAP */
 
 bool logfdump(void)
 {
@@ -231,7 +223,16 @@ bool logfdump(void)
 
     logfenabled = false;
 
+#if CONFIG_RTC
+    char fname[MAX_PATH];
+    struct tm *nowtm = get_time();
+    fd = open_pathfmt(fname, sizeof(fname), O_CREAT|O_WRONLY|O_TRUNC,
+             "%s/logf_%04d%02d%02d%02d%02d%02d.txt", ROCKBOX_DIR,
+             nowtm->tm_year + 1900, nowtm->tm_mon + 1, nowtm->tm_mday,
+             nowtm->tm_hour, nowtm->tm_min, nowtm->tm_sec);
+#else
     fd = open(ROCKBOX_DIR "/logf.txt", O_CREAT|O_WRONLY|O_TRUNC, 0666);
+#endif
     if(-1 != fd) {
         int i;
 

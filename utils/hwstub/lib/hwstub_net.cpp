@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2016 by Amaury Pouly
  *
@@ -29,39 +28,6 @@
 
 namespace hwstub {
 namespace net {
-
-/**
- * Context
- */
-context::context()
-    :m_state(state::HELLO), m_error(error::SUCCESS)
-{
-}
-
-context::~context()
-{
-}
-
-std::shared_ptr<context> context::create_socket(int socket_fd)
-{
-    // NOTE: can't use make_shared() because of the protected ctor */
-    return std::shared_ptr<socket_context>(new socket_context(socket_fd));
-}
-
-std::string context::default_unix_path()
-{
-    return "hwstub";
-}
-
-std::string context::default_tcp_domain()
-{
-    return "localhost";
-}
-
-std::string context::default_tcp_port()
-{
-    return "6666";
-}
 
 namespace
 {
@@ -135,6 +101,7 @@ namespace
         int err = getaddrinfo(domain.c_str(), port.c_str(), &hints, &result);
         if(err != 0)
         {
+            freeaddrinfo(result);
             if(error)
                 *error = std::string("getaddrinfo failed: ") + gai_strerror(err);
             return -1;
@@ -163,6 +130,7 @@ namespace
             else
                 break; /* success */
         }
+        freeaddrinfo(result);
         /* no address was tried */
         if(socket_fd < 0 && error)
             *error = "getaddrinfo() returned no usable result (socket()/connect()/bind() failed)";
@@ -170,10 +138,163 @@ namespace
     }
 }
 
+/**
+ * Socket connection
+ */
+socket_connection::socket_connection()
+    :m_socketfd(-1)
+{
+}
+
+socket_connection::~socket_connection()
+{
+    close();
+}
+
+int socket_connection::get_socket_fd()
+{
+    return m_socketfd;
+}
+
+void socket_connection::init(int socket_fd)
+{
+    close();
+    m_socketfd = socket_fd;
+}
+
+void socket_connection::close()
+{
+    if(m_socketfd >= 0)
+        ::close(m_socketfd);
+    m_socketfd = -1;
+}
+
+int socket_connection::create_tcp(const std::string& domain,
+    const std::string& port, std::string *error)
+{
+    return create_tcp_low(domain, port, false, error);
+}
+
+int socket_connection::create_unix(const std::string& path,
+    std::string *error)
+{
+    return create_unix_low(false, path.c_str(), path.size() + 1, true, error);
+}
+
+int socket_connection::create_unix_abstract(const std::string& path,
+    std::string *error)
+{
+    std::string fake_path = "#" + path; /* the # will be overriden by 0 */
+    return create_unix_low(true, fake_path.c_str(), fake_path.size(), true, error);
+}
+
+uint32_t socket_connection::to_net_order(uint32_t u)
+{
+    return htonl(u);
+}
+
+uint32_t socket_connection::from_net_order(uint32_t u)
+{
+    return ntohl(u);
+}
+
+void socket_connection::set_timeout(std::chrono::milliseconds ms)
+{
+    struct timeval tv;
+    tv.tv_usec = 1000 * (ms.count() % 1000);
+    tv.tv_sec = ms.count() / 1000;
+     /* set timeout for the client operations */
+    setsockopt(m_socketfd, SOL_SOCKET, SO_RCVTIMEO, (char *)&tv, sizeof(tv));
+    setsockopt(m_socketfd, SOL_SOCKET, SO_SNDTIMEO, (char *)&tv, sizeof(tv));
+}
+
+error socket_connection::send(void *buffer, size_t& sz, std::ostream& debug)
+{
+    debug << "[net::sock] send(" << sz << "): ";
+    int ret = ::send(m_socketfd, buffer, sz, MSG_NOSIGNAL);
+    if(ret >= 0)
+    {
+        debug << "good(" << ret << ")\n";
+        sz = (size_t)ret;
+        return error::SUCCESS;
+    }
+    /* convert some errors */
+    debug << "fail(" << errno << "," << strerror(errno) << ")\n";
+    switch(errno)
+    {
+#if EAGAIN != EWOULDBLOCK
+        case EAGAIN:
+#endif
+        case EWOULDBLOCK: return error::TIMEOUT;
+        case ECONNRESET: case EPIPE: return error::SERVER_DISCONNECTED;
+        default: return error::NET_ERROR;
+    }
+}
+
+error socket_connection::recv(void *buffer, size_t& sz, std::ostream& debug)
+{
+    debug << "[net::sock] recv(" << sz << "): ";
+    int ret = ::recv(m_socketfd, buffer, sz, MSG_WAITALL);
+    if(ret > 0)
+    {
+        debug << "good(" << ret << ")\n";
+        sz = (size_t)ret;
+        return error::SUCCESS;
+    }
+    if(ret == 0)
+    {
+        debug << "disconnected\n";
+        return error::SERVER_DISCONNECTED;
+    }
+    debug << "fail(" << errno << "," << strerror(errno) << ")\n";
+    switch(errno)
+    {
+#if EAGAIN != EWOULDBLOCK
+        case EAGAIN:
+#endif
+        case EWOULDBLOCK: return error::TIMEOUT;
+        default: return error::NET_ERROR;
+    }
+}
+
+
+/**
+ * Context
+ */
+context::context()
+    :m_state(state::HELLO), m_error(error::SUCCESS)
+{
+}
+
+context::~context()
+{
+}
+
+std::shared_ptr<context> context::create_socket(int socket_fd)
+{
+    // NOTE: can't use make_shared() because of the protected ctor */
+    return std::shared_ptr<socket_context>(new socket_context(socket_fd));
+}
+
+std::string context::default_unix_path()
+{
+    return "hwstub";
+}
+
+std::string context::default_tcp_domain()
+{
+    return "localhost";
+}
+
+std::string context::default_tcp_port()
+{
+    return "6666";
+}
+
 std::shared_ptr<context> context::create_tcp(const std::string& domain,
     const std::string& port, std::string *error)
 {
-    int fd = create_tcp_low(domain, port, false, error);
+    int fd = socket_connection::create_tcp(domain, port, error);
     if(fd >= 0)
         return context::create_socket(fd);
     else
@@ -182,7 +303,7 @@ std::shared_ptr<context> context::create_tcp(const std::string& domain,
 
 std::shared_ptr<context> context::create_unix(const std::string& path, std::string *error)
 {
-    int fd = create_unix_low(false, path.c_str(), path.size() + 1, true, error);
+    int fd = socket_connection::create_unix(path, error);
     if(fd >= 0)
         return context::create_socket(fd);
     else
@@ -191,8 +312,7 @@ std::shared_ptr<context> context::create_unix(const std::string& path, std::stri
 
 std::shared_ptr<context> context::create_unix_abstract(const std::string& path, std::string *error)
 {
-    std::string fake_path = "#" + path; /* the # will be overriden by 0 */
-    int fd = create_unix_low(true, fake_path.c_str(), fake_path.size(), true, error);
+    int fd = socket_connection::create_unix_abstract(path, error);
     if(fd >= 0)
         return context::create_socket(fd);
     else
@@ -263,12 +383,12 @@ bool context::match_device(ctx_dev_t dev, std::shared_ptr<hwstub::device> hwdev)
 
 uint32_t context::to_net_order(uint32_t u)
 {
-    return htonl(u);
+    return socket_connection::to_net_order(u);
 }
 
 uint32_t context::from_net_order(uint32_t u)
 {
-    return ntohl(u);
+    return socket_connection::from_net_order(u);
 }
 
 error context::send_cmd(uint32_t cmd, uint32_t args[HWSTUB_NET_ARGS], uint8_t *send_data,
@@ -280,7 +400,7 @@ error context::send_cmd(uint32_t cmd, uint32_t args[HWSTUB_NET_ARGS], uint8_t *s
 
     if(m_state == state::DEAD)
         return m_error;
-    /* do a delayed init, unless with are doing a HELLO */
+    /* do a delayed init, unless we are doing a HELLO */
     if(m_state == state::HELLO && cmd != HWSERVER_HELLO)
         delayed_init();
     /* build header */
@@ -390,7 +510,7 @@ error context::send_cmd(uint32_t cmd, uint32_t args[HWSTUB_NET_ARGS], uint8_t *s
         }
     }
     /* copy data if user want it */
-    if(recv_data)
+    if(recv_data && recv_size)
     {
         if(*recv_data == nullptr)
         {
@@ -436,21 +556,32 @@ void context::delayed_init()
         return;
     }
     /* check the server is running the same version */
-    debug() << "[net::ctx] <-- HELLO " << ((args[0] & 0xff00) >> 8) << "." << (args[0] & 0xff) << "";
-    if(args[0] != (HWSTUB_VERSION_MAJOR << 8 | HWSTUB_VERSION_MINOR))
+    int serv_maj = (args[0] >> 8) & 0xff;
+    int serv_min = args[0] & 0xff;
+    debug() << "[net::ctx] <-- HELLO " << serv_maj << "." << serv_min << "";
+
+    m_ver = hwstub_ver(serv_maj, serv_min);
+    /* Major mismatch -> error */
+    if(serv_maj != HWSTUB_VERSION_MAJOR)
     {
-        debug() << " (mismatch)\n";
+        debug() << " (major version mismatch)\n";
         m_state = state::DEAD;
         m_error = error::SERVER_MISMATCH;
     }
-    debug() << " (good)\n";
+    else
+        debug() << " (good)\n";
+    /* Minor mismatch -> warning */
+    if(serv_min < HWSTUB_VERSION_MINOR)
+        debug() << "[net::ctx] Some operations might not be supported by the server.\n";
+    else if(serv_min > HWSTUB_VERSION_MINOR)
+        debug() << "[net::ctx] Some operations might not be supported by this client.\n";
     /* good, we can now send commands */
     m_state = state::IDLE;
 }
 
 void context::stop_context()
 {
-    /* make sure with have the lock, this function might be call asynchronously */
+    /* make sure with have the lock, this function might be called asynchronously */
     std::unique_lock<std::recursive_mutex> lock(m_mutex);
     /* if dead, don't do anything */
     if(m_state == state::DEAD)
@@ -480,74 +611,29 @@ void context::stop_context()
  * Socket context
  */
 socket_context::socket_context(int socket_fd)
-    :m_socketfd(socket_fd)
 {
+    m_conn.init(socket_fd);
     set_timeout(std::chrono::milliseconds(1000));
 }
 
 socket_context::~socket_context()
 {
     stop_context();
-    close(m_socketfd);
 }
 
 void socket_context::set_timeout(std::chrono::milliseconds ms)
 {
-    struct timeval tv;
-    tv.tv_usec = 1000 * (ms.count() % 1000);
-    tv.tv_sec = ms.count() / 1000;
-     /* set timeout for the client operations */
-    setsockopt(m_socketfd, SOL_SOCKET, SO_RCVTIMEO, (char *)&tv, sizeof(tv));
-    setsockopt(m_socketfd, SOL_SOCKET, SO_SNDTIMEO, (char *)&tv, sizeof(tv));
+    m_conn.set_timeout(ms);
 }
 
 error socket_context::send(void *buffer, size_t& sz)
 {
-    debug() << "[net::ctx::sock] send(" << sz << "): ";
-    int ret = ::send(m_socketfd, buffer, sz, MSG_NOSIGNAL);
-    if(ret >= 0)
-    {
-        debug() << "good(" << ret << ")\n";
-        sz = (size_t)ret;
-        return error::SUCCESS;
-    }
-    /* convert some errors */
-    debug() << "fail(" << errno << "," << strerror(errno) << ")\n";
-    switch(errno)
-    {
-#if EAGAIN != EWOULDBLOCK
-        case EAGAIN:
-#endif
-        case EWOULDBLOCK: return error::TIMEOUT;
-        case ECONNRESET: case EPIPE: return error::SERVER_DISCONNECTED;
-        default: return error::NET_ERROR;
-    }
+    return m_conn.send(buffer, sz, debug());
 }
 
 error socket_context::recv(void *buffer, size_t& sz)
 {
-    debug() << "[net::ctx::sock] recv(" << sz << "): ";
-    int ret = ::recv(m_socketfd, buffer, sz, MSG_WAITALL);
-    if(ret > 0)
-    {
-        debug() << "good(" << ret << ")\n";
-        sz = (size_t)ret;
-        return error::SUCCESS;
-    }
-    if(ret == 0)
-    {
-        debug() << "disconnected\n";
-        return error::SERVER_DISCONNECTED;
-    }
-    debug() << "fail(" << errno << "," << strerror(errno) << ")\n";
-    switch(errno)
-    {
-#if EAGAIN != EWOULDBLOCK
-        case EAGAIN:
-#endif
-        case EWOULDBLOCK: return error::TIMEOUT;
-        default: return error::NET_ERROR;
-    }
+    return m_conn.recv(buffer, sz, debug());
 }
 
 /**
@@ -714,9 +800,37 @@ error handle::get_dev_log(void *buf, size_t& buf_sz)
 
 error handle::exec_dev(uint32_t addr, uint16_t flags)
 {
-    (void) addr;
-    (void) flags;
-    return error::DUMMY;
+    std::shared_ptr<hwstub::context> hctx = get_device()->get_context();
+    if(!hctx)
+        return error::NO_CONTEXT;
+
+    context *ctx = dynamic_cast<context*>(hctx.get());
+    ctx->debug() << "[net::handle] --> EXEC(" << m_handle_id << ",0x" << std::hex
+        << addr << ", 0x" << std::hex << flags << ")\n";
+    uint32_t args[HWSTUB_NET_ARGS] = {0};
+    args[0] = m_handle_id;
+    args[1] = addr;
+    args[2] = flags;
+    error err = ctx->send_cmd(HWSERVER_EXEC, args, nullptr, 0, nullptr, nullptr);
+    if(err != error::SUCCESS)
+    {
+        ctx->debug() << "[net::handle] <-- EXEC failed: " << error_string(err) << "\n";
+        return err;
+    }
+    ctx->debug() << "[net::handle] <-- EXEC\n";
+    return error::SUCCESS;
+}
+
+error handle::cop_dev(uint8_t op, uint8_t args[HWSTUB_COP_ARGS],
+    const void *out_data, size_t out_size, void *in_data, size_t *in_size)
+{
+    (void) op;
+    (void) args;
+    (void) out_data;
+    (void) out_size;
+    (void) in_data;
+    (void) in_size;
+    return error::UNIMPLEMENTED;
 }
 
 error handle::status() const
@@ -912,7 +1026,7 @@ void server::client_thread(client_state *state)
         }
     }
     debug() << "[net::srv::client] stop: " << state->client << "\n";
-    /* clean client state to avoiding keeping references to objets */
+    /* clean client state to avoid keeping references to objets */
     state->dev_map.clear();
     state->handle_map.clear();
     /* kill client */
@@ -965,16 +1079,22 @@ error server::handle_cmd(client_state *state, uint32_t cmd, uint32_t args[HWSTUB
     /* HELLO */
     if(cmd == HWSERVER_HELLO)
     {
-        debug() << "[net::srv::cmd] --> HELLO " << ((args[0] & 0xff00) >> 8)
-            << "." << (args[0] & 0xff);
-        if(args[0] != (HWSTUB_VERSION_MAJOR << 8 | HWSTUB_VERSION_MINOR))
+        int cli_maj = (args[0] >> 8) & 0xff;
+        int cli_min = args[0] & 0xff;
+        debug() << "[net::srv::cmd] --> HELLO " << cli_maj << "." << cli_min;
+        if(cli_maj != HWSTUB_VERSION_MAJOR)
         {
-            debug() << " (mismatch)\n";
+            debug() << " (major version mismatch)\n";
             return error::ERROR;
         }
         debug() << " (good)\n";
         debug() << "[net::srv::cmd] <-- HELLO " << HWSTUB_VERSION_MAJOR << "."
             << HWSTUB_VERSION_MINOR << "\n";
+        /* Minor mismatch -> warning */
+        if(cli_min < HWSTUB_VERSION_MINOR)
+            debug() << "[net::ctx] Some operations might not be supported by the client.\n";
+        else if(cli_min > HWSTUB_VERSION_MINOR)
+            debug() << "[net::ctx] Some operations might not be supported by this server.\n";
         /* send HELLO with our version */
         args[0] = HWSTUB_VERSION_MAJOR << 8 | HWSTUB_VERSION_MINOR;
         return error::SUCCESS;
@@ -1192,12 +1312,38 @@ error server::handle_cmd(client_state *state, uint32_t cmd, uint32_t args[HWSTUB
         error err = it->second->write(addr, recv_data, recv_size, !!(flags & HWSERVER_RW_ATOMIC));
         if(err != error::SUCCESS)
         {
-            delete[] send_data;
             debug() << "[net::srv::cmd] cannot write: " << error_string(err) << "\n";
             debug() << "[net::srv::cmd] <-- WRITE (error)\n";
             return err;
         }
         debug() << "[net::srv::cmd] <-- WRITE\n";
+        return error::SUCCESS;
+    }
+    /* HWSERVER_EXEC */
+    else if(cmd == HWSERVER_EXEC)
+    {
+        uint32_t hid = args[0];
+        uint32_t addr = args[1];
+        uint32_t flags = args[2];
+        debug() << "[net::srv::cmd] --> EXEC(" << hid << ",0x" << std::hex << addr << ","
+            << "0x" << std::hex << flags << ")\n";
+        /* check ID is valid */
+        auto it = state->handle_map.find(hid);
+        if(it == state->handle_map.end())
+        {
+            debug() << "[net::srv::cmd] unknown handle ID\n";
+            debug() << "[net::srv::cmd] <-- EXEC (error)\n";
+            return error::ERROR;
+        }
+        /* exec */
+        error err = it->second->exec(addr, flags);
+        if(err != error::SUCCESS)
+        {
+            debug() << "[net::srv::cmd] cannot write: " << error_string(err) << "\n";
+            debug() << "[net::srv::cmd] <-- EXEC (error)\n";
+            return err;
+        }
+        debug() << "[net::srv::cmd] <-- EXEC\n";
         return error::SUCCESS;
     }
     else
@@ -1347,5 +1493,5 @@ void socket_server::discovery_thread()
     debug() << "[net::srv:sock::discovery] stop\n";
 }
 
-} // namespace uri
 } // namespace net
+} // namespace hwstub

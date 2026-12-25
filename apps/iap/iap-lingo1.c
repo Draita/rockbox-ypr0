@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2002 by Alan Korr & Nick Robinson
  *
@@ -212,6 +211,7 @@ void iap_handlepkt_mode1(const unsigned int len, const unsigned char *buf)
 #ifdef LOGF_ENABLE
             logf("iap: Unsupported Mode1 Command");
 #endif
+            cmd_ack(cmd, IAP_ACK_BAD_PARAM);
             break;
         }
     }

@@ -1,4 +1,3 @@
-% $Id$ %
 \subsection{MPEG Player}
 The Mpeg Player is a video player plugin capable of playing back MPEG-1 and 
 MPEG-2 video streams with MPEG audio multiplexed into \fname{.mpg} files.
@@ -35,6 +34,7 @@ option and choose \setting{mpegplayer}.
     \opt{IRIVER_H10_PAD}{\ButtonRew}
     \opt{SAMSUNG_YH92X_PAD,SAMSUNG_YH820_PAD}{\ButtonRew}
     \opt{SANSA_E200_PAD,SANSA_FUZE_PAD,SANSA_C200_PAD,SANSA_CLIP_PAD}{\ButtonSelect}
+    \opt{RG_NANO_PAD}{\ButtonStart}
        \opt{HAVEREMOTEKEYMAP}{& }
     & Open the MPEG Player menu\\
 \end{btnmap}
@@ -82,7 +82,7 @@ Display Options Menu
 \begin{description}
 \item[Dithering] (default: off) Prevent banding effects in gradients by blending
     of colours. (only available on Sansa e200, Sansa c200 and Gigabeat F/X)
-\item[Display FPS] (default: off) This option displays (once a second - if your
+\item[Display FPS] (default: off) This option displays (once a second -- if your
     video is full-screen this means it will get overwritten by the video and
     appear to flash once per second) the average number of frames decoded per
     second, the total number of frames skipped (see the Skip Frames option),
@@ -91,7 +91,7 @@ Display Options Menu
 \item[Limit FPS] (default: on) With this option disabled, mpegplayer will
     display the video as fast as it can. Useful for benchmarking.
 \item[Skip frames] (default: on) This option causes mpegplayer to attempt to
-    maintain realtime playback by skipping the display of frames - but these
+    maintain realtime playback by skipping the display of frames -- but these
     frames are still decoded. Disabling this option can cause loss of A/V sync.
 \opt{backlight_brightness}{
   \item[Backlight Brightness] (default: Use setting) Choose brightness to use

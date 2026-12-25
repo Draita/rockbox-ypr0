@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (c) 2010 Thomas Martitz
  *
@@ -35,16 +34,47 @@
 #include "panic.h"
 #include "timer.h"
 
+/* Forward-declaration */
+void interrupt(void);
 
 static pthread_cond_t wfi_cond = PTHREAD_COND_INITIALIZER;
 static pthread_mutex_t wfi_mtx = PTHREAD_MUTEX_INITIALIZER;
+static long tick_interval_ns;
+
 /*
- * call tick tasks and wake the scheduler up */
-void timer_signal(union sigval arg)
+ * Call the tick tasks and wake the scheduler up, once per tick.
+ *
+ * One long-lived thread sleeps to absolute deadlines. A SIGEV_THREAD timer
+ * would have libc create and destroy a thread for every single tick. */
+static void * tick_thread(void *arg)
 {
+    struct timespec next, now;
     (void)arg;
-    call_tick_tasks();
-    interrupt();
+
+    clock_gettime(CLOCK_MONOTONIC, &next);
+
+    while (1)
+    {
+        next.tv_nsec += tick_interval_ns;
+        if (next.tv_nsec >= 1000000000)
+        {
+            next.tv_nsec -= 1000000000;
+            next.tv_sec++;
+        }
+
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR);
+
+        /* Short delays are caught up so that current_tick keeps time. After a
+         * long stop (e.g. suspend) carry on from now instead. */
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (now.tv_sec - next.tv_sec > 1)
+            next = now;
+
+        call_tick_tasks();
+        interrupt();
+    }
+
+    return NULL;
 }
 
 /*
@@ -63,9 +93,8 @@ void interrupt(void)
     pthread_cond_signal(&wfi_cond);
 }
 
-
 /*
- * setup a hrtimer to send a signal to our process every tick
+ * Start the thread that generates the ticks
  *
  * WARNING for Android: JNI calls are not permitted from tick tasks, as the
  * underlying thread is not attached to the Java VM
@@ -76,22 +105,24 @@ void interrupt(void)
 
 void tick_start(unsigned int interval_in_ms)
 {
-    int ret = 0;
-    timer_t timerid;
-    struct itimerspec ts;
-    sigevent_t sigev;
+    int ret;
+    pthread_t thread;
+    pthread_attr_t attr;
+    sigset_t all, old;
 
-    /* initializing in the declaration causes some weird warnings */
-    memset(&sigev, 0, sizeof(sigevent_t));
-    sigev.sigev_notify = SIGEV_THREAD,
-    sigev.sigev_notify_function = timer_signal;
+    tick_interval_ns = interval_in_ms*1000*1000;
 
-    ts.it_value.tv_sec = ts.it_interval.tv_sec = 0;
-    ts.it_value.tv_nsec = ts.it_interval.tv_nsec = interval_in_ms*1000*1000;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 64*1024);
 
-    /* add the timer */
-    ret |= timer_create(CLOCK_REALTIME, &sigev, &timerid);
-    ret |= timer_settime(timerid, 0, &ts, NULL);
+    /* Signals (e.g. SIGIO from ALSA) must keep going to the main thread, so
+     * let the new thread start with all of them blocked */
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+    ret = pthread_create(&thread, &attr, tick_thread, NULL);
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    pthread_attr_destroy(&attr);
 
     /* Grab the mutex already now and leave it to this thread. We don't
      * care about race conditions when signaling the condition (because
@@ -99,11 +130,11 @@ void tick_start(unsigned int interval_in_ms)
     pthread_mutex_lock(&wfi_mtx);
 
     if (ret != 0)
-        panicf("%s(): %s\n", __func__, strerror(errno));
+        panicf("%s(): %s\n", __func__, strerror(ret));
 }
 
 #define cycles_to_microseconds(cycles) \
-    ((int)((1000000*cycles)/TIMER_FREQ))
+    ((int)((10000*cycles)/(TIMER_FREQ / 100)))
 
 
 static timer_t timer_tid;
@@ -113,8 +144,8 @@ void (*global_timer_callback)(void);
 
 static void timer_cb(union sigval arg)
 {
-    (void)arg;
-    if (global_timer_callback)
+    /* check for spurious callbacks [arg.sival_ptr] */
+    if (global_timer_callback && global_timer_callback == arg.sival_ptr)
         global_timer_callback();
 }
 
@@ -129,12 +160,18 @@ bool timer_register(int reg_prio, void (*unregister_callback)(void),
     if (reg_prio <= timer_prio || in_us <= 0)
         return false;
 
-    if (timer_prio >= 0 && global_unreg_callback)
-        global_unreg_callback();
+    if(timer_prio >= 0)
+    {
+        if (global_unreg_callback) /* timer has callback user needs to unreg */
+            global_unreg_callback();
+        else /* no callback -- delete timer */
+            timer_delete(timer_tid);
+    }
 
     memset(&sigev, 0, sizeof(sigevent_t));
     sigev.sigev_notify = SIGEV_THREAD,
     sigev.sigev_notify_function = timer_cb;
+    sigev.sigev_value.sival_ptr = timer_callback; /* store cb to check later */
 
     div_t q = div(in_us, 1000000);
     ts.it_value.tv_sec = ts.it_interval.tv_sec = q.quot;
@@ -166,4 +203,6 @@ void timer_unregister(void)
 {
     timer_delete(timer_tid);
     timer_prio = -1;
+    global_unreg_callback = NULL;
+    global_timer_callback = NULL;
 }

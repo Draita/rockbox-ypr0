@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2014 by Amaury Pouly
  *
@@ -149,23 +148,23 @@ std::string xml_loc(xmlAttr *attr)
 }
 
 template<typename T>
-bool add_error(error_context_t& ctx, error_t::level_t lvl, T *node,
+bool add_error(error_context_t& ctx, err_t::level_t lvl, T *node,
     const std::string& msg)
 {
-    ctx.add(error_t(lvl, xml_loc(node), msg));
+    ctx.add(err_t(lvl, xml_loc(node), msg));
     return false;
 }
 
 template<typename T>
 bool add_fatal(error_context_t& ctx, T *node, const std::string& msg)
 {
-    return add_error(ctx, error_t::FATAL, node, msg);
+    return add_error(ctx, err_t::FATAL, node, msg);
 }
 
 template<typename T>
 bool add_warning(error_context_t& ctx, T *node, const std::string& msg)
 {
-    return add_error(ctx, error_t::WARNING, node, msg);
+    return add_error(ctx, err_t::WARNING, node, msg);
 }
 
 bool parse_wrong_version_error(xmlNode *node, error_context_t& ctx)
@@ -458,24 +457,37 @@ bool parse_instance_elem(xmlNode *node, instance_t& inst, error_context_t& ctx)
 {
     bool ret = true;
     bool has_name = false, has_title = false, has_desc = false, has_range = false;
-    bool has_address = false;
+    bool has_address = false, has_floating = false, has_nochild = false;
+    unsigned floating = 0, nochild = 0;
     BEGIN_NODE_MATCH(node->children)
         MATCH_UNIQUE_TEXT_NODE("name", inst.name, has_name, parse_name_elem, ctx)
         MATCH_UNIQUE_TEXT_NODE("title", inst.title, has_title, parse_text_elem, ctx)
         MATCH_UNIQUE_TEXT_NODE("desc", inst.desc, has_desc, parse_text_elem, ctx)
+        MATCH_UNIQUE_TEXT_NODE("nochild", nochild, has_nochild, parse_unsigned_elem, ctx)
+        MATCH_UNIQUE_TEXT_NODE("floating", floating, has_floating, parse_unsigned_elem, ctx)
         MATCH_UNIQUE_TEXT_NODE("address", inst.addr, has_address, parse_unsigned_elem, ctx)
         MATCH_UNIQUE_ELEM_NODE("range", inst.range, has_range, parse_range_elem, ctx)
         MATCH_UNUSED_NODE(parse_unknown_elem, ctx)
     END_NODE_MATCH()
     CHECK_HAS(node, "name", has_name, ctx)
-    if(!has_address && !has_range)
+    if(!has_address && !has_range && !floating)
         ret = ret && parse_missing_error(node, "address> or <range", ctx);
     if(has_address && has_range)
         ret = ret && parse_conflict_error(node, "address", "range", ctx);
-    if(has_address)
+    if(floating && has_address)
+        ret = ret && parse_conflict_error(node, "floating", "address", ctx);
+    if(floating && has_range)
+        ret = ret && parse_conflict_error(node, "floating", "range", ctx);
+    if(floating && nochild)
+        ret = ret && parse_conflict_error(node, "floating", "nochild", ctx);
+    if(floating)
+        inst.type = instance_t::FLOATING;
+    else if(has_address)
         inst.type = instance_t::SINGLE;
     else
         inst.type = instance_t::RANGE;
+    if (nochild)
+        inst.nochild = true;
     return ret;
 }
 
@@ -529,7 +541,7 @@ bool parse_root_elem(xmlNode *node, soc_t& soc, error_context_t& ctx)
     END_ATTR_MATCH()
     if(!has_version)
     {
-        ctx.add(error_t(error_t::FATAL, xml_loc(node), "no version attribute, is this a v1 file ?"));
+        ctx.add(err_t(err_t::FATAL, xml_loc(node), "no version attribute, is this a v1 file ?"));
         return false;
     }
     if(ver != MAJOR_VERSION)
@@ -570,20 +582,54 @@ namespace
 
 struct soc_sorter
 {
-    /* returns the first (lowest) address of an instance */
+    /* returns the lowest address of an instance, or 0 if none
+     * and 0xffffffff if cannot evaluate */
     soc_addr_t first_addr(const instance_t& inst) const
     {
         if(inst.type == instance_t::SINGLE)
             return inst.addr;
+        /* sanity check */
+        if(inst.type != instance_t::RANGE)
+        {
+            printf("Warning: unknown instance type %d\n", inst.type);
+            return 0;
+        }
         if(inst.range.type == range_t::STRIDE)
-            return inst.range.base;
-        soc_word_t res;
+            return inst.range.base; /* assume positive stride */
+        if(inst.range.type == range_t::LIST)
+        {
+            soc_addr_t min = 0xffffffff;
+            for(size_t i = 0; i < inst.range.list.size(); i++)
+                if(inst.range.list[i] < min)
+                    min = inst.range.list[i];
+            return min;
+        }
+        /* sanity check */
+        if(inst.range.type != range_t::FORMULA)
+        {
+            printf("Warning: unknown range type %d\n", inst.range.type);
+            return 0;
+        }
+        soc_addr_t min = 0xffffffff;
         std::map< std::string, soc_word_t > vars;
-        vars[inst.range.variable] = inst.range.first;
-        error_context_t ctx;
-        if(!evaluate_formula(inst.range.formula, vars, res, "", ctx))
-            return 0xffffffff;
-        return res;
+        for(size_t i = 0; i < inst.range.count; i++)
+        {
+            soc_word_t res;
+            vars[inst.range.variable] = inst.range.first;
+            error_context_t ctx;
+            if(evaluate_formula(inst.range.formula, vars, res, "", ctx) && res < min)
+                min = res;
+        }
+        return min;
+    }
+
+    /* return smallest address among all instances */
+    soc_addr_t first_addr(const node_t& node) const
+    {
+        soc_addr_t min = 0xffffffff;
+        for(size_t i = 0; i < node.instance.size(); i++)
+            min = std::min(min, first_addr(node.instance[i]));
+        return min;
     }
 
     /* sort instances by first address */
@@ -596,23 +642,30 @@ struct soc_sorter
      * any instance if instances are sorted) */
     bool operator()(const node_t& a, const node_t& b) const
     {
-        /* borderline cases: no instances is lower than with instances */
-        if(a.instance.size() == 0)
-            return b.instance.size() > 0;
-        if(b.instance.size() == 0)
-            return false;
-        return first_addr(a.instance[0]) < first_addr(b.instance[0]);
+        soc_addr_t addr_a = first_addr(a);
+        soc_addr_t addr_b = first_addr(b);
+        /* It may happen that two nodes have the same first instance address,
+         * for example if one logically splits a block into two blocks with
+         * the same base. In this case, sort by name */
+        if(addr_a == addr_b)
+            return a.name < b.name;
+        return addr_a < addr_b;
     }
 
     /* sort fields by decreasing position */
     bool operator()(const field_t& a, const field_t& b) const
     {
+        /* in the unlikely case where two fields have the same position, use name */
+        if(a.pos == b.pos)
+            return a.name < b.name;
         return a.pos > b.pos;
     }
 
-    /* sort enum values by value */
+    /* sort enum values by value, then by name */
     bool operator()(const enum_t& a, const enum_t& b) const
     {
+        if(a.value == b.value)
+            return a.name < b.name;
         return a.value < b.value;
     }
 };
@@ -639,7 +692,7 @@ void normalize(node_t& node)
     std::sort(node.instance.begin(), node.instance.end(), soc_sorter());
 }
 
-}
+} /* namespace */
 
 void normalize(soc_t& soc)
 {
@@ -660,7 +713,7 @@ namespace
         if((x) < 0) { \
             std::ostringstream oss; \
             oss << __FILE__ << ":" << __LINE__; \
-            ctx.add(error_t(error_t::FATAL, oss.str(), "write error")); \
+            ctx.add(err_t(err_t::FATAL, oss.str(), "write error")); \
             return -1; \
         } \
     }while(0)
@@ -994,7 +1047,7 @@ namespace
 std::vector< node_t > *get_children(node_ref_t node)
 {
     if(node.is_root())
-        return &node.soc().get()->node;
+        return node.soc().valid() ? &node.soc().get()->node : 0;
     node_t *n = node.get();
     return n == 0 ? 0 : &n->node;
 }
@@ -1511,7 +1564,7 @@ node_inst_t::node_inst_t()
 
 bool node_inst_t::valid() const
 {
-    return is_root() || get() != 0;
+    return (is_root() && node().valid()) || get() != 0;
 }
 
 void node_inst_t::reset()
@@ -1576,11 +1629,10 @@ node_inst_t node_inst_t::child(const std::string& name) const
     return child(name, INST_NO_INDEX);
 }
 
-
 node_inst_t node_inst_t::child(const std::string& name, size_t index) const
 {
     std::vector< node_t > *nodes = get_children(m_node);
-    if(nodes == 0)
+    if(nodes == 0 || is_nochild())
         return node_inst_t();
     node_ref_t child_node = m_node;
     for(size_t i = 0; i < nodes->size(); i++)
@@ -1608,7 +1660,7 @@ std::vector< node_inst_t > node_inst_t::children() const
     std::vector< node_t > *nodes = get_children(m_node);
     std::vector< soc_id_t > n_path = m_id_path;
     std::vector< size_t > i_path = m_index_path;
-    if(nodes == 0)
+    if(nodes == 0 || is_nochild())
         return list;
     node_ref_t child_node = m_node;
     for(size_t i = 0; i < nodes->size(); i++)
@@ -1621,6 +1673,7 @@ std::vector< node_inst_t > node_inst_t::children() const
             n_path.push_back(inst.id);
             switch(inst.type)
             {
+                case instance_t::FLOATING:
                 case instance_t::SINGLE:
                     i_path.push_back(INST_NO_INDEX);
                     list.push_back(node_inst_t(child_node, n_path, i_path));
@@ -1642,6 +1695,12 @@ std::vector< node_inst_t > node_inst_t::children() const
         child_node.m_path.pop_back();
     }
     return list;
+}
+
+bool node_inst_t::is_nochild() const
+{
+    instance_t *inst = get();
+    return inst == 0 ? false : inst->nochild;
 }
 
 std::string node_inst_t::name() const

@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2014 by Amaury Pouly
  *
@@ -443,7 +442,7 @@ public:
     YRegDisplayItemDelegate(QObject *parent = 0);
     virtual void paint(QPainter *painter, const QStyleOptionViewItem& option,
         const QModelIndex& index) const;
-    virtual void MyPaint(QPainter *painter, const QStyleOptionViewItemV4& option) const;
+    virtual void MyPaint(QPainter *painter, const QStyleOptionViewItem& option) const;
     virtual QSize sizeHint(const QStyleOptionViewItem& option,
         const QModelIndex& index) const;
     /* don't bother using the item factory and such, we only use this delegate
@@ -732,11 +731,12 @@ public:
     QIcon GetIcon(IconType it);
 
 protected:
-    void Render(IconType type);
+    QIcon GetFallbackIcon(IconType it);
 
     static YIconManager *m_singleton; // single instance
-    QIcon m_icon[MaxIcon]; /* list add icon */
+    QIcon m_icon[MaxIcon]; /* cache icons */
     QString m_icon_name[MaxIcon]; /* icon name from theme */
+    QStyle::StandardPixmap m_icon_fallback[MaxIcon]; /* icon from style */
 };
 
 class Misc

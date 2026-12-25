@@ -5,10 +5,10 @@
 /* For Rolo and boot loader */
 #define MODEL_NUMBER 60
 #define MODEL_NAME   "Sandisk Sansa Clipv2"
-#define FIRMWARE_OFFSET_FILE_DATA 8
-#define FIRMWARE_OFFSET_FILE_CRC 0
+/* Define if boot data from bootloader has been enabled for the target */
+#define HAVE_BOOTDATA
 
-#define HW_SAMPR_CAPS       SAMPR_CAP_ALL
+#define HW_SAMPR_CAPS       SAMPR_CAP_ALL_96
 
 /* define this if you have recording possibility */
 #define HAVE_RECORDING
@@ -26,8 +26,8 @@
    explicitly if different */
 #define INPUT_SRC_CAPS (SRC_CAP_MIC | SRC_CAP_FMRADIO)
 
-/* define this if you have a bitmap LCD display */
-#define HAVE_LCD_BITMAP
+
+
 
 /* define this if you have a light associated with the buttons */
 #define HAVE_BUTTON_LIGHT
@@ -95,8 +95,8 @@
 
 #define HAVE_GUI_BOOST
 
-/* Define this if you do software codec */
-#define CONFIG_CODEC SWCODEC
+
+
 /* There is no hardware tone control */
 #define HAVE_SW_TONE_CONTROLS
 
@@ -107,6 +107,7 @@
 #ifndef BOOTLOADER
 /* define this if you have a real-time clock */
 #define CONFIG_RTC RTC_AS3514
+#define HAVE_RTC_IRQ
 
 /* Define if the device can wake from an RTC alarm */
 #define HAVE_RTC_ALARM
@@ -118,7 +119,7 @@
 #define HAVE_FAT16SUPPORT
 
 /* The number of bytes reserved for loadable codecs */
-#define CODEC_SIZE (0x100000-0x8000)
+#define CODEC_SIZE 0x80000
 
 /* The number of bytes reserved for loadable plugins */
 #define PLUGIN_BUFFER_SIZE 0x80000
@@ -136,13 +137,27 @@
 #define HAVE_FLASH_STORAGE
 
 /* define this if the flash memory uses the SecureDigital Memory Card protocol */
-#define CONFIG_STORAGE STORAGE_SD
+#define CONFIG_STORAGE STORAGE(0, SD)
+/* sdmmc_host: the internal flash, the slot where there is one, on one
+ * controller; the original firmware in the first sectors */
+#define SDMMC_HOST_NUM_SD_CONTROLLERS NUM_DRIVES
+/* the bootloader keeps the cards 1-bit */
+#ifndef BOOTLOADER
+#define SDMMC_HOST_WIDE_BUS
+#endif
+#define SDMMC_HOST_SHARED_BUS
+#define STORAGE_NEEDS_BOUNCE_BUFFER
+#define SDMMC_HOST_WINDOW
+#ifdef BOOTLOADER
+/* the bootloader has to fit in the space the OF image frees */
+#define SDMMC_HOST_RETRIES 0
+#endif
 
 #define BATTERY_CAPACITY_DEFAULT 380    /* default battery capacity */
 #define BATTERY_CAPACITY_MIN 380        /* min. capacity selectable */
 #define BATTERY_CAPACITY_MAX 380        /* max. capacity selectable */
 #define BATTERY_CAPACITY_INC 0          /* capacity increment */
-#define BATTERY_TYPES_COUNT  1          /* only one type */
+
 
 #define CONFIG_BATTERY_MEASURE VOLTAGE_MEASURE
 
@@ -179,7 +194,9 @@
 #define CONFIG_LCD LCD_SSD1303
 
 /* USB On-the-go */
-#define CONFIG_USBOTG USBOTG_S3C6400X
+#define CONFIG_USBOTG USBOTG_DESIGNWARE
+/* logf() over USB serial (http://www.rockbox.org/wiki/PortalPlayerUsb) */
+//#define USB_ENABLE_SERIAL
 
 /* enable these for the experimental usb stack */
 #define HAVE_USBSTACK
@@ -198,7 +215,6 @@
 
 #define BOOTFILE_EXT    "sansa"
 #define BOOTFILE        "rockbox." BOOTFILE_EXT
-#define BOOTDIR "/.rockbox"
 
 #define ICODE_ATTR_TREMOR_NOT_MDCT
 
@@ -219,4 +235,4 @@
 #define DEFAULT_REC_RIGHT_GAIN  23
 
 /* Define this if a programmable hotkey is mapped */
-//#define HAVE_HOTKEY
+#define HAVE_HOTKEY

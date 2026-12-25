@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2009 by Mark Arigo
  *
@@ -103,10 +102,14 @@ int button_read_device(void)
     int btn = BUTTON_NONE;
 #endif /* (SAMSUNG_YH920) || (SAMSUNG_YH925) */
     static bool hold_button = false;
+#ifndef BOOTLOADER
     bool hold_button_old;
+#endif
 
     /* Hold */
+#ifndef BOOTLOADER
     hold_button_old = hold_button;
+#endif
     hold_button = button_hold();
 
 #ifndef BOOTLOADER
@@ -129,12 +132,12 @@ int button_read_device(void)
         if ((~GPIOA_INPUT_VAL & 0x40) != rec_switch)
         {
             if (rec_switch) {
-                queue_post(&button_queue,BUTTON_REC_SW_OFF,0);
-                queue_post(&button_queue,BUTTON_REC_SW_OFF|BUTTON_REL,0);
+                button_queue_post(BUTTON_REC_SW_OFF,0);
+                button_queue_post(BUTTON_REC_SW_OFF|BUTTON_REL,0);
             }
             else {
-                queue_post(&button_queue,BUTTON_REC_SW_ON,0);
-                queue_post(&button_queue,BUTTON_REC_SW_ON|BUTTON_REL,0);
+                button_queue_post(BUTTON_REC_SW_ON,0);
+                button_queue_post(BUTTON_REC_SW_ON|BUTTON_REL,0);
             }
             rec_switch = ~GPIOA_INPUT_VAL & 0x40;
             backlight_on();

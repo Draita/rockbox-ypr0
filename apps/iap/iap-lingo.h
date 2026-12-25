@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2002 by Alan Korr & Nick Robinson
  *
@@ -24,3 +23,6 @@ void iap_handlepkt_mode1(const unsigned int len, const unsigned char *buf);
 void iap_handlepkt_mode2(const unsigned int len, const unsigned char *buf);
 void iap_handlepkt_mode3(const unsigned int len, const unsigned char *buf);
 void iap_handlepkt_mode4(const unsigned int len, const unsigned char *buf);
+#if CONFIG_TUNER
+void iap_handlepkt_mode7(const unsigned int len, const unsigned char *buf);
+#endif

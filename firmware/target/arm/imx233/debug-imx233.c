@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2011 by Amaury Pouly
  *
@@ -31,6 +30,7 @@
 #include "clkctrl-imx233.h"
 #include "powermgmt-imx233.h"
 #include "rtc-imx233.h"
+#include "dualboot-imx233.h"
 #include "dcp-imx233.h"
 #include "pinctrl-imx233.h"
 #include "ocotp-imx233.h"
@@ -41,9 +41,11 @@
 #include "timrot-imx233.h"
 #include "string.h"
 #include "stdio.h"
+#include "strlcat.h"
 #include "button.h"
 #include "button-imx233.h"
 #include "sdmmc-imx233.h"
+#include "led-imx233.h"
 #include "storage.h"
 
 #include "regs/usbphy.h"
@@ -225,15 +227,12 @@ bool dbg_hw_info_power(void)
         unsigned trg, bo;
         bool en;
         int linreg;
-        char buf[16];
 
         lcd_putsf(0, line++, "name  value bo linreg");
 #define DISP_REGULATOR(name) \
         imx233_power_get_regulator(REGULATOR_##name, &trg, &bo); \
         imx233_power_get_regulator_linreg(REGULATOR_##name, &en, &linreg); \
-        if(en) snprintf(buf, sizeof(buf), "%d", linreg); \
-        else snprintf(buf, sizeof(buf), " "); \
-        lcd_putsf(0, line++, "%6s %4d %4d %s", #name, trg, bo, buf); \
+        lcd_putsf(0, line++, "%6s %4d %4d %d", #name, trg, bo, linreg); \
 
         DISP_REGULATOR(VDDD);
 #if IMX233_SUBTARGET >= 3700
@@ -246,14 +245,19 @@ bool dbg_hw_info_power(void)
         lcd_putsf(0, line++, "dcdc: pll: %d freq: %d", info.dcdc_sel_pllclk, info.dcdc_freqsel);
         lcd_putsf(0, line++, "chrg: %d mA / %d mA", info.charge_current, info.stop_current);
         lcd_putsf(0, line++, "chrging: %d  batadj: %d", info.charging, info.batt_adj);
+#if IMX233_SUBTARGET >= 3780
         lcd_putsf(0, line++, "4.2: en: %d  dcdc: %d", info._4p2_enable, info._4p2_dcdc);
         lcd_putsf(0, line++, "4.2: cmptrip: %d", info._4p2_cmptrip);
         lcd_putsf(0, line++, "4.2: dropout: %d", info._4p2_dropout);
         lcd_putsf(0, line++, "5v: pwd_4.2_charge: %d", info._5v_pwd_charge_4p2);
         lcd_putsf(0, line++, "5v: chrglim: %d mA", info._5v_charge_4p2_limit);
+#endif
         lcd_putsf(0, line++, "5v: dcdc: %d  xfer: %d", info._5v_enable_dcdc, info._5v_dcdc_xfer);
         lcd_putsf(0, line++, "5v: thr: %d mV", info._5v_vbusvalid_thr);
         lcd_putsf(0, line++, "5v: use: %d cmps: %d", info._5v_vbusvalid_detect, info._5v_vbus_cmps);
+#if IMX233_SUBTARGET >= 3780
+        lcd_putsf(0, line++, "pwrup: %x", BF_RD(POWER_STS, PWRUP_SOURCE));
+#endif
 
         lcd_update();
         yield();
@@ -532,10 +536,13 @@ bool dbg_hw_info_rtc(void)
         lcd_clear_display();
         struct imx233_rtc_info_t info = imx233_rtc_get_info();
 
-        lcd_putsf(0, 0, "seconds: %lu", info.seconds);
+        int line = 0;
+        lcd_putsf(0, line++, "seconds: %lu", info.seconds);
+        lcd_putsf(0, line++, "alarm: %lu", info.alarm);
         for(int i = 0; i < 6; i++)
-            lcd_putsf(0, i + 1, "persist%d: 0x%lx", i, info.persistent[i]);
-
+            lcd_putsf(0, line++, "persist%d: 0x%lx", i, info.persistent[i]);
+        lcd_putsf(0, line++, "rtc_ctrl: 0x%lx", info.rtc_ctrl);
+        lcd_putsf(0, line++, "rtc_stat: 0x%lx", info.rtc_stat);
         lcd_update();
         yield();
     }
@@ -625,13 +632,17 @@ bool dbg_hw_info_icoll(void)
         }
 
         lcd_clear_display();
-        for(int i = first_irq, j = 0; i < dbg_irqs_count && j < line_count; i++, j++)
+        int line = 0;
+        for(int i = first_irq; i < dbg_irqs_count && line < line_count; i++)
         {
             struct imx233_icoll_irq_info_t info = imx233_icoll_get_irq_info(dbg_irqs[i].src);
             static char prio[4] = {'-', '+', '^', '!'};
-            lcd_putsf(0, j, "%c%s", prio[info.priority & 3], dbg_irqs[i].name);
             if(info.enabled || info.freq > 0)
-                lcd_putsf(11, j, "%d", info.freq);
+            {
+                lcd_putsf(0, line, "%c%s", prio[info.priority & 3], dbg_irqs[i].name);
+                lcd_putsf(11, line, "%d %d %d", info.freq, info.max_time, info.total_time);
+                line++;
+            }
         }
         lcd_update();
         yield();
@@ -782,6 +793,13 @@ bool dbg_hw_info_ocotp(void)
     }
 }
 
+static void get_pwm_freq_duty(int chan, int *freq, int *duty)
+{
+    struct imx233_pwm_info_t info = imx233_pwm_get_info(chan);
+    *freq = imx233_clkctrl_get_freq(CLK_XTAL) * 1000 / info.cdiv / info.period;
+    *duty = (info.inactive - info.active) * 100 / info.period;
+}
+
 bool dbg_hw_info_pwm(void)
 {
     lcd_setfont(FONT_SYSFIXED);
@@ -823,14 +841,14 @@ bool dbg_hw_info_pwm(void)
             }
             else
             {
-                char *prefix = "";
-                int freq = imx233_clkctrl_get_freq(CLK_XTAL) * 1000 / info.cdiv / info.period;
+                int freq, duty;
+                get_pwm_freq_duty(i, &freq, &duty);
+                const char *prefix = "";
                 if(freq > 1000)
                 {
                     prefix = "K";
                     freq /= 1000;
                 }
-                int duty = (info.inactive - info.active) * 100 / info.period;
                 lcd_putsf(0, line++, "%d @%d %sHz, %d%% %c/%c", i, freq, prefix,
                     duty, info.active_state, info.inactive_state);
             }
@@ -923,8 +941,8 @@ bool dbg_hw_info_emi(void)
 
 bool dbg_hw_info_audio(void)
 {
-    static const char *hp_sel[2] = {"DAC", "Line1"};
-    static const char *mux_sel[4] = {"Mic", "Line1", "HP", "Line2"};
+    static const char * const hp_sel[2] = {"DAC", "Line1"};
+    static const char * const mux_sel[4] = {"Mic", "Line1", "HP", "Line2"};
     lcd_setfont(FONT_SYSFIXED);
 
     while(1)
@@ -946,6 +964,7 @@ bool dbg_hw_info_audio(void)
         struct imx233_audioout_info_t out = imx233_audioout_get_info();
         struct imx233_audioin_info_t in = imx233_audioin_get_info();
         int line = 0;
+        size_t len;
 #define display_sys(st, sys, name) \
         if(st.sys) \
         { \
@@ -954,15 +973,17 @@ bool dbg_hw_info_audio(void)
             for(int i = 0; i < 2; i++) \
             { \
                 if(st.sys##mute[i]) \
-                    strcat(buffer, "mute"); \
-                else \
-                    snprintf(buffer + strlen(buffer), 64,  "%d.%d", \
+                    strlcat(buffer, "mute", 64); \
+                else { \
+                    len = strlen(buffer); \
+                    snprintf(buffer + len, 64 - len,  "%d.%d", \
                         /* properly handle negative values ! */ \
                         st.sys##vol[i] / 10, (10 + (st.sys##vol[i]) % 10) % 10); \
+                } \
                 if(i == 0) \
-                    strcat(buffer, " / "); \
+                    strlcat(buffer, " / ", 64); \
                 else \
-                    strcat(buffer, " dB"); \
+                    strlcat(buffer, " dB", 64); \
             } \
             lcd_putsf(0, line++, "%s", buffer); \
         } \
@@ -1074,6 +1095,9 @@ bool dbg_hw_info_button(void)
     int vddio_val = orig_vddio_val;
     int vddio_brownout = orig_vddio_brownout;
 #endif
+#ifdef HAVE_TOUCHSCREEN
+    touchscreen_set_mode(TOUCHSCREEN_POINT);
+#endif
 
     while(1)
     {
@@ -1097,12 +1121,18 @@ bool dbg_hw_info_button(void)
                 imx233_power_set_regulator(REGULATOR_VDDIO, orig_vddio_val, orig_vddio_brownout);
 #endif
                 lcd_setfont(FONT_UI);
+#ifdef HAVE_TOUCHSCREEN
+                touchscreen_set_mode(TOUCHSCREEN_BUTTON);
+#endif
                 return true;
             case ACT_CANCEL:
 #if IMX233_SUBTARGET >= 3700
                 imx233_power_set_regulator(REGULATOR_VDDIO, orig_vddio_val, orig_vddio_brownout);
 #endif
                 lcd_setfont(FONT_UI);
+#ifdef HAVE_TOUCHSCREEN
+                touchscreen_set_mode(TOUCHSCREEN_BUTTON);
+#endif
                 return false;
         }
 
@@ -1145,7 +1175,7 @@ bool dbg_hw_info_button(void)
             }
             else if(MAP[i].periph == IMX233_BUTTON_LRADC)
             {
-                static const char *op_name[] =
+                static const char * const op_name[] =
                 {
                     [IMX233_BUTTON_EQ] = "eq",
                     [IMX233_BUTTON_GT] = "gt",
@@ -1173,9 +1203,9 @@ bool dbg_hw_info_button(void)
             }
             flags[0] = 0;
             if(MAP[i].flags & IMX233_BUTTON_INVERTED)
-                strcat(flags, " inv");
+                strlcat(flags, " inv", sizeof(flags));
             if(MAP[i].flags & IMX233_BUTTON_PULLUP)
-                strcat(flags, " pull");
+                strlcat(flags, " pull", sizeof(flags));
 #if LCD_WIDTH <= LCD_HEIGHT
             lcd_putsf(0, line++, "%s %d %d/%d %d %s", MAP[i].name, val,
                 MAP[i].rounds, MAP[i].threshold, raw, type);
@@ -1213,35 +1243,35 @@ bool dbg_hw_info_sdmmc(void)
 
         lcd_clear_display();
         int line = 0;
-#if CONFIG_STORAGE & STORAGE_MMC
+#if CONFIG_STORAGE_HAS(MMC)
         int mmc_idx = 0;
 #endif
-#if CONFIG_STORAGE & STORAGE_SD
+#if CONFIG_STORAGE_HAS(SD)
         int sd_idx = 0;
 #endif
         for(int drive = 0; drive < storage_num_drives(); drive++)
         {
             struct sdmmc_info_t info;
             if(false) {}
-#if CONFIG_STORAGE & STORAGE_MMC
+#if CONFIG_STORAGE_HAS(MMC)
             else if(storage_driver_type(drive) == STORAGE_MMC_NUM)
                 info = imx233_mmc_get_info(mmc_idx++);
 #endif
-#if CONFIG_STORAGE & STORAGE_SD
+#if CONFIG_STORAGE_HAS(SD)
             else if(storage_driver_type(drive) == STORAGE_SD_NUM)
                 info = imx233_sd_get_info(sd_idx++);
 #endif
             else
                 continue;
             lcd_putsf(0, line++, "%s", info.slot_name);
-#ifdef HAVE_HOTSWAP
+
             bool removable = storage_removable(info.drive);
             bool present = storage_present(info.drive);
             if(removable)
                 lcd_putsf(0, line++, "  removable %spresent", present ? "" : "not ");
             if(!present)
                 continue;
-#endif
+
             lcd_putsf(0, line++, "  bus: %d  sbc: %d", info.bus_width, info.has_sbc);
             lcd_putsf(0, line++, "  hs: %s", info.hs_enabled ? "enabled" :
                 info.hs_capable ? "disabled" : "not capable");
@@ -1250,6 +1280,179 @@ bool dbg_hw_info_sdmmc(void)
         yield();
     }
 }
+
+static const char *get_led_col(enum imx233_led_color_t col)
+{
+    switch(col)
+    {
+        case LED_RED: return "red";
+        case LED_GREEN: return "green";
+        case LED_BLUE: return "blue";
+        default: return "unknown";
+    }
+}
+
+bool dbg_hw_info_led(void)
+{
+    lcd_setfont(FONT_SYSFIXED);
+    int cur_led = 0, cur_chan = 0;
+    bool nr_leds = imx233_led_get_count();
+    struct imx233_led_t *leds = imx233_led_get_info();
+    bool prev_pending = false;
+    bool next_pending = false;
+    bool editing = false;
+
+    while(1)
+    {
+        int button = my_get_action(HZ / 10);
+        switch(button)
+        {
+            case ACT_NEXT:
+                if(nr_leds > 0 && !editing)
+                {
+                    cur_chan++;
+                    if(cur_chan == leds[cur_led].nr_chan)
+                    {
+                        cur_chan = 0;
+                        cur_led = (cur_led + 1) % nr_leds;
+                    }
+                }
+                else
+                    next_pending = true;
+                break;
+            case ACT_PREV:
+                if(nr_leds > 0 && !editing)
+                {
+                    cur_chan--;
+                    if(cur_chan == -1)
+                    {
+                        cur_led = (cur_led + nr_leds - 1) % nr_leds;
+                        cur_chan = leds[cur_led].nr_chan - 1;
+                    }
+                }
+                else
+                    prev_pending = true;
+                break;
+            case ACT_OK:
+                editing = !editing;
+                break;
+            case ACT_CANCEL:
+                lcd_setfont(FONT_UI);
+                return false;
+        }
+
+        lcd_clear_display();
+        int line = 0;
+        if(nr_leds == 0)
+            lcd_putsf(0, line++, "This device has no LED!");
+        for(int led = 0; led < imx233_led_get_count(); led++)
+        {
+            lcd_putsf(0, line++, "LED %d:", led);
+            for(int chan = 0; chan < leds[led].nr_chan; chan++)
+            {
+                /* read current configuration */
+                char buffer[64];
+                bool use_pwm = false;
+                int duty = 0, freq = 1;
+                bool on = false;
+                if(leds[led].chan[chan].has_pwm &&
+                        imx233_pwm_is_enabled(leds[led].chan[chan].pwm_chan))
+                {
+                    get_pwm_freq_duty(leds[led].chan[chan].pwm_chan, &freq, &duty);
+                    /* assume active is high and inactive is low */
+                    snprintf(buffer, sizeof(buffer), "%d Hz, %d%%", freq, duty);
+                    use_pwm = true;
+                }
+                else
+                {
+                    on = imx233_pinctrl_get_gpio(leds[led].chan[chan].gpio_bank,
+                        leds[led].chan[chan].gpio_pin);
+                    snprintf(buffer, sizeof(buffer), "%s", on ? "on" : "off");
+                }
+                if(cur_led == led && cur_chan == chan)
+                    lcd_set_foreground(editing ? LCD_RGBPACK(255, 0, 0) : LCD_RGBPACK(0, 0, 255));
+                lcd_putsf(0, line++, "  %s: %s",
+                    get_led_col(leds[led].chan[chan].color), buffer);
+                lcd_set_foreground(LCD_WHITE);
+                /* do edit */
+                if(cur_led != led || cur_chan != chan || !editing)
+                    continue;
+                if(!next_pending && !prev_pending)
+                    continue;
+                bool inc = next_pending;
+                next_pending = false;
+                prev_pending = false;
+                if(use_pwm)
+                {
+                    duty += inc ? 10 : -10;
+                    if(duty < 0)
+                        duty = 0;
+                    if(duty > 100)
+                        duty = 100;
+                    imx233_led_set_pwm(cur_led, cur_chan, freq, duty);
+                }
+                else
+                    imx233_led_set(cur_led, cur_chan, !on);
+            }
+        }
+        lcd_update();
+        yield();
+    }
+}
+
+#ifdef HAVE_DUALBOOT_STUB
+bool dbg_hw_info_dualboot(void)
+{
+    lcd_setfont(FONT_SYSFIXED);
+
+    while(1)
+    {
+        int button = my_get_action(HZ / 10);
+        switch(button)
+        {
+            case ACT_NEXT:
+            case ACT_PREV:
+            {
+                /* only if boot mode is supported... */
+                if(!imx233_dualboot_get_field(DUALBOOT_CAP_BOOT))
+                    break;
+                /* change it */
+                unsigned boot = imx233_dualboot_get_field(DUALBOOT_BOOT);
+                if(boot == IMX233_BOOT_NORMAL)
+                    boot = IMX233_BOOT_OF;
+                else if(boot == IMX233_BOOT_OF)
+                    boot = IMX233_BOOT_UPDATER;
+                else
+                    boot = IMX233_BOOT_NORMAL;
+                imx233_dualboot_set_field(DUALBOOT_BOOT, boot);
+                break;
+            }
+            case ACT_OK:
+                lcd_setfont(FONT_UI);
+                return true;
+            case ACT_CANCEL:
+                lcd_setfont(FONT_UI);
+                return false;
+        }
+
+        lcd_clear_display();
+        int line = 0;
+        unsigned cap_boot = imx233_dualboot_get_field(DUALBOOT_CAP_BOOT);
+        lcd_putsf(0, line++, "cap_boot: %s", cap_boot ? "yes" : "no");
+        if(cap_boot)
+        {
+            unsigned boot = imx233_dualboot_get_field(DUALBOOT_BOOT);
+            lcd_putsf(0, line++, "boot: %s",
+                boot == IMX233_BOOT_NORMAL ? "normal"
+                : boot == IMX233_BOOT_OF ? "of"
+                : boot == IMX233_BOOT_UPDATER ? "updater" : "?");
+        }
+
+        lcd_update();
+        yield();
+    }
+}
+#endif
 
 static struct
 {
@@ -1277,6 +1480,10 @@ static struct
     {"timrot", dbg_hw_info_timrot},
     {"button", dbg_hw_info_button},
     {"sdmmc", dbg_hw_info_sdmmc},
+    {"led", dbg_hw_info_led},
+#ifdef HAVE_DUALBOOT_STUB
+    {"dualboot", dbg_hw_info_dualboot},
+#endif
     {"target", dbg_hw_target_info},
 };
 
@@ -1286,6 +1493,10 @@ bool dbg_hw_info(void)
     int len = ARRAYLEN(debug_screens);
     int top_visible = 0;
     int highlight = 0;
+#ifdef HAVE_TOUCHSCREEN
+    enum touchscreen_mode old_mode = touchscreen_get_mode();
+    touchscreen_set_mode(TOUCHSCREEN_BUTTON);
+#endif
     while(1)
     {
         int button = my_get_action(HZ / 10);
@@ -1304,6 +1515,9 @@ bool dbg_hw_info(void)
                 lcd_setfont(FONT_UI);
                 break;
             case ACT_CANCEL:
+#ifdef HAVE_TOUCHSCREEN
+                touchscreen_set_mode(old_mode);
+#endif
                 return false;
         }
         // adjust top visible if needed
@@ -1334,10 +1548,8 @@ bool dbg_hw_info(void)
         lcd_update();
         yield();
     }
-    return false;
-}
-
-bool dbg_ports(void)
-{
+#ifdef HAVE_TOUCHSCREEN
+    touchscreen_set_mode(old_mode);
+#endif
     return false;
 }

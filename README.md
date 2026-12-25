@@ -1,49 +1,60 @@
-# Rockbox for the Samsung YP-R0, with fixes
+# Current Rockbox for the Samsung YP-R0, with speed changes and gpSP
 
-Unofficial copy of [Rockbox](https://www.rockbox.org) with fixes for the Samsung YP-R0.
+Unofficial copy of [Rockbox](https://www.rockbox.org), based on `cd7a6c107f` (24 December 2026).
 It is not made or supported by the Rockbox project.
 
-## Branches
-| Branch | Based on | For |
-|---|---|---|
-| `main` | `0f89b04`, 28 June 2016 | The Rockbox build that comes with LightROM 4.6FX |
-| `doom-fixes` | current Rockbox | Fixes that current Rockbox still needs |
+**Not yet tried on a real player.** Everything was tested on a PC, running the player's
+own system files under an ARM emulator. Keep a way back (see below).
 
-## What is fixed in `main`
-- **Doom hung after "Play Game".** Its clock never started on this player.
-  Rockbox fixed the cause in 2020, but the 2016 build doesn't have that fix.
-- **"New Game" failed in some Ultimate Doom versions.** Their game file has no
-  menu picture for episode 4. The title is now shown as text.
+## What is different from Rockbox
+| Change | Effect |
+|---|---|
+| One lasting thread for the kernel tick | No longer creates 100 threads a second; less processor work with the screen off |
+| Buttons are read less often while the screen is off | Fewer system calls |
+| No needless waits at startup | Rockbox's own startup went from about 1.6 to 0.25 seconds in the emulator |
+| Fonts that are already loaded are not loaded again | Fixes a bug in Rockbox |
+| Theme pictures are read in large pieces | Faster startup |
+| Startup times are written to `.rockbox/boot_times.txt` | To find what is slow on the real player |
+| Plugins get 16 MB of memory instead of 1 MB | Only used while a plugin needs it, given back afterwards |
+| Doom fixes | Missing episode 4 menu picture; sprite crash on 64-bit builds |
+| gpSP | Plays Game Boy Advance games (`.gba`). Speed on the player is unknown |
 
-Tested in the Rockbox simulator, **not yet on a real player**.
+Parts of this, including the gpSP port, were written with Claude Code.
 
-## Install the fixed Doom
-Only for Rockbox build `0f89b04`. You can see your version on the player under
-System > Rockbox Info. Other versions may refuse to load the file.
+## Install
+The player needs LightROM or another way to start Rockbox. Nothing is flashed.
 
-1. Connect the player and open its `.rockbox` folder (it may be hidden).
-2. Make a copy of `rocks/games/doom.rock`, so you can go back.
-3. Copy `install/.rockbox/rocks/games/doom.rock` over the old one.
-4. Put your own game file (for example `doomu.wad` or `plutonia.wad`) and
-   [`rockdoom.wad`](https://www.rockbox.org/wiki/PluginDoom) in `.rockbox/doom`.
-   Game files are not included here.
+1. Connect the player and copy its whole `.rockbox` folder (it may be hidden) to your computer.
+   To go back, put that copy back.
+2. Unpack a current Rockbox build for the Samsung YP-R0 from
+   [rockbox.org](https://download.rockbox.org/daily/samsungypr0/rockbox-samsungypr0.zip) onto the player.
+3. Copy the contents of `install/.rockbox` from here over it.
 
-### Buttons in Doom
+The files here belong together with a build that has plugin API 287. If plugins say they are
+for another version, build everything yourself.
+
+Coming from the 2016 build: in `config.cfg`, change `skip length: 2min` to `skip length: 120`.
+
+Games are not included.
+
+### Buttons in gpSP
 | Button | Action |
 |---|---|
-| Up, Down, Left, Right | Walk and turn |
-| Middle | Shoot |
-| Menu | Open doors |
-| User | Switch weapon |
-| Back | Doom's menu |
-| Power (short press) | Confirm in Doom's menu |
+| Menu / Back | A / B |
+| Middle | Start |
+| User + Middle | Select |
+| User + Back / User + Menu | L / R |
+| Power | Options, save states |
 
 ## Build it yourself
 With an ARM Linux toolchain for the YP-R0 on your `PATH`, in an empty folder:
 
-    /path/to/this/repo/tools/configure --target=samsungypr0 --type=n --ram=64
+    /path/to/this/repo/tools/configure --target=samsungypr0 --type=n --ram=24
     make
 
+gpSP is skipped if the toolchain has no C++ compiler.
+
 ## License
-Rockbox is free software under the GNU GPL, version 2 or later. See `docs/COPYING`.
-The source of `install/.rockbox/rocks/games/doom.rock` is this branch.
+Rockbox is free software under the GNU GPL, version 2 or later, see `docs/COPYING`.
+gpSP is under the GPL, version 2, see `apps/plugins/gpsp/core/COPYING`.
+The source of the files in `install` is this branch.

@@ -1,0 +1,543 @@
+/***************************************************************************
+ *             __________               __   ___.
+ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
+ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
+ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
+ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
+ *                     \/            \/     \/    \/            \/
+ *
+ * Rockbox front-end for gpSP, a Game Boy Advance emulator.
+ * It drives the unmodified libretro interface of the core.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
+ * KIND, either express or implied.
+ *
+ ****************************************************************************/
+#include "plugin.h"
+#include "lib/helper.h"
+#include "lib/pluginlib_exit.h"
+#include "core/libretro/libretro-common/include/libretro.h"
+
+#define GBA_W       240
+#define GBA_H       160
+#define SCREEN_Y    ((LCD_HEIGHT - GBA_H) / 4)
+#define DATA_DIR    PLUGIN_GAMES_DATA_DIR "/gpsp"
+#define CORE_RATE   32768
+#define OUT_RATE    44100
+#define RING        8192            /* output frames, power of two */
+#define CHUNK       1024            /* frames per mixer callback */
+#define TARGET      (RING / 2)      /* emulation is held back above this */
+
+struct config
+{
+    int version, swap_ab, frameskip, sound, show_fps, user_button;
+};
+static struct config cfg;
+static const struct config defaults = { 2, 0, 1, 1, 0, 0 };
+
+static char name[MAX_PATH], path[MAX_PATH];
+static bool options_changed, want_menu, quit;
+static fb_data *lcd_fb;
+static unsigned frames_shown, frames_run, fps_shown, fps_run;
+static long fps_tick;
+
+/** memory **/
+static unsigned char *pool;
+static size_t pool_size;
+
+void *gpsp_rom_block(unsigned index, size_t size)
+{
+    return (index + 1) * size <= pool_size ? pool + index * size : NULL;
+}
+
+/** files: the parts of libretro-common's file_stream the core uses **/
+typedef struct RFILE RFILE;
+RFILE *filestream_open(const char *file, unsigned mode, unsigned hints)
+{
+    int fd = rb->open(file, O_RDONLY);
+    (void)mode; (void)hints;
+    return fd < 0 ? NULL : (RFILE *)(intptr_t)(fd + 1);
+}
+#define FD(f) ((int)(intptr_t)(f) - 1)
+int64_t filestream_seek(RFILE *f, int64_t offset, int whence)
+{
+    return rb->lseek(FD(f), (off_t)offset, whence) < 0 ? -1 : 0;
+}
+int64_t filestream_read(RFILE *f, void *data, int64_t len)
+{
+    size_t done = 0;
+    while (done < (size_t)len)
+    {
+        ssize_t n = rb->read(FD(f), (char *)data + done, (size_t)len - done);
+        if (n <= 0)
+            break;
+        done += n;
+    }
+    return done;
+}
+int64_t filestream_get_size(RFILE *f) { return rb->ffilesize(FD(f)); }
+int filestream_close(RFILE *f) { return rb->close(FD(f)); }
+void filestream_vfs_init(const struct retro_vfs_interface_info *i) { (void)i; }
+
+/** sound: 32768 Hz from the core, interpolated to 44100 Hz in a ring **/
+static int16_t ring[RING][2], silence[CHUNK][2];
+static volatile unsigned ring_rd, ring_wr, pending;
+static uint32_t phase;
+static int last_l, last_r;
+static retro_audio_buffer_status_callback_t status_cb;
+
+static inline unsigned ring_fill(void) { return ring_wr - ring_rd; }
+
+static void get_more(const void **start, size_t *size)
+{
+    ring_rd += pending;
+    unsigned at = ring_rd % RING;
+    if (ring_fill() >= CHUNK)
+    {
+        pending = MIN(CHUNK, RING - at);
+        *start = ring[at];
+        *size = pending * 4;
+    }
+    else
+    {
+        pending = 0;
+        *start = silence;
+        *size = sizeof(silence);
+    }
+}
+
+static size_t audio_batch(const int16_t *in, size_t frames)
+{
+    const uint32_t step = ((uint64_t)CORE_RATE << 16) / OUT_RATE;
+    for (size_t i = 0; i < frames; i++, in += 2)
+    {
+        int l = cfg.sound ? in[0] : 0, r = cfg.sound ? in[1] : 0;
+        for (; phase < 0x10000; phase += step)
+        {
+            if (ring_fill() >= RING - 1)
+                continue;
+            int16_t *o = ring[ring_wr % RING];
+            int f = phase >> 2;         /* 14 bit, so the product fits */
+            o[0] = last_l + (((l - last_l) * f) >> 14);
+            o[1] = last_r + (((r - last_r) * f) >> 14);
+            asm volatile ("" ::: "memory");
+            ring_wr++;
+        }
+        phase -= 0x10000;
+        last_l = l;
+        last_r = r;
+    }
+    return frames;
+}
+
+static void sound_start(void)
+{
+    static const struct mixer_play_cbs cbs = { .get_more = get_more };
+    ring_rd = ring_wr = pending = 0;
+    rb->audio_stop();
+#if INPUT_SRC_CAPS != 0
+    rb->audio_set_input_source(AUDIO_SRC_PLAYBACK, SRCF_PLAYBACK);
+    rb->audio_set_output_source(AUDIO_SRC_PLAYBACK);
+#endif
+    rb->mixer_set_frequency(OUT_RATE);
+    rb->pcmbuf_fade(false, true);
+    rb->mixer_channel_play_data(PCM_MIXER_CHAN_PLAYBACK, &cbs, NULL, 0);
+}
+
+static void sound_stop(void)
+{
+    rb->pcmbuf_fade(false, false);
+    rb->mixer_channel_stop(PCM_MIXER_CHAN_PLAYBACK);
+    rb->mixer_set_frequency(HW_SAMPR_DEFAULT);
+}
+
+/** picture **/
+static void video_refresh(const void *data, unsigned w, unsigned h, size_t pitch)
+{
+    frames_run++;
+    if (!data)
+        return;             /* skipped frame */
+    frames_shown++;
+    for (unsigned y = 0; y < h; y++)
+    {
+        const uint16_t *s = (const uint16_t *)((const char *)data + y * pitch);
+        fb_data *d = lcd_fb + (SCREEN_Y + y) * LCD_WIDTH + (LCD_WIDTH - GBA_W) / 2;
+        for (unsigned x = 0; x < w; x++)
+        {
+            unsigned p = *s++, r = p >> 11, g = (p >> 5) & 63, b = p & 31;
+            *d++ = FB_RGBPACK((r << 3) | (r >> 2), (g << 2) | (g >> 4),
+                              (b << 3) | (b >> 2));
+        }
+    }
+    rb->lcd_update_rect((LCD_WIDTH - GBA_W) / 2, SCREEN_Y, GBA_W, GBA_H);
+}
+
+/** buttons
+ * d-pad = d-pad, centre = Start, Menu = A, Back = B, Power = this menu.
+ * User is a shift key: + Menu = R, + Back = L, + centre = Select, or it can
+ * be set to be L or R itself. **/
+static unsigned pad;
+
+static void input_poll(void)
+{
+    int b = rb->button_status(), ev;
+    bool shift = (b & BUTTON_USER) && cfg.user_button == 0;
+    int a = shift ? RETRO_DEVICE_ID_JOYPAD_R : RETRO_DEVICE_ID_JOYPAD_A;
+    int c = shift ? RETRO_DEVICE_ID_JOYPAD_L : RETRO_DEVICE_ID_JOYPAD_B;
+
+    pad = 0;
+    if (b & BUTTON_UP)     pad |= 1 << RETRO_DEVICE_ID_JOYPAD_UP;
+    if (b & BUTTON_DOWN)   pad |= 1 << RETRO_DEVICE_ID_JOYPAD_DOWN;
+    if (b & BUTTON_LEFT)   pad |= 1 << RETRO_DEVICE_ID_JOYPAD_LEFT;
+    if (b & BUTTON_RIGHT)  pad |= 1 << RETRO_DEVICE_ID_JOYPAD_RIGHT;
+    if (b & BUTTON_SELECT) pad |= 1 << (shift ? RETRO_DEVICE_ID_JOYPAD_SELECT
+                                              : RETRO_DEVICE_ID_JOYPAD_START);
+    if (b & (cfg.swap_ab ? BUTTON_BACK : BUTTON_MENU)) pad |= 1 << a;
+    if (b & (cfg.swap_ab ? BUTTON_MENU : BUTTON_BACK)) pad |= 1 << c;
+    if ((b & BUTTON_USER) && cfg.user_button)
+        pad |= 1 << (cfg.user_button == 1 ? RETRO_DEVICE_ID_JOYPAD_L
+                                          : RETRO_DEVICE_ID_JOYPAD_R);
+
+    while ((ev = rb->button_get(false)) != BUTTON_NONE)
+    {
+        if (ev == (BUTTON_POWER | BUTTON_REL))
+            want_menu = true;
+        else if (ev & SYS_EVENT)
+            exit_on_usb(ev);        /* runs the exit handler if needed */
+    }
+}
+
+static int16_t input_state(unsigned port, unsigned dev, unsigned index, unsigned id)
+{
+    (void)dev; (void)index;
+    if (port)
+        return 0;
+    return id == RETRO_DEVICE_ID_JOYPAD_MASK ? (int16_t)pad : (int16_t)((pad >> id) & 1);
+}
+
+/** core settings **/
+static const char *option(const char *key)
+{
+    static const struct { const char *key, *value; } fixed[] = {
+        { "gpsp_drc", "enabled" }, { "gpsp_bios", "auto" },
+        { "gpsp_boot_mode", "game" }, { "gpsp_sound_rate", "32768" },
+        { "gpsp_rtc_time_source", "system" }, { "gpsp_serial", "disabled" },
+        { "gpsp_frameskip_interval", "1" },
+    };
+    if (!rb->strcmp(key, "gpsp_frameskip"))
+        return cfg.frameskip == 0 ? "disabled" :
+               cfg.frameskip == 1 ? "auto" : "fixed_interval";
+    for (unsigned i = 0; i < ARRAYLEN(fixed); i++)
+        if (!rb->strcmp(key, fixed[i].key))
+            return fixed[i].value;
+    return NULL;
+}
+
+static bool environment(unsigned cmd, void *data)
+{
+    switch (cmd)
+    {
+    case RETRO_ENVIRONMENT_GET_VARIABLE:
+    {
+        struct retro_variable *v = data;
+        return (v->value = option(v->key)) != NULL;
+    }
+    case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
+        *(bool *)data = options_changed;
+        options_changed = false;
+        return true;
+    case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
+        *(const char **)data = DATA_DIR;
+        return true;
+    case RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK:
+        status_cb = data ? ((struct retro_audio_buffer_status_callback *)data)->callback
+                         : NULL;
+        return true;
+    case RETRO_ENVIRONMENT_SET_MESSAGE:
+        rb->splash(HZ, ((const struct retro_message *)data)->msg);
+        return true;
+    case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
+    case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
+    case RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY:
+        return true;
+    }
+    return false;
+}
+
+/** saves **/
+static uint32_t saved_crc, seen_crc;
+static bool loaded;
+
+static uint32_t sram_crc(void)
+{
+    return rb->crc_32(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM),
+                      retro_get_memory_size(RETRO_MEMORY_SAVE_RAM), 0xffffffff);
+}
+
+/* write to a new file first, so a flat battery cannot ruin the old save */
+static bool write_file(const char *ext, const void *data, size_t size)
+{
+    char tmp[MAX_PATH];
+    rb->snprintf(tmp, sizeof(tmp), DATA_DIR "/%s.tmp", name);
+    rb->snprintf(path, sizeof(path), DATA_DIR "/%s.%s", name, ext);
+    int fd = rb->open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0)
+        return false;
+    bool ok = rb->write(fd, data, size) == (ssize_t)size;
+    ok = rb->close(fd) == 0 && ok;
+    return ok && rb->rename(tmp, path) == 0;
+}
+
+static bool read_file(const char *ext, void *data, size_t size, bool exact)
+{
+    rb->snprintf(path, sizeof(path), DATA_DIR "/%s.%s", name, ext);
+    int fd = rb->open(path, O_RDONLY);
+    if (fd < 0)
+        return false;
+    ssize_t n = rb->read(fd, data, size);
+    rb->close(fd);
+    return exact ? n == (ssize_t)size : n > 0;
+}
+
+static bool sram_save(void)
+{
+    uint32_t crc = sram_crc();
+    if (crc == saved_crc)
+        return true;
+    if (!write_file("sav", retro_get_memory_data(RETRO_MEMORY_SAVE_RAM),
+                    retro_get_memory_size(RETRO_MEMORY_SAVE_RAM)))
+        return false;
+    saved_crc = crc;
+    return true;
+}
+
+static void state_io(bool save)
+{
+    size_t size = retro_serialize_size();
+    /* the core's own malloc: the audio buffer is full of ROM */
+    extern void *malloc(size_t);
+    extern void free(void *);
+    void *buf = malloc(size);
+    bool ok = buf != NULL;
+    if (ok && save)
+    {
+        rb->memset(buf, 0, size);
+        ok = retro_serialize(buf, size) && write_file("state", buf, size);
+    }
+    else if (ok)
+        ok = read_file("state", buf, size, true) && retro_unserialize(buf, size);
+    free(buf);
+    rb->splash(HZ, ok ? (save ? "State saved" : "State loaded")
+                      : (save ? "Could not save" : "No saved state"));
+}
+
+/** menu **/
+static void draw_screen(void)
+{
+    struct viewport *vp = *(rb->screens[SCREEN_MAIN]->current_viewport);
+    rb->lcd_set_backdrop(NULL);
+    rb->lcd_set_foreground(LCD_WHITE);
+    rb->lcd_set_background(LCD_BLACK);
+    rb->lcd_clear_display();
+    rb->lcd_setfont(FONT_SYSFIXED);
+    lcd_fb = vp->buffer->fb_ptr;
+    int y = SCREEN_Y + GBA_H + 24;
+    static const char * const help[2][4] = {
+        { "Menu   A       Back   B", "Centre Start   Power  options",
+          "User + Menu    R", "User + Back    L" },
+        { "Menu   B       Back   A", "Centre Start   Power  options",
+          "User + Back    R", "User + Menu    L" } };
+    for (int i = 0; i < 4; i++)
+        if (i < 2 || cfg.user_button == 0)
+            rb->lcd_putsxy(8, y + i * 12, help[cfg.swap_ab][i]);
+    rb->lcd_putsxy(8, y + 48, cfg.user_button == 0 ? "User + Centre  Select" :
+                              cfg.user_button == 1 ? "User   L" : "User   R");
+    rb->lcd_update();
+}
+
+static void options_menu(void)
+{
+    static const struct opt_items user[] = {
+        { "Shift (L, R, Select)", -1 }, { "L", -1 }, { "R", -1 } };
+    static const struct opt_items skip[] = {
+        { "Off", -1 }, { "Automatic", -1 }, { "Every other frame", -1 } };
+    int sel = 0;
+    MENUITEM_STRINGLIST(menu, "gpSP", NULL, "Resume game", "Save state",
+                        "Load state", "User button", "Swap A and B", "Sound",
+                        "Frame skipping", "Show speed", "Restart game", "Quit");
+    sound_stop();
+    if (!sram_save())
+        rb->splash(HZ * 2, "Could not write the save file");
+    backlight_use_settings();
+    rb->button_clear_queue();
+    for (bool done = false; !done; )
+    {
+        done = true;
+        switch (rb->do_menu(&menu, &sel, NULL, false))
+        {
+        case 1: state_io(true); break;
+        case 2: state_io(false); break;
+        case 3: rb->set_option("User button", &cfg.user_button, RB_INT, user, 3, NULL);
+                done = false; break;
+        case 4: cfg.swap_ab = !cfg.swap_ab;
+                rb->splash(HZ, cfg.swap_ab ? "Back is A, Menu is B" : "Menu is A, Back is B");
+                done = false; break;
+        case 5: cfg.sound = !cfg.sound;
+                rb->splash(HZ, cfg.sound ? "Sound on" : "Sound off");
+                done = false; break;
+        case 6: rb->set_option("Frame skipping", &cfg.frameskip, RB_INT, skip, 3, NULL);
+                done = false; break;
+        case 7: cfg.show_fps = !cfg.show_fps;
+                rb->splash(HZ, cfg.show_fps ? "Speed shown" : "Speed hidden");
+                done = false; break;
+        case 8: if (rb->yesno_pop("Restart the game?")) retro_reset();
+                else done = false;
+                break;
+        case 9: quit = true; break;
+        case MENU_ATTACHED_USB: _exit(PLUGIN_USB_CONNECTED);
+        }
+    }
+    options_changed = true;
+    int fd = rb->open(DATA_DIR "/gpsp.cfg", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd >= 0)
+    {
+        rb->write(fd, &cfg, sizeof(cfg));
+        rb->close(fd);
+    }
+    if (quit)
+        return;
+    backlight_ignore_timeout();
+    draw_screen();
+    while (rb->button_status())     /* do not leak the last press */
+        rb->sleep(1);
+    rb->button_clear_queue();
+    fps_tick = *rb->current_tick;
+    frames_run = frames_shown = 0;
+    sound_start();
+}
+
+static void cleanup(void)
+{
+    sound_stop();
+    if (loaded)
+    {
+        loaded = false;
+        sram_save();
+        retro_unload_game();
+        retro_deinit();
+    }
+    backlight_use_settings();
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+    rb->cpu_boost(false);
+#endif
+}
+
+enum plugin_status plugin_start(const void *parameter)
+{
+    if (!parameter)
+    {
+        rb->splash(HZ * 3, "Open a .gba file to play it");
+        return PLUGIN_OK;
+    }
+
+    const char *base = rb->strrchr(parameter, '/');
+    rb->strlcpy(name, base ? base + 1 : parameter, sizeof(name) - 8);
+    char *dot = rb->strrchr(name, '.');
+    if (dot)
+        *dot = 0;
+    if (!rb->dir_exists(DATA_DIR))
+        rb->mkdir(DATA_DIR);
+
+    cfg = defaults;
+    int fd = rb->open(DATA_DIR "/gpsp.cfg", O_RDONLY);
+    if (fd >= 0)
+    {
+        struct config c;
+        if (rb->read(fd, &c, sizeof(c)) == sizeof(c) && c.version == defaults.version &&
+            c.user_button >= 0 && c.user_button < 3 && (unsigned)c.swap_ab < 2 &&
+            (unsigned)c.frameskip < 3)
+            cfg = c;
+        rb->close(fd);
+    }
+
+    rb->splash(0, "Loading...");
+    pool = rb->plugin_get_audio_buffer(&pool_size);     /* stops the music */
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+    rb->cpu_boost(true);
+#endif
+    retro_set_environment(environment);
+    retro_set_video_refresh(video_refresh);
+    retro_set_audio_sample_batch(audio_batch);
+    retro_set_input_poll(input_poll);
+    retro_set_input_state(input_state);
+    retro_init();
+    struct retro_game_info info = { .path = parameter };
+    if (!retro_load_game(&info))
+    {
+        retro_deinit();
+        rb->splash(HZ * 3, "Could not open this game");
+        return PLUGIN_ERROR;
+    }
+    read_file("sav", retro_get_memory_data(RETRO_MEMORY_SAVE_RAM),
+              retro_get_memory_size(RETRO_MEMORY_SAVE_RAM), false);
+    seen_crc = saved_crc = sram_crc();
+    loaded = true;
+    rb_atexit(cleanup);
+
+    backlight_ignore_timeout();
+    draw_screen();
+    rb->button_clear_queue();
+    sound_start();
+
+    long save_tick = *rb->current_tick;
+    fps_tick = save_tick;
+    while (!quit)
+    {
+        if (status_cb)
+        {
+            unsigned fill = ring_fill();
+            status_cb(true, fill * 100 / RING, fill < RING / 4);
+        }
+        retro_run();
+
+        /* the sound card is the clock; give up waiting if it stalls */
+        long limit = *rb->current_tick + HZ / 4;
+        while (ring_fill() > TARGET && TIME_BEFORE(*rb->current_tick, limit))
+            rb->sleep(1);
+
+        long now = *rb->current_tick;
+        if (TIME_AFTER(now, fps_tick + HZ))
+        {
+            fps_run = frames_run * HZ / (now - fps_tick);
+            fps_shown = frames_shown * HZ / (now - fps_tick);
+            fps_tick = now;
+            frames_run = frames_shown = 0;
+            if (cfg.show_fps)
+            {
+                rb->lcd_putsxyf(8, 8, "speed %3u%%  %2u fps ",
+                                fps_run * 100 / 60, fps_shown);
+                rb->lcd_update_rect(0, 8, LCD_WIDTH, 8);
+            }
+        }
+        /* write the cartridge save once the game has stopped changing it */
+        if (TIME_AFTER(now, save_tick + 5 * HZ))
+        {
+            uint32_t crc = sram_crc();
+            if (crc == seen_crc && crc != saved_crc)
+                sram_save();
+            seen_crc = crc;
+            save_tick = now;
+        }
+        if (want_menu)
+        {
+            want_menu = false;
+            options_menu();
+        }
+    }
+    return PLUGIN_OK;       /* cleanup() runs from the exit handler */
+}

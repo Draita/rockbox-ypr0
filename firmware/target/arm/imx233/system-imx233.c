@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2011 by Amaury Pouly
  *
@@ -44,6 +43,7 @@
 #include "button.h"
 #include "fmradio_i2c.h"
 #include "powermgmt-imx233.h"
+#include "led-imx233.h"
 
 #include "regs/digctl.h"
 #include "regs/usbphy.h"
@@ -52,15 +52,18 @@
 #define WATCHDOG_HW_DELAY   (10 * HZ)
 #define WATCHDOG_SW_DELAY   (5 * HZ)
 
+static struct mutex cpufreq_mtx;
+
+void UIE(unsigned int pc, unsigned int num);
+
 static void woof_woof(void)
 {
-    /* stop hadrware watchdog, we catched the error */
+    /* stop hardware watchdog, we catched the error */
     imx233_rtc_enable_watchdog(false);
+    /* recover current PC and trigger abort, so in the hope to get a useful
+     * backtrace */
     uint32_t pc = HW_DIGCTL_SCRATCH0;
-    /* write a "SWI #0xdead" instruction at the faulty instruction so that it
-     * will trigger a proper backtrace */
-    *(uint32_t *)pc = 0xef00dead;
-    commit_discard_idcache();
+    UIE(pc, 4);
 }
 
 static void good_dog(void)
@@ -97,6 +100,24 @@ static void watchdog_init(void)
     good_dog();
 }
 
+void imx233_system_prepare_shutdown(void)
+{
+    /* wait a bit, useful for the user to stop touching anything */
+    sleep(HZ / 2);
+    /* disable watchdog just in case since we will disable interrupts */
+    imx233_rtc_enable_watchdog(false);
+    /* disable interrupts, it's probably better to avoid any action so close
+     * to shutdown */
+    disable_interrupt(IRQ_FIQ_STATUS);
+#ifdef SANSA_FUZEPLUS
+    /* This pin seems to be important to shutdown the hardware properly */
+    imx233_pinctrl_acquire(0, 9, "power off");
+    imx233_pinctrl_set_function(0, 9, PINCTRL_FUNCTION_GPIO);
+    imx233_pinctrl_enable_gpio(0, 9, true);
+    imx233_pinctrl_set_gpio(0, 9, true);
+#endif
+}
+
 void imx233_chip_reset(void)
 {
 #if IMX233_SUBTARGET >= 3700
@@ -108,10 +129,8 @@ void imx233_chip_reset(void)
 
 void system_reboot(void)
 {
-    backlight_hw_off();
-
-    disable_irq();
-
+    imx233_system_prepare_shutdown();
+    /* reset */
     imx233_chip_reset();
     while(1);
 }
@@ -133,12 +152,6 @@ void system_exception_wait(void)
     while(imx233_power_read_pswitch() != 0) {}
     while(imx233_power_read_pswitch() == 0) {}
     while(imx233_power_read_pswitch() != 0) {}
-}
-
-int system_memory_guard(int newmode)
-{
-    (void)newmode;
-    return 0;
 }
 
 static void set_page_tables(void)
@@ -165,6 +178,7 @@ void system_init(void)
      * The main() will naturally set cpu speed to normal after kernel_init()
      * so don't bother if the cpu is running at 24MHz here.
      * Make sure IO clock is running at expected speed */
+    mutex_init(&cpufreq_mtx);
     imx233_clkctrl_init();
     imx233_clkctrl_enable(CLK_PLL, true);
 #if IMX233_SUBTARGET >= 3700
@@ -185,6 +199,7 @@ void system_init(void)
     imx233_power_init();
     imx233_i2c_init();
     imx233_powermgmt_init();
+    imx233_led_init();
     /* setup watchdog */
     watchdog_init();
 
@@ -238,7 +253,9 @@ void imx233_reset_block(volatile uint32_t *block_reg)
 void udelay(unsigned us)
 {
     uint32_t ref = HW_DIGCTL_MICROSECONDS;
-    while(!imx233_us_elapsed(ref, us));
+    /* increase number of us by 1 to make sure we wait *at least* the requested
+     * time */
+    while(!imx233_us_elapsed(ref, us + 1));
 }
 
 void imx233_digctl_set_arm_cache_timings(unsigned timings)
@@ -269,9 +286,12 @@ struct cpufreq_profile_t
 #if defined(CREATIVE_ZEN) || defined(CREATIVE_ZENXFI)
 #define EMIFREQ_NORMAL  IMX233_EMIFREQ_130_MHz
 #define EMIFREQ_MAX     IMX233_EMIFREQ_130_MHz
+/* we need a VDDD of at least 1.2V to run the EMI at 130Mhz */
+#define VDDD_MIN        1275
 #else /* weird targets */
 #define EMIFREQ_NORMAL  IMX233_EMIFREQ_64_MHz
 #define EMIFREQ_MAX     IMX233_EMIFREQ_130_MHz
+#define VDDD_MIN        1050
 #endif
 
 #if IMX233_SUBTARGET >= 3700
@@ -283,8 +303,8 @@ static struct cpufreq_profile_t cpu_profiles[] =
     {IMX233_CPUFREQ_320_MHz, 1450, 1350, 3, 1, 27, EMIFREQ_MAX, 0},
     /* clk_p@261.82 MHz, clk_h@130.91 MHz, clk_emi@130.91 MHz, VDDD@1.275 V */
     {IMX233_CPUFREQ_261_MHz, 1275, 1175, 2, 1, 33, EMIFREQ_MAX, 0},
-    /* clk_p@64 MHz, clk_h@64 MHz, clk_emi@64 MHz, VDDD@1.050 V */
-    {IMX233_CPUFREQ_64_MHz, 1050, 975, 1, 5, 27, EMIFREQ_NORMAL, 3},
+    /* clk_p@64 MHz, clk_h@64 MHz, clk_emi@64 MHz, VDDD@1.050 V (or 1.275V) */
+    {IMX233_CPUFREQ_64_MHz, VDDD_MIN, 975, 1, 5, 27, EMIFREQ_NORMAL, 3},
     /* dummy */
     {0, 0, 0, 0, 0, 0, 0, 0}
 };
@@ -330,8 +350,8 @@ void imx233_set_cpu_frequency(long frequency)
         /* Change VDDD regulator */
         imx233_power_set_regulator(REGULATOR_VDDD, prof->vddd, prof->vddd_bo);
     }
-    /* enable auto slow again */
-    imx233_clkctrl_enable_auto_slow(true);
+    /* enable auto slow again only at lower cpu frequencies */
+    imx233_clkctrl_enable_auto_slow(frequency != CPUFREQ_MAX);
     /* update frequency */
     cpu_frequency = frequency;
 #else
@@ -340,6 +360,20 @@ void imx233_set_cpu_frequency(long frequency)
 }
 
 #ifdef HAVE_ADJUSTABLE_CPU_FREQ
+bool set_cpu_frequency__lock(void)
+{
+    if (get_processor_mode() != CPU_MODE_THREAD_CONTEXT)
+        return false;
+
+    mutex_lock(&cpufreq_mtx);
+    return true;
+}
+
+void set_cpu_frequency__unlock(void)
+{
+    mutex_unlock(&cpufreq_mtx);
+}
+
 void set_cpu_frequency(long frequency)
 {
     return imx233_set_cpu_frequency(frequency);

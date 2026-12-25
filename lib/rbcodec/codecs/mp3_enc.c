@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2006 Antonius Hellmann
  * Copyright (C) 2006-2013 Michael Sevakis
@@ -2961,7 +2960,7 @@ enum codec_status codec_run(void)
     while (1)
     {
         intptr_t param;
-        enum codec_command_action action = ci->get_command(&param);
+        long action = ci->get_command(&param);
 
         if (action != CODEC_ACTION_NULL)
         {

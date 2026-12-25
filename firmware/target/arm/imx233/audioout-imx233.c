@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2011 by Amaury Pouly
  *
@@ -54,7 +53,10 @@ static int hp_unmute_cb(struct timeout *tmo)
 
 void imx233_audioout_preinit(void)
 {
-
+    /* we forego setting HP output to ground; it seems it doesn't have an
+       audible benefit, but produces loud noise if done at the wrong place */
+    /* when RoLo-ing the headphone is still unmuted; mute to reduce noise */
+    BF_SET(AUDIOOUT_HPVOL, MUTE);
     /* Enable AUDIOOUT block */
     imx233_reset_block(&HW_AUDIOOUT_CTRL);
     /* Enable digital filter clock */
@@ -71,10 +73,14 @@ void imx233_audioout_preinit(void)
     BF_SET(AUDIOOUT_CTRL, WORD_LENGTH);
     /* Power up DAC */
     BF_CLR(AUDIOOUT_PWRDN, DAC);
-    /* Hold HP to ground to avoid pop, then release and power up HP */
-    BF_SET(AUDIOOUT_ANACTRL, HP_HOLD_GND);
+    /* power up HP */
     BF_CLR(AUDIOOUT_PWRDN, HEADPHONE);
-    /* Set HP mode to AB */
+    /* wait until voltages have settled after powering on HP amp.
+     * The time delay may be target dependant; on CreativeZEN (STMP3760)
+     * 1.5 sec still isn't enough (only softening the pop) */
+    sleep(HZ*2);
+    /* Set HP mode to class AB. This must be done after HP is released from
+     * GND; releasing while AB mode is activated leads to a REALLY loud pop! */
     BF_SET(AUDIOOUT_ANACTRL, HP_CLASSAB);
     /* change bias to -50% */
     BF_WR(AUDIOOUT_TEST, HP_I1_ADJ(1));
@@ -83,8 +89,6 @@ void imx233_audioout_preinit(void)
     BF_SET(AUDIOOUT_REFCTRL, RAISE_REF);
 #endif
     BF_SET(AUDIOOUT_REFCTRL, XTAL_BGR_BIAS);
-    /* Stop holding to ground */
-    BF_CLR(AUDIOOUT_ANACTRL, HP_HOLD_GND);
     /* Set dmawait count to 31 (see errata, workaround random stop) */
     BF_WR(AUDIOOUT_CTRL, DMAWAIT_COUNT(31));
     /* start converting audio */
@@ -108,8 +112,6 @@ void imx233_audioout_close(void)
 {
     /* Switch to class A */
     BF_CLR(AUDIOOUT_ANACTRL, HP_CLASSAB);
-    /* Hold HP to ground */
-    BF_SET(AUDIOOUT_ANACTRL, HP_HOLD_GND);
     /* Mute HP and power down */
     BF_SET(AUDIOOUT_HPVOL, MUTE);
     /* Power down HP */
@@ -124,6 +126,9 @@ void imx233_audioout_close(void)
     imx233_clkctrl_enable(CLK_FILT, false);
     /* will also gate off the module */
     BF_CLR(AUDIOOUT_CTRL, RUN);
+    /* power-off-pop is reduced when waiting after shutting off
+     * the audioout module and before powering down the whole chip. */
+    sleep(HZ*2);
 }
 
 /* volume in half dB
@@ -186,7 +191,7 @@ void imx233_audioout_set_hp_vol(int vol_l, int vol_r)
 
 void imx233_audioout_set_freq(int fsel)
 {
-    static struct
+    static const struct
     {
         int base_mult;
         int src_hold;
@@ -206,6 +211,9 @@ void imx233_audioout_set_freq(int fsel)
         HW_HAVE_64_([HW_FREQ_64] = { 0x2, 0x0, 0x17, 0xe00},)
         HW_HAVE_88_([HW_FREQ_88] = { 0x2, 0x0, 0x11, 0x37 },)
         HW_HAVE_96_([HW_FREQ_96] = { 0x2, 0x0, 0xf, 0x13ff },)
+//        HW_HAVE_128_([HW_FREQ_128] = { 0x4, 0x0, 0x17, 0xe00 },)
+        HW_HAVE_176_([HW_FREQ_176] = { 0x4, 0x0, 0x11, 0x37 },)
+        HW_HAVE_192_([HW_FREQ_192] = { 0x4, 0x0, 0xf, 0x13ff },)
     };
 
     BF_WR_ALL(AUDIOOUT_DACSRR,
@@ -270,7 +278,7 @@ void imx233_audioout_enable_spkr(bool en)
     static bool spkr_en = false;
     if(en == spkr_en)
         return;
-    spkr_en = true;
+    spkr_en = en;
 #if IMX233_SUBTARGET >= 3780
     if(en)
     {
@@ -280,6 +288,8 @@ void imx233_audioout_enable_spkr(bool en)
     else
     {
         BF_SET(AUDIOOUT_SPEAKERCTRL, MUTE);
+        /* despite what the manual says, we can perfectly set and clear this bit
+         * at will, no need for a reset */
         BF_SET(AUDIOOUT_PWRDN, SPEAKER);
     }
 #elif IMX233_SUBTARGET >= 3700
@@ -312,6 +322,8 @@ void imx233_audioout_enable_spkr(bool en)
         /** Reverse procedure */
         BF_SET(AUDIOOUT_LINEOUTCTRL, MUTE);
         BF_WR(AUDIOOUT_LINEOUTCTRL, CHARGE_CAP(2));
+        /* despite what the manual says, we can perfectly set and clear this bit
+         * at will, no need for a reset */
         BF_SET(AUDIOOUT_PWRDN, LINEOUT);
     }
 #else
@@ -345,10 +357,10 @@ struct imx233_audioout_info_t imx233_audioout_get_info(void)
     info.spkrmute[0] = info.spkrmute[1] = BF_RD(AUDIOOUT_SPKRVOL, MUTE);
     info.spkr = !BF_RD(AUDIOOUT_PWRDN, SPEAKER);
 #else
-    /* STMP3700/3770 has not speaker amplifier */
+    /* STMP3700/3770 has not speaker amplifier, assume it is on lineout */
     info.spkrvol[0] = info.spkrvol[1] = 0;
-    info.spkrmute[0] = info.spkrmute[1] = true;
-    info.spkr = false;
+    info.spkrmute[0] = info.spkrmute[1] = BF_RD(AUDIOOUT_LINEOUTCTRL, MUTE);
+    info.spkr = !BF_RD(AUDIOOUT_PWRDN, LINEOUT);
 #endif
     info.ss3d = BF_RD(AUDIOOUT_CTRL, SS3D_EFFECT);
     info.ss3d = info.ss3d == 0 ? 0 : 15 * (1 + info.ss3d);

@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2005-2007 Miika Pekkarinen
  * Copyright (C) 2007-2008 Nicolas Pennequin
@@ -103,6 +102,7 @@ void audio_recording_handler(struct queue_event *ev);
 #endif
 
 /** --- audio_queue helpers --- **/
+extern bool audio_thread_ready;
 void audio_queue_post(long id, intptr_t data);
 intptr_t audio_queue_send(long id, intptr_t data);
 

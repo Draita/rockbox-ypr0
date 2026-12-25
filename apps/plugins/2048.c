@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2014 Franklin Wei
  *
@@ -41,10 +40,8 @@
 #include "lib/pluginlib_actions.h"
 #include "lib/pluginlib_exit.h"
 
-#ifdef HAVE_LCD_BITMAP
 #include "pluginbitmaps/_2048_background.h"
 #include "pluginbitmaps/_2048_tiles.h"
-#endif
 
 /* some constants */
 
@@ -84,17 +81,26 @@ static const unsigned int WINNING_TILE = 2048;
 #  define BEST_SCORE_Y (2*max_numeral_height)
 #endif /* LCD_WIDTH < LCD_HEIGHT */
 
+#if LCD_DEPTH > 1
 /* where to draw the background bitmap */
 static const int BACKGROUND_X = (BASE_X-MIN_SPACE);
 static const int BACKGROUND_Y = (BASE_Y-MIN_SPACE);
+#endif
 
 /* key mappings */
 #define KEY_UP PLA_UP
 #define KEY_DOWN PLA_DOWN
 #define KEY_LEFT PLA_LEFT
 #define KEY_RIGHT PLA_RIGHT
-#define KEY_EXIT PLA_CANCEL
 #define KEY_UNDO PLA_SELECT
+
+#if (CONFIG_KEYPAD == IPOD_1G2G_PAD) \
+    || (CONFIG_KEYPAD == IPOD_3G_PAD) \
+    || (CONFIG_KEYPAD == IPOD_4G_PAD)
+#define KEY_EXIT PLA_SELECT_REPEAT
+#else
+#define KEY_EXIT PLA_CANCEL
+#endif
 
 /* notice how "color" is spelled :P */
 #ifdef HAVE_LCD_COLOR
@@ -701,6 +707,7 @@ static void init_game(bool newgame)
 #endif
 
     backlight_ignore_timeout();
+
     draw();
 }
 
@@ -801,7 +808,7 @@ static bool confirm_quit(void)
 static int do_2048_pause_menu(void)
 {
     int sel = 0;
-    MENUITEM_STRINGLIST(menu,"2048 Menu", NULL,
+    MENUITEM_STRINGLIST(menu,"2048", NULL,
                         "Resume Game",
                         "Start New Game",
                         "High Scores",
@@ -809,8 +816,7 @@ static int do_2048_pause_menu(void)
                         "Help",
                         "Quit without Saving",
                         "Quit");
-    bool quit = false;
-    while(!quit)
+    while(1)
     {
         switch(rb->do_menu(&menu, &sel, NULL, false))
         {
@@ -847,9 +853,10 @@ static int do_2048_pause_menu(void)
         }
         case 6:
             return 3;
+        default:
+            break;
         }
     }
-    return 0;
 }
 
 static void exit_handler(void)
@@ -989,8 +996,11 @@ static enum plugin_status do_game(bool newgame)
 
 /* decide if this_item should be shown in the main menu */
 /* used to hide resume option when there is no save */
-static int mainmenu_cb(int action, const struct menu_item_ex *this_item)
+static int mainmenu_cb(int action,
+                       const struct menu_item_ex *this_item,
+                       struct gui_synclist *this_list)
 {
+    (void)this_list;
     int idx = ((intptr_t)this_item);
     if(action == ACTION_REQUEST_MENUITEM && !loaded && (idx == 0 || idx == 5))
         return ACTION_EXIT_MENUITEM;
@@ -1003,7 +1013,7 @@ static enum plugin_status do_2048_menu(void)
     int sel = 0;
     loaded = load_game();
     MENUITEM_STRINGLIST(menu,
-                        "2048 Menu",
+                        "2048",
                         mainmenu_cb,
                         "Resume Game",
                         "Start New Game",
@@ -1012,8 +1022,7 @@ static enum plugin_status do_2048_menu(void)
                         "Help",
                         "Quit without Saving",
                         "Quit");
-    bool quit = false;
-    while(!quit)
+    while(true)
     {
         switch(rb->do_menu(&menu, &sel, NULL, false))
         {
@@ -1060,6 +1069,7 @@ static enum plugin_status do_2048_menu(void)
         case 5:
             if(confirm_quit())
                 return PLUGIN_OK;
+            break;
         case 6:
             if(loaded)
                 save_game();
@@ -1068,14 +1078,12 @@ static enum plugin_status do_2048_menu(void)
             break;
         }
     }
-    return PLUGIN_OK;
 }
 
 /* plugin entry point */
 enum plugin_status plugin_start(const void* param)
 {
     (void)param;
-    rb->srand(*rb->current_tick);
     load_hs();
     rb->lcd_setfont(WHAT_FONT);
 

@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2015 by Amaury Pouly
  *
@@ -41,20 +40,28 @@ context::context(libusb_context *ctx, bool cleanup_ctx)
 {
 }
 
+context::context(libusb_context *ctx, bool cleanup_ctx, std::string *error, device_filter_t f)
+    :m_usb_ctx(ctx), m_cleanup_ctx(cleanup_ctx)
+{
+    (void)error;
+    // NOTE: can't use initializer list since this member is from parent class
+    // and parent's class constructor is NOT called when initializer list is built
+    device_filter = f;
+}
+
 context::~context()
 {
     if(m_cleanup_ctx)
         libusb_exit(m_usb_ctx);
 }
 
-std::shared_ptr<context> context::create(libusb_context *ctx, bool cleanup_ctx,
-    std::string *error)
+std::shared_ptr<context> context::create(libusb_context *ctx, bool cleanup_ctx, std::string *error, device_filter_t f)
 {
     (void) error;
     if(ctx == nullptr)
         libusb_init(nullptr);
     // NOTE: can't use make_shared() because of the protected ctor */
-    return std::shared_ptr<context>(new context(ctx, cleanup_ctx));
+    return std::shared_ptr<context>(new context(ctx, cleanup_ctx, nullptr, f));
 }
 
 libusb_context *context::native_context()
@@ -81,7 +88,11 @@ error context::fetch_device_list(std::vector<ctx_dev_t>& list, void*& ptr)
     ptr = (void *)usb_list;
     list.clear();
     for(int i = 0; i < ret; i++)
-        if(device::is_hwstub_dev(usb_list[i]))
+        /* filter devices by hwstub interface and by other filtering criteria
+         * if provided
+         */
+        if(device::is_hwstub_dev(usb_list[i]) &&
+           context::device_filter(usb_list[i]))
             list.push_back(to_ctx_dev(usb_list[i]));
     return error::SUCCESS;
 }
@@ -153,7 +164,10 @@ error device::open_dev(std::shared_ptr<hwstub::handle>& handle)
     libusb_device_handle *h;
     int err = libusb_open(m_dev, &h);
     if(err != LIBUSB_SUCCESS)
+    {
+        get_context()->debug() << "Cannot open device: " << err << "\n";
         return error::ERROR;
+    }
     /* fetch some descriptors */
     struct libusb_device_descriptor dev_desc;
     struct libusb_config_descriptor *config = nullptr;
@@ -228,18 +242,33 @@ uint16_t device::get_pid()
     return dev_desc.idProduct;
 }
 
+bool device::is_bus_addr_device(libusb_device *dev, uint8_t bus, uint8_t addr)
+{
+    return ((libusb_get_bus_number(dev) == bus) &&
+            (libusb_get_device_address(dev) == addr));
+}
+
 /**
  * USB handle
  */
 handle::handle(std::shared_ptr<hwstub::device> dev, libusb_device_handle *handle)
     :hwstub::handle(dev), m_handle(handle)
 {
-    set_timeout(std::chrono::milliseconds(100));
+    set_timeout(std::chrono::milliseconds(1000));
 }
 
 handle::~handle()
 {
     libusb_close(m_handle);
+}
+
+size_t handle::max_libusb_control_xfer_size() const
+{
+    /* on Linux and Windows, libusb limits control transfers to 4k, this is not
+     * documented anywhere except in the source code, see libusb/os/linux_usbfs.h
+     * for MAX_CTRL_BUFFER_LENGTH. Obviously they didn't put it in the system
+     * header files... */
+    return 4096;
 }
 
 error handle::interpret_libusb_error(int err)
@@ -249,7 +278,10 @@ error handle::interpret_libusb_error(int err)
     if(err == LIBUSB_ERROR_NO_DEVICE)
         return error::DISCONNECTED;
     else
+    {
+        get_device()->get_context()->debug() << "[usb::handle] libusb error: " << err << "\n";
         return error::USB_ERROR;
+    }
 }
 
 error handle::interpret_libusb_error(int err, size_t expected_val)
@@ -284,8 +316,13 @@ rb_handle::rb_handle(std::shared_ptr<hwstub::device> dev,
 {
     m_probe_status = error::SUCCESS;
     /* claim interface */
-    if(libusb_claim_interface(m_handle, m_intf) != 0)
+    int err = libusb_claim_interface(m_handle, m_intf);
+    if(err != 0)
+    {
+        get_device()->get_context()->debug() <<
+            "Cannot claim interface: " << err <<"\n";
         m_probe_status = error::PROBE_FAILURE;
+    }
     /* check version */
     if(m_probe_status == error::SUCCESS)
     {
@@ -295,7 +332,13 @@ rb_handle::rb_handle(std::shared_ptr<hwstub::device> dev,
         {
             if(ver_desc.bMajor != HWSTUB_VERSION_MAJOR ||
                     ver_desc.bMinor < HWSTUB_VERSION_MINOR)
+            {
+                get_device()->get_context()->debug() <<
+                    "Version mismatch: host is " << HWSTUB_VERSION_MAJOR <<
+                    "." << HWSTUB_VERSION_MINOR << ", device is " <<
+                    ver_desc.bMajor << "." << ver_desc.bMinor << "\n";
                 m_probe_status = error::PROBE_FAILURE;
+            }
         }
     }
     /* get buffer size */
@@ -305,6 +348,10 @@ rb_handle::rb_handle(std::shared_ptr<hwstub::device> dev,
         m_probe_status = get_layout_desc(layout_desc);
         if(m_probe_status == error::SUCCESS)
             m_buf_size = layout_desc.dBufferSize;
+        /* libusb limits control transfers to 4096 bytes, to which we need to subtract
+         * the size of the possible header. To play safe, limit to 4000 bytes */
+        if(m_buf_size > 4000)
+            m_buf_size = 4000;
     }
 }
 
@@ -314,7 +361,10 @@ rb_handle::~rb_handle()
 
 size_t rb_handle::get_buffer_size()
 {
-    return m_buf_size;
+    /* We return slightly less because the usb protocol involves sending a header
+     * followed by the data, so it reduces the actual buffer size by the size
+     * of the header. To be safe, allow for a 128 bytes header. */
+    return std::min(m_buf_size, max_libusb_control_xfer_size()) - 128;
 }
 
 error rb_handle::status() const
@@ -379,6 +429,46 @@ error rb_handle::write_dev(uint32_t addr, const void *buf, size_t& sz, bool atom
         (unsigned char *)req, sz + hdr_sz, m_timeout), sz + hdr_sz);
     delete[] tmp_buf;
     return ret;
+}
+
+error rb_handle::cop_dev(uint8_t op, uint8_t args[HWSTUB_COP_ARGS],
+    const void *out_data, size_t out_size, void *in_data, size_t *in_size)
+{
+    (void) op;
+    (void) args;
+    (void) out_data;
+    (void) out_size;
+    (void) in_data;
+    (void) in_size;
+    std::shared_ptr<hwstub::context> hctx = get_device()->get_context();
+    if(!hctx)
+        return error::NO_CONTEXT;
+
+    /* construct out request: header followed by (optional) data */
+    size_t hdr_sz = sizeof(struct hwstub_cop_req_t);
+    uint8_t *tmp_buf = new uint8_t[out_size + hdr_sz];
+    struct hwstub_cop_req_t *req = reinterpret_cast<struct hwstub_cop_req_t *>(tmp_buf);
+    req->bOp = op;
+    for(int i = 0; i < HWSTUB_COP_ARGS; i++)
+        req->bArgs[i] = args[i];
+    if(out_size > 0)
+        memcpy(tmp_buf + hdr_sz, out_data, out_size);
+    error ret = interpret_libusb_error(libusb_control_transfer(m_handle,
+        LIBUSB_REQUEST_TYPE_CLASS | LIBUSB_RECIPIENT_INTERFACE | LIBUSB_ENDPOINT_OUT,
+        HWSTUB_COPROCESSOR_OP, m_transac_id++, m_intf,
+        (unsigned char *)req, out_size + hdr_sz, m_timeout), out_size + hdr_sz);
+    delete[] tmp_buf;
+    /* return errors if any */
+    if(ret != error::SUCCESS)
+        return ret;
+    /* return now if there is no read stage */
+    if(in_data == nullptr)
+        return error::SUCCESS;
+    /* perform read stage (use the same transaction ID) */
+    return interpret_libusb_size(libusb_control_transfer(m_handle,
+        LIBUSB_REQUEST_TYPE_CLASS | LIBUSB_RECIPIENT_INTERFACE | LIBUSB_ENDPOINT_IN,
+        HWSTUB_READ2, m_transac_id - 1, m_intf,
+        (unsigned char *)in_data, *in_size, m_timeout), *in_size);
 }
 
 bool rb_handle::find_intf(struct libusb_device_descriptor *dev,
@@ -467,7 +557,9 @@ error jz_handle::probe()
      * this code will leaves registers and ram is the same state as before.
      * In case of failure, simply assume JZ4760. */
     if(m_desc_jz.wChipID == 0x4760)
-        probe_jz4760b();
+        m_probe_status = probe_jz4760b();
+    else
+        m_probe_status = error::SUCCESS;
 
     /** Fill descriptors */
     m_desc_version.bLength = sizeof(m_desc_version);
@@ -483,7 +575,9 @@ error jz_handle::probe()
     m_desc_layout.dStackStart = 0; /* As far as I can tell, the ROM uses no stack */
     m_desc_layout.dStackSize = 0;
     m_desc_layout.dBufferStart = 0x080000000;
-    m_desc_layout.dBufferSize = 0x4000;
+    /* max buffer size: leave some space for header so that header + data doesn't
+     * hit the limit */
+    m_desc_layout.dBufferSize = max_libusb_control_xfer_size() - 128;
 
     m_desc_target.bLength = sizeof(m_desc_target);
     m_desc_target.bDescriptorType = HWSTUB_DT_TARGET;
@@ -654,6 +748,18 @@ error jz_handle::write_dev(uint32_t addr, const void *buf, size_t& sz, bool atom
     if(ret == error::SUCCESS)
         ret = jz_download(buf, sz);
     return ret;
+}
+
+error jz_handle::cop_dev(uint8_t op, uint8_t args[HWSTUB_COP_ARGS],
+    const void *out_data, size_t out_size, void *in_data, size_t *in_size)
+{
+    (void) op;
+    (void) args;
+    (void) out_data;
+    (void) out_size;
+    (void) in_data;
+    (void) in_size;
+    return error::UNSUPPORTED;
 }
 
 bool jz_handle::is_boot_dev(struct libusb_device_descriptor *dev,

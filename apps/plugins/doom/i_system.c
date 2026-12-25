@@ -1,7 +1,6 @@
 // Emacs style mode select   -*- C++ -*-
 //-----------------------------------------------------------------------------
 //
-// $Id$
 //
 // Copyright (C) 1993-1996 by id Software, Inc.
 //
@@ -76,7 +75,7 @@
    lib) and is not implemented in the simulator - so we have to
    approximate it using current_tick.
 */
-#if defined(HAVE_LCD_COLOR) && !(CONFIG_PLATFORM & PLATFORM_HOSTED) && !defined(RB_PROFILE)
+#if defined(HAVE_LCD_COLOR) && !defined(SIMULATOR) && !defined(RB_PROFILE)
 volatile unsigned int doomtimer=0;
 
 void doomtime(void)
@@ -87,7 +86,7 @@ void doomtime(void)
 
 int  I_GetTime (void)
 {
-#if defined(HAVE_LCD_COLOR) && !(CONFIG_PLATFORM & PLATFORM_HOSTED) && !defined(RB_PROFILE)
+#if defined(HAVE_LCD_COLOR) && !defined(SIMULATOR) && !defined(RB_PROFILE)
    return doomtimer;
 #else
 #if HZ==100
@@ -108,7 +107,7 @@ int  I_GetTime (void)
 // The game is much slower now (in terms of game speed).
 void I_Init (void)
 {
-#if defined(HAVE_LCD_COLOR) && !(CONFIG_PLATFORM & PLATFORM_HOSTED) && !defined(RB_PROFILE)
+#if defined(HAVE_LCD_COLOR) && !defined(SIMULATOR) && !defined(RB_PROFILE)
    rb->timer_register(1, NULL, TIMER_FREQ/TICRATE, doomtime IF_COP(, CPU));
 #endif
    I_InitSound();
@@ -123,7 +122,7 @@ void I_Quit (void)
    I_ShutdownSound();
    I_ShutdownMusic();
    I_ShutdownGraphics();
-#if defined(HAVE_LCD_COLOR) && !(CONFIG_PLATFORM & PLATFORM_HOSTED) && !defined(RB_PROFILE)
+#if defined(HAVE_LCD_COLOR) && !defined(SIMULATOR) && !defined(RB_PROFILE)
    rb->timer_unregister();
 #endif
    doomexit=1;

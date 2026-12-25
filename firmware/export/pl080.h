@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2014 Cástor Muñoz
  *
@@ -24,6 +23,7 @@
 /*
  * ARM PrimeCell PL080 Multiple Master DMA controller
  */
+#include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
 

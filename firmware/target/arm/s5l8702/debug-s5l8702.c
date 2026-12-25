@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id: debug-s5l8700.c 28719 2010-12-01 18:35:01Z Buschel $
  *
  * Copyright © 2008 Rafaël Carré
  *
@@ -19,6 +18,7 @@
  *
  ****************************************************************************/
 
+#include <stdio.h>
 #include <stdbool.h>
 #include "system.h"
 #include "config.h"
@@ -28,11 +28,15 @@
 #include "font.h"
 #include "storage.h"
 #include "power.h"
+#include "adc.h"
 #include "pmu-target.h"
 #include "pcm-target.h"
 #ifdef HAVE_SERIAL
 #include "uart-target.h"
-#include "uc870x.h"
+#include "uc87xx.h"
+#endif
+#ifdef HAVE_MIKEY_REMOTE
+#include "mikey-target.h"
 #endif
 #include "clocking-s5l8702.h"
 
@@ -51,7 +55,7 @@ bool dbg_hw_info(void)
     int line;
     int i;
     unsigned int state = 0;
-#ifdef UC870X_DEBUG
+#ifdef UC87XX_DEBUG
     const unsigned int max_states=3;
 #else
     const unsigned int max_states=2;
@@ -84,7 +88,7 @@ bool dbg_hw_info(void)
 
             f_clk = get_system_freqs(&c_clk, &h_clk, &p_clk);
             s_clk = h_clk / soc_get_hsdiv();
-            l_clk = h_clk >> ((LCD_CONFIG & 7) + 1); /* div = 2^(val+1) */
+            l_clk = h_clk >> ((LCD_CON & 7) + 1); /* div = 2^(val+1) */
 
             #define MHZ 1000000
             #define TMHZ 100000
@@ -102,7 +106,7 @@ bool dbg_hw_info(void)
             _DEBUG_PRINTF("PMU:");
             for(i=0;i<7;i++)
             {
-                char *device[] = {"unknown",
+                static const char *const device[] = {"unknown",
                                   "unknown",
                                   "LCD",
                                   "AUDIO",
@@ -133,12 +137,26 @@ bool dbg_hw_info(void)
             _DEBUG_PRINTF("accessory present: %s",
                             pmu_accessory_present() ? "true" : "false");
 #endif
+#ifdef HAVE_MIKEY_REMOTE
+            /* r4/r5 are live register reads to help characterize the
+             * remote-ID behavior across units (it varies; see
+             * mikey-6g.c). r4 bit6 = ID bit, r5 = event register. */
+            _DEBUG_PRINTF("mikey remote ctrl: %s r4=%02x r5=%02x",
+                            mikey_present() ? "ok" : "--",
+                            mikey_read(4), mikey_read(5));
+#endif
             line++;
-            extern unsigned long i2c_rd_err, i2c_wr_err;
-            _DEBUG_PRINTF("i2c rd/wr errors: %lu/%lu", i2c_rd_err, i2c_wr_err);
+            _DEBUG_PRINTF("ADC:");
+            _DEBUG_PRINTF("%s: %d mV", adc_name(ADC_BATTERY),
+                            adc_read_battery_voltage());
+            _DEBUG_PRINTF("%s: %d Ohms", adc_name(ADC_ACCESSORY),
+                            adc_read_accessory_resistor());
+            _DEBUG_PRINTF("USB D+: %d mV", adc_read_usbdata_voltage(true));
+            _DEBUG_PRINTF("USB D-: %d mV", adc_read_usbdata_voltage(false));
+            line++;
         }
-#ifdef UC870X_DEBUG
-        else if(state==2)
+#ifdef UC87XX_DEBUG
+        else if(state==(max_states-1))
         {
             extern struct uartc_port ser_port;
             bool opened = !!ser_port.uartc->port_l[ser_port.id];
@@ -149,7 +167,7 @@ bool dbg_hw_info(void)
                 char line_cfg[4];
                 int abr_stat;
                 uint32_t abr_cnt;
-                char *abrstatus[] = {"Idle", "Launched", "Counting", "Abnormal"};
+                static const char * const abrstatus[] = {"Idle", "Launched", "Counting", "Abnormal"};
 
                 uartc_port_get_line_info(&ser_port,
                             &tx_stat, &rx_stat, &tx_speed, &rx_speed, line_cfg);

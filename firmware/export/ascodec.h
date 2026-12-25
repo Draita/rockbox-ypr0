@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2008 by Dave Chapman
  *
@@ -42,6 +41,8 @@ void ascodec_write(unsigned int index, unsigned int value);
 int ascodec_read(unsigned int index);
 
 void ascodec_readbytes(unsigned int index, unsigned int len, unsigned char *data);
+
+void ascodec_wait_adc_finished(void);
 
 #if CONFIG_CHARGING
 bool ascodec_endofch(void);

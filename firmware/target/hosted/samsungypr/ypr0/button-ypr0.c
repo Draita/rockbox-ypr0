@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id: button-sdl.c 30482 2011-09-08 14:53:28Z kugel $
  *
  * Copyright (C) 2011 Lorenzo Miori
  *
@@ -25,10 +24,25 @@
 #include "system.h"
 #include "button-target.h"
 #include "gpio-ypr.h" /* For headphones sense and buttons */
+#include "backlight.h"
+
+/* Every pin costs a system call and this runs on every tick. With the screen
+ * off look at the pins only every 4th tick (40 ms) to save power. */
+#define SCREEN_OFF_DIVIDER  4
+
+static int last_key = BUTTON_NONE;
+static bool last_headphones, skip_poll;
 
 int button_read_device(void)
 {
+    static int count;
     int key = BUTTON_NONE;
+
+    /* a held button is still read every tick, so repeats are unaffected */
+    skip_poll = !is_backlight_on(false) && last_key == BUTTON_NONE &&
+                ++count % SCREEN_OFF_DIVIDER != 0;
+    if (skip_poll)
+        return last_key;
 
     /* Check for all the keys */
     if (!gpio_get(GPIO_USER_KEY)) {
@@ -59,13 +73,16 @@ int button_read_device(void)
         key |= BUTTON_POWER;
     }
 
+    last_key = key;
     return key;
 }
 
 bool headphones_inserted(void)
 {
     /* GPIO low - 0 - means headphones inserted */
-    return !gpio_get(GPIO_HEADPHONE_SENSE);
+    if (!skip_poll)
+        last_headphones = !gpio_get(GPIO_HEADPHONE_SENSE);
+    return last_headphones;
 }
 
 void button_init_device(void)

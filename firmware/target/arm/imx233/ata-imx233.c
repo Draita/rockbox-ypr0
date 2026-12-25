@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2013 Amaury Pouly
  *
@@ -27,6 +26,7 @@
 #include "clkctrl-imx233.h"
 #include "ata-target.h"
 #include "ata-defines.h"
+#include "kernel.h"
 
 #include "regs/gpmi.h"
 
@@ -131,6 +131,7 @@ void ata_reset(void)
 
 void ata_enable(bool on)
 {
+    (void)on;
 }
 
 bool ata_is_coldstart(void)
@@ -221,6 +222,3 @@ void ata_device_init(void)
 }
 
 #endif /* ATA_IMX233_H */
-
-
- 

@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2015 by Amaury Pouly
  *
@@ -33,6 +32,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <ostream>
+#include <functional>
 
 namespace hwstub {
 
@@ -62,6 +62,8 @@ enum class error
     NET_ERROR, /** Network error */
     TIMEOUT, /** Operation timed out */
     OVERFLW, /** Operation stopped to prevent buffer overflow */
+    UNIMPLEMENTED, /** Operation has not been implemented */
+    UNSUPPORTED, /** Operation is not supported by device/protocol */
 };
 
 /** Return a string explaining the error */
@@ -78,7 +80,7 @@ std::string error_string(error err);
  *
  * A context provides a way to regularly poll for derive changes. There are two
  * ways to manually force an update:
- * - on call to get_device_list(), the list is already refetched
+ * - on call to get_device_list(), the list is always refetched
  * - on call to update_list() to force list update
  * Note that automatic polling is disabled by default.
  */
@@ -93,6 +95,12 @@ public:
      * are still connected (or believe to be). This function will update the device
      * list. */
     error get_device_list(std::vector<std::shared_ptr<device>>& list);
+
+    /** Opaque device type */
+    typedef void* ctx_dev_t;
+    typedef std::function<bool(ctx_dev_t)> device_filter_t;
+    /** Default device filter function accept any device */
+    device_filter_t device_filter = [](ctx_dev_t d){(void)d; return true;};
     /** Force the context to update its internal list of devices. */
     error update_list();
     /** Ask the context to automatically poll for device changes.
@@ -127,8 +135,6 @@ protected:
     void change_device(bool arrived, std::shared_ptr<device> dev);
     /** Do device notification */
     void notify_device(bool arrived, std::shared_ptr<device> dev);
-    /** Opaque device type */
-    typedef void* ctx_dev_t;
     /** Fetch the device list. Each item in the list is an opaque pointer. The function
      * can also provide a pointer that will be used to free the list resources
      * if necessary. Return <0 on error. */
@@ -210,7 +216,7 @@ public:
     std::shared_ptr<context> get_context();
 
 protected:
-    /** Some subsystems allow for hardware to be open several times and so do not.
+    /** Some subsystems allow for hardware to be open several times and some do not.
      * For example, libusb only allows one handle per device. To workaround this issue,
      * open() will do some magic to allow for several open() even when the hardware
      * supports only one. If the device does not support multiple
@@ -266,6 +272,15 @@ public:
      *       according to the buffer size and call read_dev() and write_dev() */
     error read(uint32_t addr, void *buf, size_t& sz, bool atomic);
     error write(uint32_t addr, const void *buf, size_t& sz, bool atomic);
+    /** Execute a general cop operation: if out_data is not null, data is appended to header,
+     * if in_data is not null, a read operation follows to retrieve some data.
+     * The in_data parameters is updated to reflect the number of transfered bytes */
+    error cop_op(uint8_t op, uint8_t args[HWSTUB_COP_ARGS], const void *out_data,
+        size_t out_size, void *in_data, size_t *in_size);
+    /** Execute a coprocessor read operation */
+    error read32_cop(uint8_t args[HWSTUB_COP_ARGS], uint32_t& value);
+    /** Execute a coprocessor write operation */
+    error write32_cop(uint8_t args[HWSTUB_COP_ARGS], uint32_t value);
     /** Get device buffer size: any read() or write() greater than this size
      * will be split into several transaction to avoid overflowing device
      * buffer. */
@@ -303,6 +318,11 @@ protected:
     virtual error get_dev_desc(uint16_t desc, void *buf, size_t& buf_sz) = 0;
     virtual error get_dev_log(void *buf, size_t& buf_sz) = 0;
     virtual error exec_dev(uint32_t addr, uint16_t flags) = 0;
+    /* cop operation: if out_data is not null, data is appended to header, if
+     * in_data is not null, a READ2 operation follows to retrieve some data
+     * The in_data parameters is updated to reflect the number of transfered bytes*/
+    virtual error cop_dev(uint8_t op, uint8_t args[HWSTUB_COP_ARGS], const void *out_data,
+        size_t out_size, void *in_data, size_t *in_size) = 0;
 
     std::shared_ptr<device> m_dev; /* pointer to device */
     std::atomic<int> m_refcnt; /* reference count */
@@ -338,6 +358,8 @@ protected:
     virtual error get_dev_desc(uint16_t desc, void *buf, size_t& buf_sz);
     virtual error get_dev_log(void *buf, size_t& buf_sz);
     virtual error exec_dev(uint32_t addr, uint16_t flags);
+    virtual error cop_dev(uint8_t op, uint8_t args[HWSTUB_COP_ARGS], const void *out_data,
+        size_t out_size, void *in_data, size_t *in_size);
     virtual error status() const;
     virtual size_t get_buffer_size();
 

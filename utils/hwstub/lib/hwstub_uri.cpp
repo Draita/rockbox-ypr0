@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2015 by Amaury Pouly
  *
@@ -22,6 +21,7 @@
 #include "hwstub_usb.hpp"
 #include "hwstub_virtual.hpp"
 #include "hwstub_net.hpp"
+#include "hwstub_gdb.hpp"
 #include <cctype>
 
 namespace hwstub {
@@ -42,14 +42,20 @@ void print_usage(FILE *f, bool client, bool server)
     if(client)
         fprintf(f, "  usb       USB context (using libusb)\n");
     fprintf(f, "  tcp       TCP context\n");
+    if(client)
+        fprintf(f, "  gdb       A GDB context over tcp\n");
     fprintf(f, "  unix      Local unix domain context\n");
     if(client)
         fprintf(f, "  virt      A virtual context (testing and debugging mostly)\n");
     fprintf(f, "  default   Default choice made by the library\n");
     if(client)
     {
-        fprintf(f, "When creating a USB context, the domain and port must be empty:\n");
-        fprintf(f, "  usb:\n");
+        fprintf(f, "When creating a USB context, the domain and port represent usb_port and device_address\n");
+        fprintf(f, "as reported by lsusb. You can leave empty usb_port:device_address to match any usb device\n");
+        fprintf(f, "which provide hwstub interface\n");
+        fprintf(f, "  usb://\n");
+        fprintf(f, "or\n");
+        fprintf(f, "  usb://usb_port:device_address\n");
     }
     fprintf(f, "When creating a TCP context, the domain and port are the usual TCP parameters:\n");
     fprintf(f, "  tcp://localhost\n");
@@ -60,6 +66,8 @@ void print_usage(FILE *f, bool client, bool server)
     fprintf(f, "in which case the domain must start with a '#':\n");
     fprintf(f, "  unix:///path/to/socket\n");
     fprintf(f, "  unix://#hwstub\n");
+    fprintf(f, "When creating a GDB context, the domain and port are the usual TCP parameters:\n");
+    fprintf(f, "  gdb://localhost:4141\n");
     if(client)
     {
         fprintf(f, "When creating a virtual context, the domain must contain a specification of the devices.\n");
@@ -220,17 +228,55 @@ std::shared_ptr<context> create_context(const uri& uri, std::string *error)
     /* handle different types of contexts */
     if(uri.scheme() == "usb")
     {
-        /* domain and port must be empty */
-        if(!uri.domain().empty() || !uri.port().empty())
+        if(!uri.domain().empty() && !uri.port().empty())
+        {
+            /** URI usb://usb_port:device_address
+             *  for example usb://6:31
+             *  usb_port and device_address match numbers
+             *  reported by lsusb
+             *
+             *  This filtering is additional to filtering
+             *  by hwstub interface so final outcome will be device
+             *  with usb_port:device_address which IS hwstub device
+             */
+            try
+            {
+                int bus = std::stoi(uri.domain());
+                int addr = std::stoi(uri.port());
+                libusb_context *ctx;
+                libusb_init(&ctx);
+
+                /** Build closure used to filter valid devices */
+                std::function<bool(void *)> f = [bus, addr](void *d){
+                    libusb_device *dev = (libusb_device *)d;
+                    return hwstub::usb::device::is_bus_addr_device(dev, bus, addr);
+                };
+
+                return hwstub::usb::context::create(ctx, true, nullptr, f);
+            }
+            catch(...)
+            {
+                if(error)
+                    *error = "USB URI bus_port:device_address format error";
+                return std::shared_ptr<context>();
+            }
+        }
+        else if(uri.domain().empty() && uri.port().empty())
+        {
+            /** URI usb://
+             *  No filtering, any usb device with hwstub
+             *  interface will match
+             */
+            libusb_context *ctx;
+            libusb_init(&ctx);
+            return hwstub::usb::context::create(ctx, true);
+        }
+        else
         {
             if(error)
-            *error = "USB URI cannot contain a domain or a port";
+                *error = "USB URI format error";
             return std::shared_ptr<context>();
         }
-        /* in doubt, create a new libusb context and let the context destroy it */
-        libusb_context *ctx;
-        libusb_init(&ctx);
-        return hwstub::usb::context::create(ctx, true);
     }
     else if(uri.scheme() == "virt")
     {
@@ -246,6 +292,10 @@ std::shared_ptr<context> create_context(const uri& uri, std::string *error)
     else if(uri.scheme() == "tcp")
     {
         return hwstub::net::context::create_tcp(uri.domain(), uri.port(), error);
+    }
+    else if(uri.scheme() == "gdb")
+    {
+        return hwstub::gdb::context::create_tcp(uri.domain(), uri.port(), error);
     }
     else if(uri.scheme() == "unix")
     {

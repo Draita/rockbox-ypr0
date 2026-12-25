@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2011 by Amaury Pouly
  *
@@ -25,6 +24,20 @@
 #include "regs/audioin.h"
 /* some audioout registers impact audioin */
 #include "regs/audioout.h"
+
+#include "audio-target.h"
+
+#ifndef IMX233_AUDIO_MIC_SELECT
+#define IMX233_AUDIO_MIC_SELECT 1 /* lradc1 */
+#endif
+
+#ifndef IMX233_AUDIO_MIC_BIAS
+#define IMX233_AUDIO_MIC_BIAS   0 /* 1.21V */
+#endif
+
+#ifndef IMX233_AUDIO_MIC_RESISTOR
+#define IMX233_AUDIO_MIC_RESISTOR   2KOhm
+#endif
 
 /* values in half-dB, one for each setting */
 static int audioin_vol[2][4]; /* 0=left, 1=right */
@@ -58,7 +71,7 @@ void imx233_audioin_open(void)
 
 void imx233_audioin_close(void)
 {
-    /* Stop ADC (doc says it gate off the module but that's not the case) */
+    /* Stop ADC (doc says it gates off the module but that's not the case) */
     BF_CLR(AUDIOIN_CTRL, RUN);
     /* Disable ADC clock */
     BF_SET(AUDIOIN_ANACLKCTRL, CLKGATE);
@@ -157,9 +170,9 @@ void imx233_audioin_enable_mic(bool enable)
 {
     if(enable)
     {
-        BF_WR(AUDIOIN_MICLINE, MIC_RESISTOR_V(2KOhm));
-        BF_WR(AUDIOIN_MICLINE, MIC_BIAS(4));
-        BF_WR(AUDIOIN_MICLINE, MIC_SELECT(1));
+        BF_WR(AUDIOIN_MICLINE, MIC_RESISTOR_V(IMX233_AUDIO_MIC_RESISTOR));
+        BF_WR(AUDIOIN_MICLINE, MIC_BIAS(IMX233_AUDIO_MIC_BIAS));
+        BF_WR(AUDIOIN_MICLINE, MIC_SELECT(IMX233_AUDIO_MIC_SELECT));
     }
     else
         BF_WR(AUDIOIN_MICLINE, MIC_RESISTOR_V(Off));
@@ -167,7 +180,7 @@ void imx233_audioin_enable_mic(bool enable)
 
 void imx233_audioin_set_freq(int fsel)
 {
-    static struct
+    static const struct
     {
         int base_mult;
         int src_hold;
@@ -187,6 +200,9 @@ void imx233_audioin_set_freq(int fsel)
         HW_HAVE_64_([HW_FREQ_64] = { 0x2, 0x0, 0x17, 0xe00},)
         HW_HAVE_88_([HW_FREQ_88] = { 0x2, 0x0, 0x11, 0x37 },)
         HW_HAVE_96_([HW_FREQ_96] = { 0x2, 0x0, 0xf, 0x13ff },)
+//        HW_HAVE_128_([HW_FREQ_128] = { 0x4, 0x0, 0x17, 0xe00 },)
+        HW_HAVE_176_([HW_FREQ_176] = { 0x4, 0x0, 0x11, 0x37 },)
+        HW_HAVE_192_([HW_FREQ_192] = { 0x4, 0x0, 0xf, 0x13ff },)
     };
 
     BF_WR_ALL(AUDIOIN_ADCSRR,

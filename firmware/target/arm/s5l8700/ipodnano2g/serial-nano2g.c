@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2014 by Cástor Muñoz
  *
@@ -26,8 +25,8 @@
 #include "system.h"
 #include "serial.h"
 
-#include "s5l8700.h"
-#include "uc870x.h"
+#include "s5l87xx.h"
+#include "uc87xx.h"
 
 /* Define LOGF_ENABLE to enable logf output in this file */
 #define LOGF_ENABLE
@@ -180,7 +179,7 @@ void iap_rx_isr(int len, char *data, char *err, uint32_t abr_cnt)
             uartc_port_set_rx_mode(&ser_port, UCON_MODE_INTREQ);
 
             /* enter SOF state */
-            iap_getc(0xff);
+            iap_getc(IF_IAP_MP(0,) 0xff);
 
             abr_status = ABR_STATUS_SYNCING;
             sync_retry = 2; /* we are expecting [0xff] 0x55 */
@@ -190,7 +189,7 @@ void iap_rx_isr(int len, char *data, char *err, uint32_t abr_cnt)
     /* process received data */
     while (len--)
     {
-        bool sync_done = !iap_getc(*data++);
+        bool sync_done = !iap_getc(IF_IAP_MP(0,) *data++);
 
         if (abr_status == ABR_STATUS_SYNCING)
         {

@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2014 by Cástor Muñoz
  *
@@ -22,7 +21,7 @@
 #define __UART_TARGET_H__
 
 /* Define this to show debug data on "View HW Info" */
-/* #define UC870X_DEBUG */
+/* #define UC87XX_DEBUG */
 
 void uart_init(void);
 

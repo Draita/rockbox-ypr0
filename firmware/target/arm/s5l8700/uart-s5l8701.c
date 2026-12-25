@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2014 by Cástor Muñoz
  *
@@ -24,12 +23,12 @@
 #include "config.h"
 #include "system.h"
 
-#include "s5l8700.h"
-#include "uc870x.h"
+#include "s5l87xx.h"
+#include "uc87xx.h"
 
 
 /*
- * s5l8701 UC870X HW: 3 UARTC, 1 port per UARTC
+ * s5l8701 UC87XX HW: 3 UARTC, 1 port per UARTC
  */
 static struct uartc_port *uartc0_port_l[UARTC0_N_PORTS];
 const struct uartc s5l8701_uartc0 =

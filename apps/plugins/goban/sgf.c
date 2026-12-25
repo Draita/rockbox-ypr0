@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2007-2009 Joshua Simmons <mud at majidejima dot com>
  *
@@ -1304,7 +1303,7 @@ read_comment_sgf (char *buffer, size_t buffer_size)
             {
                 break;
             }
-
+            /* Intentional fallthrough */
         default:
             *buffer = temp;
             ++buffer;

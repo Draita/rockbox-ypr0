@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2014 by Cástor Muñoz
  *
@@ -21,7 +20,7 @@
 
 #include <config.h>
 
-#include "s5l8702.h"
+#include "s5l87xx.h"
 #include "pl080.h"
 #include "dma-s5l8702.h"
 

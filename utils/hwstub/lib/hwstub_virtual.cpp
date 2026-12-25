@@ -5,7 +5,6 @@
  *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
  *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
  *                     \/            \/     \/    \/            \/
- * $Id$
  *
  * Copyright (C) 2016 by Amaury Pouly
  *
@@ -219,6 +218,18 @@ error handle::exec_dev(uint32_t addr, uint16_t flags)
 {
     auto p = m_hwdev.lock();
     return p ? p->exec_dev(addr, flags) : error::DISCONNECTED;
+}
+
+error handle::cop_dev(uint8_t op, uint8_t args[HWSTUB_COP_ARGS],
+    const void *out_data, size_t out_size, void *in_data, size_t *in_size)
+{
+    (void) op;
+    (void) args;
+    (void) out_data;
+    (void) out_size;
+    (void) in_data;
+    (void) in_size;
+    return error::UNSUPPORTED;
 }
 
 error handle::status() const
