@@ -53,6 +53,9 @@ extern void register_storage_idle_func(void (*function)(void));
 #ifdef USING_STORAGE_CALLBACK
 extern void unregister_storage_idle_func(void (*function)(void), bool run);
 extern bool call_storage_idle_notifys(bool force);
+#ifdef HAVE_GUARDED_WRITES
+extern void storage_idle_check(void);
+#endif
 #else
 #define unregister_storage_idle_func(f,r)
 #define call_storage_idle_notifys(f)
