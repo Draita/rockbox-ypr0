@@ -846,7 +846,7 @@ int resize_on_load(struct bitmap *bm, bool dither, struct dim *src,
 #ifdef HAVE_UPSCALER
     } else {
         ctx.h_scaler = scale_h_linear;
-        uint32_t h_div = (1U << 24) / (dw - 1);
+        uint32_t h_div = (1U << 24) / MAX(dw - 1, 1);
         ctx.h_i_val = (sw - 1) * h_div;
         ctx.h_o_val = (dw - 1) * h_div;
     }
@@ -867,7 +867,7 @@ int resize_on_load(struct bitmap *bm, bool dither, struct dim *src,
 #ifdef HAVE_UPSCALER
     else
     {
-        uint32_t v_div = (1U << 22) / dh;
+        uint32_t v_div = (1U << 22) / MAX(dh, 1);
         ctx.v_i_val = (sh - 1) * v_div;
         ctx.v_o_val = (dh - 1) * v_div;
         ret = scale_v_linear(rset, &ctx);
