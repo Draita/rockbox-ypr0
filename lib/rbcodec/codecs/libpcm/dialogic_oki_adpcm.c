@@ -53,6 +53,10 @@ static bool set_format(struct libpcm_pcm_format *format)
 
     fmt = format;
 
+    /* chunksize would be 0 */
+    if (ci->id3->frequency < 64)
+        return false;
+
     if (fmt->bitspersample != 4)
     {
         DEBUGF("CODEC_ERROR: dialogic oki adpcm must be 4 bitspersample: %d\n",

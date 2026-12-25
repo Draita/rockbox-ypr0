@@ -52,6 +52,9 @@ static bool set_format(struct libpcm_pcm_format *format)
 {
     fmt = format;
 
+    if (fmt->channels == 0)
+        return false;
+
     if (fmt->bitspersample < 2 || fmt->bitspersample > 5)
     {
         DEBUGF("CODEC_ERROR: swf adpcm must be 2, 3, 4 or 5 bitspersample: %d\n",
