@@ -718,16 +718,39 @@ static int do_power(void *arg)
     return 0;
 }
 
-static void restore(void)
+static int restore(void)
 {
+    int bad;
+
     if (rtc_fd >= 0)
         close(rtc_fd);
-    if (remount(0))
+    bad = remount(0);
+    if (bad)
         say("internal storage stays read-only");
     if (card.changed && mount_card())
         say("mount card: error %d", errno);
     if (log_fd < 0 && log_path && append_log(log_path, log_saved))
         say("log: error %d", errno);
+    return bad;
+}
+
+/* The internal storage can't be trusted: leave it as it is, start nothing */
+static void storage_failed(const char *title) __attribute__((noreturn));
+static void storage_failed(const char *title)
+{
+    char text[256];
+
+    snprintf(text, sizeof text, "%s\1storage\n\1failed\n\nHold the power key,\n"
+             "or use the reset hole.\n\nYour files were not\nbeing written.",
+             title);
+    if (fb)
+    {
+        blank(FB_BLANK_UNBLANK);
+        show(text);
+        light(1);
+        sleep(10);
+    }
+    exit(R_STORAGE);    /* the message stays */
 }
 
 /* Nothing has slept yet: undo everything and stop */
@@ -737,7 +760,8 @@ static void refuse(int code, const char *why)
     char text[256];
 
     say("REFUSED, code %d: %s", code, why);
-    restore();
+    if (restore())
+        storage_failed("\1No test,\n");
     if (fb)
     {
         snprintf(text, sizeof text, "\1No test\n\n%s\n\nNothing was changed.\n\n"
@@ -932,7 +956,7 @@ int main(int argc, char **argv)
     write_text(DROP_CACHES, "3");
     if (compare(&s_log, "written") || compare(&s_media, "written") ||
         compare(&s_root, "written"))
-        refuse(R_SETUP, "The storage check\nfailed");
+        storage_failed("\1No test,\n");
     write_text(DROP_CACHES, "3");   /* so the check really reads it */
     light(0);
     blank(FB_BLANK_POWERDOWN);      /* suspend does this one as well */
@@ -1007,12 +1031,7 @@ int main(int argc, char **argv)
         say("log can't be written to the card");
 
     if (stuck)
-    {
-        show("\1Awake, but\n\1storage\n\1failed\n\nHold the power key,\n"
-             "or use the reset hole.\n\nYour files were not\nbeing written.");
-        sleep(10);
-        return R_STORAGE;   /* the message stays */
-    }
+        storage_failed("\1Awake, but\n");
     if (code == R_REJECTED)
         snprintf(text, sizeof text, "\1No sleep\n\nThe system refused:\n"
                  "error %d\n", err);
