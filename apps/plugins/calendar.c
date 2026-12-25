@@ -1019,7 +1019,7 @@ static bool view_events(int selected, struct shown *shown)
 
             default:
                 if(rb->default_event_handler(button) == SYS_USB_CONNECTED)
-                    been_in_usb_mode = true;
+                    return been_in_usb_mode = true;
                 break;
         }
     }
@@ -1174,7 +1174,7 @@ enum plugin_status plugin_start(const void* parameter)
 
             default:
                 if(rb->default_event_handler(button) == SYS_USB_CONNECTED)
-                    been_in_usb_mode = true;
+                    been_in_usb_mode = exit = true;
                 draw_calendar(&shown);
                 break;
         }
