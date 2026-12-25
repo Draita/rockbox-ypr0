@@ -328,6 +328,10 @@ static bool read_header(int fd, struct mp3entry* id3, const unsigned char *chunk
     {
         offset += len;
 
+        /* a chunk smaller than its own header would be read forever */
+        if (is_64 && get_uint64_le(buf + namelen) < len)
+            return false;
+
         /* get chunk size (when the header is wave64, chunksize includes GUID and data length) */
         chunksize = (is_64) ? get_uint64_le(buf + namelen) - len :
                               get_long_le(buf + namelen);
