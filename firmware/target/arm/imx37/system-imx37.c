@@ -68,6 +68,7 @@ void system_reboot(void)
      * for the write buffer. */
     asm volatile ("mcr p15, 0, %0, c7, c10, 4" : : "r"(0));
     gpio_mute(true); /* against a pop */
+    gpio_radio_off();
     /* As MBoot does it: reset now, and otherwise when the time is up, which
      * is set to the shortest */
     WDOG_WCR = 0x24;
@@ -172,6 +173,7 @@ void NORETURN_ATTR USED_ATTR exception_handler(unsigned int num,
         system_reboot();
     again = true;
     gpio_mute(true);
+    gpio_radio_off();
 
     con_printf("*** %s\nat %08lx, from %08lx\n", names[num],
                (unsigned long)regs->pc, (unsigned long)regs->lr);

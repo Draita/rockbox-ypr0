@@ -27,6 +27,7 @@
 #include "ramlog.h"
 #ifndef BOOTLOADER
 #include "pcm-ypr0n.h"
+#include "radio-ypr0n.h"
 #endif
 
 void power_init(void)
@@ -34,6 +35,7 @@ void power_init(void)
     ascodec_init();
 #ifndef BOOTLOADER
     battery_watch_init();
+    radio_ypr0n_init();
 #endif
 }
 

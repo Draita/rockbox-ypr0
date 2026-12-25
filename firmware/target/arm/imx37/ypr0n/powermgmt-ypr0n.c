@@ -124,6 +124,7 @@ static void battery_tick(void)
 
     disable_interrupt(IRQ_FIQ_STATUS);
     gpio_mute(true);
+    gpio_radio_off();
     ramlog_puts("battery: no measurement for 60 s, restart");
 
     lcd_set_viewport(NULL);

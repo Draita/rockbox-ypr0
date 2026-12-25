@@ -22,6 +22,7 @@
 #include "kernel.h"
 #include "audio.h"
 #include "audiohw.h"
+#include "power.h"
 #include "imx37.h"
 #include "ccm-imx37.h"
 #include "gpio-imx37.h"
@@ -42,6 +43,10 @@ void audio_ypr0n_close(void)
 {
     audio_ypr0n_mute(true);
     audiohw_close();
+#if CONFIG_TUNER
+    /* Part of the sound: this comes before power off and before sleep */
+    tuner_power(false);
+#endif
 }
 
 /** Clocks, pads, routing. As the kernel at 0xc002749c and 0xc01834e4 **/
