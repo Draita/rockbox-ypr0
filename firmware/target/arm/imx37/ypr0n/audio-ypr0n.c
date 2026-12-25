@@ -22,6 +22,7 @@
 #include "kernel.h"
 #include "audio.h"
 #include "audiohw.h"
+#include "power.h"
 #include "imx37.h"
 #include "ccm-imx37.h"
 #include "gpio-imx37.h"
@@ -42,6 +43,10 @@ void audio_ypr0n_close(void)
 {
     audio_ypr0n_mute(true);
     audiohw_close();
+#if CONFIG_TUNER
+    /* Part of the sound: this comes before power off and before sleep */
+    tuner_power(false);
+#endif
 }
 
 #ifndef BOOTLOADER
@@ -128,10 +133,27 @@ void audio_set_output_source(int source)
 }
 
 #if INPUT_SRC_CAPS != 0
+static int last_source = AUDIO_SRC_PLAYBACK;
+
+/* The radio's line input, muted while the chip is switched on or off: that
+ * would click. Straight to the chip, because as3514.c keeps what
+ * audiohw_set_monitor() wants. */
+void audio_ypr0n_line_mute(bool mute)
+{
+    if (last_source != AUDIO_SRC_FMRADIO)
+        return;
+
+    for (int reg = AS3514_LINE_IN1_R; reg <= AS3514_LINE_IN1_L; reg++)
+    {
+        int old = pmu_read(reg, 0);
+        int new = mute ? old & ~0x20 : old | 0x20;
+        if (old >= 0 && new != old)
+            pmu_write(reg, 0, new);
+    }
+}
+
 void audio_input_mux(int source, unsigned flags)
 {
-    static int last_source = AUDIO_SRC_PLAYBACK;
-
     (void)flags;
 
     if (source != last_source)

@@ -41,5 +41,7 @@ void audio_ypr0n_mute(bool mute);
 void audio_ypr0n_close(void);
 /* The codec again after that, as at the start. The volume has to be set. */
 void audio_ypr0n_reopen(void);
+/* The radio's line input, if it is in use. Not from an interrupt. */
+void audio_ypr0n_line_mute(bool mute);
 
 #endif /* PCM_YPR0N_H */

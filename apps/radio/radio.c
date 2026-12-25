@@ -94,7 +94,9 @@
 #define FM_MODE
 #define FM_PREV_PRESET
 #define FM_NEXT_PRESET
+#ifdef HAVE_RECORDING
 #define FM_RECORD
+#endif
 
 #endif
 

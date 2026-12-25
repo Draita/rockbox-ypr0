@@ -36,6 +36,7 @@
 #include "pcm_mixer.h"
 #include "power.h"
 #include "powermgmt.h"
+#include "radio-ypr0n.h"
 #include "ramlog.h"
 #include "sd-target.h"
 #include "sleep-imx37.h"
@@ -136,6 +137,7 @@ void suspend_power_off(void)
 
 bool system_resume(void)
 {
+    radio_ypr0n_resume();
     audio_ypr0n_reopen();
     backlight_on_ignore(false, 0);
     backlight_on();

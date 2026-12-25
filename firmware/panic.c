@@ -105,6 +105,7 @@ void panicf( const char *fmt, ...)
     /* Also goes to the RAM log, for when the screen can't show it */
     con_printf("*PANIC* %s\n", panic_buf);
     gpio_mute(true);
+    gpio_radio_off();
 #ifdef BOOTLOADER
     system_exception_wait();
     system_reboot();

@@ -41,6 +41,12 @@ static const struct
     { 0x07, 0, 0x80, 0x1f },
     /* Line in right: muted, input 1 (radio), volume; bit 7 AS3543Init */
     { 0x0a, 0, 0x00, 0x9f },
+    /* Line in left: muted, stereo, volume */
+    { 0x0b, 0, 0x00, 0x1f },
+    /* Both unmuted, for the radio (audiohw_set_monitor); volume limited below.
+     * The kernel's as3543_fm_mute_put (0xc0181630) sets the same bit */
+    { 0x0a, 0, 0x20, 0x9f },
+    { 0x0b, 0, 0x20, 0x1f },
     /* DAC volume right, and left with mute */
     { 0x0e, 0, 0x00, 0x1f },
     { 0x0f, 0, 0x00, 0x3f },
@@ -50,6 +56,9 @@ static const struct
     { 0x14, 0, 0x00, 0x00 },
     { 0x14, 0, 0x40, 0x00 },
     { 0x14, 0, 0x60, 0x00 },
+    /* and the same two with line in 1 (audiohw_set_monitor) */
+    { 0x14, 0, 0x44, 0x00 },
+    { 0x14, 0, 0x64, 0x00 },
     /* Audioset 2: AGC off, with and without the mixer; AS3543InputMode */
     { 0x15, 0, 0x20, 0x40 },
     { 0x15, 0, 0x18, 0x00 },
@@ -85,6 +94,10 @@ int pmu_write_allowed(int reg, int sub, int value)
     if (value < 0 || value > 0xff)
         return 0;
     if (reg == 0x1b && sub == 3 && value == 0)
+        return 0;
+    /* as3514.c never sets a mixer input over 0 dB (MIXER_MAX_VOLUME) */
+    if ((reg == 0x0a || reg == 0x0b) && (value & 0x20) &&
+        (value & 0x1f) > 0x1b)
         return 0;
 
     for (unsigned int i = 0; i < sizeof (allowed) / sizeof (allowed[0]); i++)

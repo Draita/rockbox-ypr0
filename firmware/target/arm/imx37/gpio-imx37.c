@@ -114,6 +114,13 @@ void gpio_mute(bool mute)
     gpio_dir(2, 17, mute);
 }
 
+#if CONFIG_TUNER
+void gpio_radio_off(void)
+{
+    gpio_write(2, 19, false);
+}
+#endif
+
 void iomux_set(uint32_t pad, int mode, int ctl)
 {
     unsigned int mux = pad >> 16, pad_ctl = pad & 0xffff;

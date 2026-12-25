@@ -22,6 +22,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "config.h"
 
 /* Ports are numbered 1 to 3, as in GPIO2_16. GPIO1_9 selects the CPU voltage
  * and is refused by everything that writes. */
@@ -31,6 +32,13 @@ void gpio_write(int port, int pin, bool value);
 void gpio_dir(int port, int pin, bool output);
 /* The headphone output's mute pin, at any time and from any context */
 void gpio_mute(bool mute);
+#if CONFIG_TUNER
+/* Holds the radio chip in reset, at any time and from any context. Only sets
+ * the level: radio_ypr0n_init() makes the pin an output. */
+void gpio_radio_off(void);
+#else
+#define gpio_radio_off() do {} while (0)
+#endif
 
 /* mode: IOMUX_ALTn, with IOMUX_SION if the input is needed as well
  * ctl:  PAD_CTL_x flags, or IOMUX_KEEP to leave the pad control register */

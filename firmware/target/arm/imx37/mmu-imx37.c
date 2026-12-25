@@ -101,6 +101,9 @@ static const struct block
     { GPC_BASE_ADDR,    4, true },
     { CSPI3_BASE_ADDR,  4, true },
     { I2C2_BASE_ADDR,   4, true },
+#if CONFIG_TUNER
+    { I2C1_BASE_ADDR,   4, true },
+#endif
     { AUDMUX_BASE_ADDR, 4, true },
     { ESDCTL_BASE_ADDR, 1, false },
 };

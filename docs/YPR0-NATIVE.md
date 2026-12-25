@@ -69,6 +69,7 @@ SoC code in `firmware/target/arm/imx37/`, board code in
 | `ypr0n/lcd-ypr0n.c`, `lcd-spi-`, `lcd-ipu-` | slow SPI path first, IPU second |
 | `ypr0n/sd-ypr0n.c` | eSDHC1 behind Rockbox's `sd_*`/`storage` calls |
 | `ypr0n/pcm-ypr0n.c`, `audiohw` glue | SSI, AUDMUX, SDMA |
+| `ypr0n/radio-ypr0n.c` | `tuner_power()`, `fmradio_i2c_read/write()` below `si4700.c`; `gpio_radio_off()` (`gpio-imx37.c`) from any context |
 | `imx37/sleep-imx37.c` | `imx37_sleep()`, called from stage 5 and `ypr0n/suspend-ypr0n.c` |
 | `ypr0n/suspend-ypr0n.c` | `system_suspend()` and the rest of `firmware/export/suspend.h`: sleep in Rockbox |
 
@@ -137,6 +138,7 @@ In the order of the first access:
 | GPIO1-3 | 0xC3F84000, 88000, 8C000 | none | - | - |
 | L2 | 0xB0000000 | none | - | - |
 | I2C2 (power chip) | 0xE3FC4000 | CCGR1.CG15 | 0 | `i2c_init()`, `transfer()`, off again after each |
+| I2C1 (radio) | 0xE3FC8000 | CCGR1.CG14 | 0 | `bus_init()`, `transfer()`, off again after each. Only in Rockbox, not in the test program |
 | IOMUX | 0xC3FA8000 | none | - | - |
 | PLL1-3, only read | 0xE3F80000, 84000, 88000 | none | - | - |
 | **eSDHC1** | 0xC0004000 | CCGR2.CG13, CG14 | 0, 0 | `esdhc_clock_init()` |
@@ -155,7 +157,7 @@ In the order of the first access:
 "None" means that the kernel uses the block without a clock of that name, not
 that somebody has tried it with every gate off. The bus clocks behind it
 (CCGR0.CG0-2, CG12-14, CCGR5.CG12-14) are never switched fully off by Linux and
-not touched here. Not used at all: UART, I2C1, SSI1, CSPI1/2, EPIT, PWM, KPP,
+not touched here. Not used at all: UART, SSI1, CSPI1/2, EPIT, PWM, KPP,
 USB, IIM, SRC, M4IF. Crash reports and the debug screens only use blocks that
 are on by then.
 
@@ -179,3 +181,44 @@ Evidence:
 At every start register 0x20 (design version) is read twice and compared with
 what the loader read under Linux (`pmu_version` in loader-info.h). If that is
 missing or different, all writes to the chip are refused until the next start.
+
+## Radio
+Si4709 at 0x10 on I2C1, driven by Rockbox's own `si4700.c` and `rds.c` with the
+settings of the hosted build. Its sound goes into line input 1 of the AS3543 and
+through the codec's mixer to the headphones; no samples are involved.
+
+| Pin | Use | Evidence |
+|---|---|---|
+| GPIO2_19, pad AUD5_RXC (mux 0x120 = 4, control 0x380 = 5) | reset: low = off, high = on | si4709.ko 0x2C4 `si4709_power_on` and 0x238 `si4709_power_off`: pin number 0x33454118, ALT4, 5, output, 100 ms. Hosted `radio-ypr.c`: same pin, levels, control and time, but ALT3 instead of ALT4. ALT4 is GPIO, also in the kernel's pin number |
+| GPIO2_12, 13 | I2C1 | see above. As GPIO (ALT4) only to free a stuck bus, as MBoot does |
+| GPIO1_4 | the chip's interrupt | si4709.ko 0x368 only prints a line for it. Not touched: RDS is polled every 40 ms as in the hosted build |
+
+Neither source switches a supply or a clock for the chip, nor does this driver.
+
+Rules:
+- The chip is held in reset except while the radio is in use, and during the
+  0.4 s at start in which `si4700_init()` looks for it. `audio_ypr0n_close()`
+  puts it back, so that covers power off and sleep. Panics, exceptions, restarts
+  and the lost battery measurement do it with `gpio_radio_off()`.
+- Every transfer has the time limits of `i2c-imx37.c`. After an error the bus is
+  freed and the transfer repeated once. If that fails too, the radio is switched
+  off and logged, and everything reads as 0. If it happens at the start, there
+  is no radio in the menu.
+- Before the chip is switched on or off, also after an I2C error, the line input is
+  muted (`audio_ypr0n_line_mute()`), against a click.
+- Sleep stops the radio first (`radio_stop()`). After waking, pins and bus are
+  set up again (`radio_ypr0n_resume()`) and the radio is off.
+- The cable detector at 0x25 on the same bus is never addressed.
+
+Values of the power chip that only the radio needs, all in `pmu-list.c`. They are
+exactly what the hosted build writes (`as3514.c`, `audiohw_set_monitor()` and
+`as3514_set_volume()`):
+
+| Register | Values | Meaning |
+|---|---|---|
+| 0x0A | 0x20-0x3B, also with bit 7 | line in 1 right: unmuted, -40.5 to 0 dB |
+| 0x0B | 0x00-0x1F, 0x20-0x3B | the same left; muted, and unmuted |
+| 0x14 | 0x44, 0x64 | DAC as before, and line in 1 on |
+
+Recording (radio, microphone) is left out. It would need the codec's ADC, the
+receiving side of SSI2 with its own SDMA channel, and card writes.

@@ -89,6 +89,16 @@
 
 #define HW_SAMPR_CAPS (SAMPR_CAP_44) /* 48 kHz would be 46.9, see pcm-ypr0n.c */
 
+/** Radio: Si4709 with RDS, into the codec's line input. As under Linux. **/
+#ifndef BOOTLOADER
+#define CONFIG_TUNER SI4700
+#define HAVE_RDS_CAP
+#define CONFIG_RDS (RDS_CFG_POLL | RDS_CFG_PROCESS)
+#define CONFIG_RDS_POLL_TICKS 4
+#define HAVE_FMRADIO_IN
+#define INPUT_SRC_CAPS SRC_CAP_FMRADIO
+#endif
+
 /** Power **/
 #ifndef BOOTLOADER /* it asks for the charger, over I2C, in an interrupt */
 #define HAVE_SW_POWEROFF
