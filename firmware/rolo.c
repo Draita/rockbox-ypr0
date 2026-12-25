@@ -131,7 +131,7 @@ static void rolo_error(const char *text)
     lcd_scroll_stop();
 }
 
-#if CONFIG_CPU == IMX31L || CONFIG_CPU == RK27XX || CONFIG_CPU == X1000 \
+#if CONFIG_CPU == IMX31L || CONFIG_CPU == IMX37 || CONFIG_CPU == RK27XX || CONFIG_CPU == X1000 \
  || CONFIG_CPU == X1600
 /* this is in firmware/target/arm/imx31/rolo_restart.c for IMX31 */
 /* this is in firmware/target/arm/rk27xx/rolo_restart.c for rk27xx */

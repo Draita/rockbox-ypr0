@@ -1772,7 +1772,7 @@ cat <<EOF
  144) YP-R0                                      ==ROCKCHIP==
  145) YP-R1 (WIP)          ==Onda==              180) rk27xx generic
  146) YP-CP3               120) VX747
-                           122) VX747+           ==HiFi E.T.==
+ 147) YP-R0 native (WIP)   122) VX747+           ==HiFi E.T.==
  ==HiFiMAN==               121) VX767            210) MA9
  190) HM-60x               123) VX777            211) MA9C
  191) HM-801                                     212) MA8
@@ -3420,6 +3420,37 @@ fi
     t_cpu="hosted"
     t_manufacturer="samsungypr"
     t_model="ypr0"
+    ;;
+
+   147|samsungypr0n)
+    target_id=134
+    modelname="samsungypr0n"
+    target="SAMSUNG_YPR0N"
+    memory=64
+    # Not /.rockbox: that has the player's normal Rockbox, for Linux, whose
+    # codecs and plugins don't run here
+    rbdir="/.rocknative"
+    arm1176jzscc
+    # Toolchains made for Linux switch these on by themselves
+    GCCOPTS="$GCCOPTS -mfloat-abi=soft -fno-pic -no-pie -fno-stack-protector -U__linux__ -Ulinux -U__linux -U__unix__ -Uunix -U__unix"
+    # They also raise a signal for a division by zero. In plugins and codecs
+    # that becomes a jump to 0, which stops with a report.
+    # And they add a build id, which would land at address 0 and make every
+    # plugin a file of 1 GB.
+    GLOBAL_LDOPTS="$GLOBAL_LDOPTS -Wl,--defsym=raise=0 -Wl,--build-id=none"
+    tool="$rootdir/tools/mkr0n"
+    boottool="$rootdir/tools/mkr0n"
+    bmp2rb_mono="$rootdir/tools/bmp2rb -f 0"
+    bmp2rb_native="$rootdir/tools/bmp2rb -f 9"
+    output="rockbox.r0n"
+    bootoutput="ypr0n-test.r0n"
+    appextra=""
+    plugins="yes"
+    toolset="$genericbitmaptools"
+    # architecture, manufacturer and model for the target-tree build
+    t_cpu="arm"
+    t_manufacturer="imx37"
+    t_model="ypr0n"
     ;;
 
    145|samsungypr1)

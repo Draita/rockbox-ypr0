@@ -1538,11 +1538,17 @@ int sd_read_sectors(IF_MD(int drive,) sector_t start, int count, void* buf)
 
 int sd_write_sectors(IF_MD(int drive,) sector_t start, int count, const void* buf)
 {
+#ifdef HAVE_READONLY_STORAGE
+    IF_MD((void)drive;)
+    (void)start; (void)count; (void)buf;
+    return -1;
+#else
     struct sdmmc_host *host = sdmmc_sd_hosts[IF_MD_DRV(drive)];
 
     sdmmc_sd_last_activity = current_tick;
 
     return sdmmc_host_transfer(host, start, count, (void *)buf, SDMMC_DATA_WRITE);
+#endif
 }
 
 #ifdef HAVE_HOTSWAP

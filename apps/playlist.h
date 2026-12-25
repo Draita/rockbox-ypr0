@@ -116,6 +116,10 @@ struct playlist_insert_context {
 
 /* Exported functions only for current playlist. */
 void playlist_init(void) INIT_ATTR;
+#ifdef HAVE_READONLY_STORAGE
+/* like file_exists(PLAYLIST_CONTROL_FILE), but the file may be in RAM */
+bool playlist_control_exists(void);
+#endif
 void playlist_shutdown(void);
 int playlist_create(const char *dir, const char *file);
 int playlist_resume(void);

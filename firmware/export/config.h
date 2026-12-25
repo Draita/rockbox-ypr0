@@ -112,6 +112,7 @@
 #define DSC25          25
 #define DM320         320
 #define IMX31L         31
+#define IMX37          37
 #define TCC7801      7801
 #define S5L8700      8700
 #define S5L8701      8701
@@ -307,6 +308,7 @@
 #define LCD_CONNECT   45 /* as used by the Sandisk Sansa Connect */
 #define LCD_GIGABEATS 46
 #define LCD_YPR0      47
+#define LCD_YPR0N     137 /* the same screen without Linux */
 #define LCD_CREATIVEZXFI2 48 /* as used by the Creative Zen X-Fi2 */
 #define LCD_CREATIVEZXFI3 49 /* as used by the Creative Zen X-Fi3 */
 #define LCD_ILI9342   50 /* as used by HiFi E.T MA9/MA8 */
@@ -372,6 +374,7 @@ Lyre prototype 1 */
 #define I2C_RK27XX  18
 #define I2C_X1000   19
 #define I2C_ATJ213X 20
+#define I2C_IMX37   21
 
 /* CONFIG_LED */
 #define LED_REAL     1 /* SW controlled LED (Archos recorders, player) */
@@ -580,6 +583,8 @@ Lyre prototype 1 */
 #include "config/android.h"
 #elif defined(SAMSUNG_YPR0)
 #include "config/samsungypr0.h"
+#elif defined(SAMSUNG_YPR0N)
+#include "config/samsungypr0n.h"
 #elif defined(CREATIVE_ZENXFI)
 #include "config/creativezenxfi.h"
 #elif defined(CREATIVE_ZENMOZAIC)
@@ -1310,7 +1315,7 @@ Lyre prototype 1 */
 
 #if (defined(CPU_PP) || (CONFIG_CPU == AS3525) || (CONFIG_CPU == AS3525v2) || \
     (CONFIG_CPU == IMX31L) || (CONFIG_CPU == IMX233) || \
-     (CONFIG_CPU == RK27XX) || defined(CPU_MIPS) || defined(CPU_COLDFIRE) || \
+     (CONFIG_CPU == IMX37) || (CONFIG_CPU == RK27XX) || defined(CPU_MIPS) || defined(CPU_COLDFIRE) || \
      (CONFIG_CPU == RBVP_CPU) || (CONFIG_CPU == S5L8700) || \
      (CONFIG_CPU == S5L8701) || (CONFIG_CPU == S5L8702)) \
     && (CONFIG_PLATFORM & PLATFORM_NATIVE) && !defined(BOOTLOADER)
@@ -1395,7 +1400,7 @@ Lyre prototype 1 */
 
 #endif /* CPU_PP */
 
-#if CONFIG_CPU == IMX31L || CONFIG_CPU == IMX233
+#if CONFIG_CPU == IMX31L || CONFIG_CPU == IMX37 || CONFIG_CPU == IMX233
 #define NOCACHEBSS_ATTR     __attribute__((section(".ncbss"),nocommon))
 #define NOCACHEDATA_ATTR    __attribute__((section(".ncdata"),nocommon))
 #endif

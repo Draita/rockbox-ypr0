@@ -1100,6 +1100,12 @@ static void fat_recalc_free_internal16(struct bpb *fat_bpb)
 
 static void update_fsinfo32(struct bpb *fat_bpb)
 {
+#ifdef HAVE_READONLY_STORAGE
+    /* The only sector that changes without a file being written. With this
+     * none ever gets dirty, so none has to be written back. */
+    (void)fat_bpb;
+    return;
+#endif
     uint8_t *fsinfo = cache_sector(fat_bpb, fat_bpb->bpb_fsinfo);
     if (!fsinfo)
     {

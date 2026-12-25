@@ -40,6 +40,8 @@
 #include "dm320.h"
 #elif CONFIG_CPU == IMX31L
 #include "imx31l.h"
+#elif CONFIG_CPU == IMX37
+#include "imx37.h"
 #elif defined(CPU_TCC780X)
 #include "tcc780x.h"
 #elif defined(CPU_S5L87XX)

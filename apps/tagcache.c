@@ -5281,6 +5281,7 @@ void tagcache_unload_ramcache(void)
 
 #ifndef __PCTOOL__
 
+#ifndef HAVE_READONLY_STORAGE
 /*
  * db_file_exists is noinline to minimize stack usage
  */
@@ -5292,6 +5293,7 @@ static bool NO_INLINE db_file_exists(const char* filename)
 
     return file_exists(buf);
 }
+#endif /* !HAVE_READONLY_STORAGE */
 
 static void tagcache_thread(void)
 {
@@ -5299,6 +5301,7 @@ static void tagcache_thread(void)
     bool check_done = false;
     tc_stat.ready_state = TC_READYSTATE_NOTSTARTED;
     cpu_boost(true);
+#ifndef HAVE_READONLY_STORAGE
     /* If the previous cache build/update was interrupted, commit
      * the changes first in foreground. */
     if (db_file_exists(TAGCACHE_FILE_TEMP))
@@ -5317,6 +5320,7 @@ static void tagcache_thread(void)
             free_tempbuf();
         }
     }
+#endif /* !HAVE_READONLY_STORAGE */
 
 #ifdef HAVE_TC_RAMCACHE
 #ifdef HAVE_EEPROM_SETTINGS
@@ -5396,6 +5400,7 @@ static void tagcache_thread(void)
                 if (check_done || (tc_stat.ready_state < TC_READYSTATE_READY))
                     break ;
 
+#ifndef HAVE_READONLY_STORAGE
                 if (global_settings.tagcache_autoupdate)
                 {
 #ifdef HAVE_TC_RAMCACHE
@@ -5404,6 +5409,7 @@ static void tagcache_thread(void)
                     check_deleted_file_refs();
                     tagcache_build();
                 }
+#endif
 #ifdef HAVE_TC_RAMCACHE
                 if (global_settings.tagcache_ram)
                 {
@@ -5507,6 +5513,10 @@ void tagcache_start_scan(void)
 
 bool tagcache_update(void)
 {
+#ifdef HAVE_READONLY_STORAGE
+    return false; /* the state would stay at "updating" */
+#endif
+
     if (tc_stat.ready_state < TC_READYSTATE_READY)
         return false;
 
@@ -5519,6 +5529,10 @@ bool tagcache_update(void)
 
 bool tagcache_rebuild(void)
 {
+#ifdef HAVE_READONLY_STORAGE
+    return false; /* the state would stay at "building" */
+#endif
+
     /* Ensure splash waits for build to start */
     tc_stat.ready_state = TC_READYSTATE_NOTSTARTED;
     queue_post(&tagcache_queue, Q_REBUILD, 0);

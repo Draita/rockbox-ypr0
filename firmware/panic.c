@@ -31,6 +31,10 @@
 #include "system.h"
 #include "logf.h"
 #include "rbversion.h"
+#ifdef SAMSUNG_YPR0N
+#include "console-ypr0n.h"
+#include "gpio-imx37.h"
+#endif
 
 #ifdef HAVE_RB_BACKTRACE
 #include "gcc_extensions.h"
@@ -96,6 +100,15 @@ void panicf( const char *fmt, ...)
 
 #ifdef SAMSUNG_YPR0
     fprintf(stderr, "PANIC: %s\n", panic_buf);
+#endif
+#ifdef SAMSUNG_YPR0N
+    /* Also goes to the RAM log, for when the screen can't show it */
+    con_printf("*PANIC* %s\n", panic_buf);
+    gpio_mute(true);
+#ifdef BOOTLOADER
+    system_exception_wait();
+    system_reboot();
+#endif
 #endif
 
     lcd_set_viewport(NULL);

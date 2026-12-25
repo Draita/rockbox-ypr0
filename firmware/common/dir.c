@@ -236,6 +236,9 @@ int rbfs_mkdir(const char *path)
 {
     DEBUGF("mkdir(path=\"%s\")\n", path);
 
+#ifdef HAVE_READONLY_STORAGE
+    FILE_ERROR_RETURN(EROFS, -1);
+#endif
     int rc;
 
     file_internal_lock_WRITER();
@@ -273,6 +276,9 @@ int rbfs_rmdir(const char *name)
 {
     DEBUGF("rmdir(name=\"%s\")\n", name);
 
+#ifdef HAVE_READONLY_STORAGE
+    FILE_ERROR_RETURN(EROFS, -1);
+#endif
     if (name)
     {
         /* path may not end with "." */

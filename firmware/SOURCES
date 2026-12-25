@@ -888,6 +888,8 @@ target/arm/s3c2440/crt0.S
 target/arm/tcc780x/crt0.S
 #elif CONFIG_CPU==IMX31L
 target/arm/imx31/crt0.S
+#elif CONFIG_CPU==IMX37
+target/arm/imx37/crt0.S
 #elif CONFIG_CPU==S5L8700 || CONFIG_CPU==S5L8701
 target/arm/s5l8700/crt0.S
 #elif CONFIG_CPU==S5L8702 || CONFIG_CPU==S5L8720
@@ -1038,9 +1040,10 @@ drivers/audio/tsc2100.c
 # ifdef CPU_PP
 target/arm/pp/ascodec-pp.c
 # endif
-# if !defined(BOOTLOADER) || defined(CPU_PP)
+# if !defined(BOOTLOADER) || defined(CPU_PP) || defined(SAMSUNG_YPR0N)
 drivers/adc-as3514.c
-#  if !defined(SANSA_M200V4) && !defined(SAMSUNG_YPR0)
+#  if !defined(SANSA_M200V4) && !defined(SAMSUNG_YPR0) && \
+     !defined(SAMSUNG_YPR0N)
 target/arm/powermgmt-ascodec.c
 #  endif
 # endif
@@ -1308,6 +1311,40 @@ target/arm/imx31/gigabeat-s/pcm-gigabeat-s.c
 target/arm/imx31/gigabeat-s/timer-gigabeat-s.c
 #endif
 #endif /* GIGABEAT_S */
+
+#ifdef SAMSUNG_YPR0N
+drivers/lcd-memframe.c
+target/arm/imx37/ccm-imx37.c
+target/arm/imx37/gpio-imx37.c
+target/arm/imx37/i2c-imx37.c
+target/arm/imx37/kernel-imx37.c
+target/arm/imx37/mmu-imx37.c
+target/arm/imx37/sdma-imx37.c
+target/arm/imx37/sleep-imx37.c
+target/arm/imx37/system-imx37.c
+target/arm/imx37/tzic-imx37.c
+target/arm/imx37/ypr0n/ascodec-ypr0n.c
+target/arm/imx37/ypr0n/audio-ypr0n.c
+target/arm/imx37/ypr0n/backlight-ypr0n.c
+target/arm/imx37/ypr0n/button-ypr0n.c
+target/arm/imx37/ypr0n/console-ypr0n.c
+target/arm/imx37/ypr0n/lcd-ypr0n.c
+target/arm/imx37/ypr0n/lcd-ipu-ypr0n.c
+target/arm/imx37/ypr0n/lcd-spi-ypr0n.c
+target/arm/imx37/ypr0n/loader-info.c
+target/arm/imx37/ypr0n/pcm-ypr0n.c
+target/arm/imx37/ypr0n/pmu-list.c
+target/arm/imx37/ypr0n/power-ypr0n.c
+target/arm/imx37/ypr0n/powermgmt-ypr0n.c
+target/arm/imx37/ypr0n/ramlog.c
+target/arm/imx37/ypr0n/sd-ypr0n.c
+#ifdef BOOTLOADER
+drivers/audio/as3514.c
+#else
+target/arm/imx37/timer-imx37.c
+target/arm/imx37/debug-imx37.c
+#endif
+#endif /* SAMSUNG_YPR0N */
 
 #if CONFIG_CPU == DM320
 target/arm/tms320dm320/debug-dm320.c

@@ -1,0 +1,41 @@
+/***************************************************************************
+ *             __________               __   ___.
+ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
+ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
+ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
+ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
+ *                     \/            \/     \/    \/            \/
+ *
+ * Copyright (C) 2026 The Rockbox team
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
+ * KIND, either express or implied.
+ *
+ ****************************************************************************/
+#ifndef SD_TARGET_H
+#define SD_TARGET_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* The card detect switch: true while a card is in the slot */
+bool sd_ypr0n_inserted(void);
+
+/* Bus clock in Hz as programmed now; 0 if the controller could not start */
+uint32_t sd_ypr0n_bus_clock(void);
+
+/*
+ * Allow (or stop allowing) SD high speed, for cards which report it. Off by
+ * default, see sd-ypr0n.c. The card is started over on the next access.
+ */
+void sd_ypr0n_allow_high_speed(bool allow);
+
+/* Commands which failed since the start. sdmmc_host tries again by itself. */
+unsigned int sd_ypr0n_errors(void);
+
+#endif /* SD_TARGET_H */

@@ -466,6 +466,13 @@ static int open_internal_inner1(const char *path, int oflag,
 
     int rc;
 
+#ifdef HAVE_READONLY_STORAGE
+    if ((oflag & (O_CREAT | O_TRUNC)) || (oflag & O_ACCMODE) == O_WRONLY)
+        FILE_ERROR_RETURN(EROFS, -1);
+    /* the playlist's control file is opened for both and mostly read */
+    oflag &= ~O_ACCMODE;
+#endif
+
     struct filestr_desc *file;
     int fildes = alloc_filestr(&file);
     if (fildes < 0)
@@ -997,6 +1004,9 @@ int rbfs_remove(const char *path)
 {
     DEBUGF("remove(path=\"%s\")\n", path);
 
+#ifdef HAVE_READONLY_STORAGE
+    FILE_ERROR_RETURN(EROFS, -1);
+#endif
     file_internal_lock_WRITER();
     int rc = remove_stream_internal(path, NULL, FF_FILE);
     file_internal_unlock_WRITER();
@@ -1008,6 +1018,9 @@ int rbfs_rename(const char *old, const char *new)
 {
     DEBUGF("rename(old=\"%s\",new=\"%s\")\n", old, new);
 
+#ifdef HAVE_READONLY_STORAGE
+    FILE_ERROR_RETURN(EROFS, -1);
+#endif
     int rc, open1rc = -1, open2rc = -1;
     struct filestr_base oldstr, newstr;
     struct path_component_info oldinfo, newinfo;
@@ -1155,6 +1168,9 @@ int rbfs_modtime(const char *path, time_t modtime)
 {
     DEBUGF("modtime(path=\"%s\",modtime=%d)\n", path, (int) modtime);
 
+#ifdef HAVE_READONLY_STORAGE
+    FILE_ERROR_RETURN(EROFS, -1);
+#endif
     int rc, open1rc = -1;
     struct filestr_base pathstr;
     struct path_component_info pathinfo;
