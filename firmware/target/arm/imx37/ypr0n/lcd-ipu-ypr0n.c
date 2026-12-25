@@ -144,19 +144,15 @@ static const uint32_t channel_mem[16] =
     [10] = 0x20e4c000, [11] = 0x1ff0b3c0, [12] = 0x000c4100,
 };
 
+/* Their addresses, 29 bits each. Kept here: on a real player this memory read
+ * as 0 while Linux was showing a picture from it. */
+static uint32_t buffers[2];
+
 static void set_buffer(int n, uint32_t frame)
 {
-    uint32_t addr = frame >> 3; /* 29 bits each */
-
-    if (n == 0)
-    {
-        CHANNEL_MEM(8) = (CHANNEL_MEM(8) & 0xe0000000) | addr;
-    }
-    else
-    {
-        CHANNEL_MEM(8) = (CHANNEL_MEM(8) & 0x1fffffff) | addr << 29;
-        CHANNEL_MEM(9) = addr >> 3;
-    }
+    buffers[n] = frame >> 3;
+    CHANNEL_MEM(8) = buffers[0] | buffers[1] << 29;
+    CHANNEL_MEM(9) = buffers[1] >> 3;
 }
 
 bool ipu_is_running(void)
@@ -192,6 +188,10 @@ bool ipu_take_over(uint32_t frame)
     if (!ipu_is_running())
         return false;
     ipu_clocks(true);
+
+    /* Linux's; they can be read, or it would not count as running */
+    buffers[0] = CHANNEL_MEM(8) & 0x1fffffff;
+    buffers[1] = CHANNEL_MEM(8) >> 29 | (CHANNEL_MEM(9) & 0x03ffffff) << 3;
 
     /* Put our frame in the buffer that isn't shown and switch, as the
      * kernel's ipu_update_channel_buffer and ipu_select_buffer do; twice, so
