@@ -193,6 +193,23 @@ from its copy, and one file with two names, are put right at the next start.
 When a file is renamed over another one whose entry is in another sector, a cut
 in between keeps the old one and loses the new one.
 
+The second FAT is written and read back before the first one, so that a card
+which stores something else spoils the copy that nobody reads. At the start one
+free cluster is written and read back before anything that matters is. Before
+data goes to a free cluster, its FAT entry is read from the card again. A card
+that is still storing something isn't started over; if that takes more than 10
+seconds it counts as gone.
+
+**This can still cost other files.** If the power goes while the card writes,
+the sector may be half old and half new. Cards also store in blocks of flash
+which are much larger than a sector, and move what is around it. So a cut at
+the wrong moment can damage files that Rockbox never touched, as with any
+device that writes to a card. No software on the player can prevent that: keep
+a copy of the music.
+
+All of `/Playlists` counts as Rockbox's own, also what was put there by
+somebody else: Rockbox may replace and delete it.
+
 What the guard can't see: whether data goes to the right one of our own files,
 and whether a cluster that is freed is still used elsewhere in our folders. A
 sector which the card itself wrote by half, or lost from its own cache, can
