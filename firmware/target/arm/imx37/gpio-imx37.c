@@ -106,12 +106,14 @@ void gpio_dir(int port, int pin, bool output)
     change_bit(port, GPIO_GDIR, pin, output);
 }
 
-/* GPIO2_17 low mutes. As Samsung's kernel (0xc01814b8) never drive it high:
- * the level stays 0, and as an input the board pulls it up. */
+/* GPIO2_17 low mutes, high does not. It has to be driven both ways, as
+ * Samsung's kernel does (0xc01814b8, levels at 0xc01814ec and 0xc0181514): the
+ * pad has no pull-up but a keeper (pad control 0x81, read on a player), so an
+ * input stays at the level it had last. */
 void gpio_mute(bool mute)
 {
-    gpio_write(2, 17, false);
-    gpio_dir(2, 17, mute);
+    gpio_write(2, 17, !mute);
+    gpio_dir(2, 17, true);
 }
 
 #if CONFIG_TUNER

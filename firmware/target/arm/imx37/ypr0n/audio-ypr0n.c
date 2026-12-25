@@ -37,6 +37,10 @@ void audio_ypr0n_mute(bool mute)
     gpio_mute(mute || !pmu_identified());
     /* Times as the kernel: 50 + 100 ms and 100 ms */
     sleep(mute ? HZ * 15 / 100 : HZ / 10);
+    /* Then the kernel lets go of the pin, and the pad keeps the level. Muted
+     * it stays driven here. */
+    if (!mute && pmu_identified())
+        gpio_dir(2, 17, false);
 }
 
 void audio_ypr0n_close(void)
