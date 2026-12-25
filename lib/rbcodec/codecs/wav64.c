@@ -350,8 +350,10 @@ enum codec_status codec_run(void)
     /* An ADPCM byte holds several samples, so a block can decode to more than
      * the buffer holds, whatever samplesperblock says */
     if (format.bitspersample < 8 &&
-        (uint64_t)format.chunksize * 8 / MAX(format.bitspersample, 1)
-            > PCM_SAMPLE_SIZE + 16)
+        ((uint64_t)format.chunksize * 8 / MAX(format.bitspersample, 1)
+            > PCM_SAMPLE_SIZE + 16 ||
+        /* from the file, and some decoders make this many */
+        (uint64_t)format.samplesperblock * format.channels > PCM_SAMPLE_SIZE))
     {
         DEBUGF("CODEC_ERROR: ADPCM block too large\n");
         return CODEC_ERROR;
