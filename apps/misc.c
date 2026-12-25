@@ -728,6 +728,12 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
             splash(HZ*3, (const char *)button_get_data());
             return SYS_CODEC_REFUSED;
 #endif
+#ifdef HAVE_GUARDED_WRITES
+        case SYS_WRITES_OFF:
+            splashf(HZ*4, "Nothing is saved any more: %s",
+                    (const char *)button_get_data());
+            return SYS_WRITES_OFF;
+#endif
 #ifdef IPOD_ACCESSORY_PROTOCOL
         case SYS_IAP_LOAD_PLAYLIST:
             iap_load_playlist_ui();

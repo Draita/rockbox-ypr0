@@ -374,7 +374,9 @@ static bool add_bookmark(const char* bookmark_file_name,
     }
     close(temp_bookmark_file);
 
+#ifndef HAVE_GUARDED_WRITES /* there, the old one goes when the new one comes */
     remove(bookmark_file_name);
+#endif
     rename(fnamebuf, bookmark_file_name);
 
     return true;
@@ -954,7 +956,9 @@ static bool delete_bookmark(const char* bookmark_file_name, int bookmark_id)
                        O_PATH,
                        bookmark_file_name));
 
+#ifndef HAVE_GUARDED_WRITES /* there, the old one goes when the new one comes */
     remove(bookmark_file_name);
+#endif
     rename(global_temp_buffer, bookmark_file_name);
 
     return true;

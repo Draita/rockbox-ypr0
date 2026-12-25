@@ -1016,9 +1016,9 @@ enum plugin_status plugin_start(const void* parameter)
     int action;
     int items = 0;
 #if CONFIG_RTC
-    static char filename[MAX_PATH] = HOME_DIR "/.scrobbler.log";
+    static char filename[MAX_PATH] = SAVE_DIR "/.scrobbler.log";
 #else /* !CONFIG_RTC */
-    static char filename[MAX_PATH] = HOME_DIR "/.scrobbler-timeless.log";
+    static char filename[MAX_PATH] = SAVE_DIR "/.scrobbler-timeless.log";
 #endif /* CONFIG_RTC */
     bool redraw = true;
     bool exit = false;

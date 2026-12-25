@@ -71,6 +71,12 @@ static size_t get_directory(char* dirbuf, size_t dirbuf_sz)
 {
     const char *pl_dir = PLAYLIST_CATALOG_DEFAULT_DIR;
 
+#ifdef HAVE_GUARDED_WRITES
+    /* In the root of the card nothing can be made */
+    if (!dir_exists(pl_dir))
+        pl_dir = ROCKBOX_DIR "/Playlists";
+#endif
+
     /* directory config is of the format: "dir: /path/to/dir" */
     if (global_settings.playlist_catalog_dir[0] != '\0')
     {

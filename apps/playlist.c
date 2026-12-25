@@ -136,6 +136,15 @@
 #define PL_CTL_SIZE     (1024*1024) /* per playlist: about 10000 tracks */
 #define PL_CTL_RESERVE  (64*1024)   /* not for tracks: D, S, U, R and F lines */
 
+#ifdef HAVE_GUARDED_WRITES
+#include "guarded_writes.h"
+/* When the card may be written, the current playlist's file is kept there as
+ * well. Playing goes on from the one in RAM if that stops working. */
+#define PL_CTL_FILES    3           /* one more to save a playlist */
+#else
+#define PL_CTL_FILES    2
+#endif
+
 static struct pl_ctl
 {
     char *buf;
@@ -143,16 +152,21 @@ static struct pl_ctl
     int  pos;
     bool exists;
     bool on_card;
-} pl_ctl[2]; /* current, on disk */
+#ifdef HAVE_GUARDED_WRITES
+    int  written;   /* bytes which the card has as well */
+    bool replace;   /* the one on the card is another one */
+#endif
+} pl_ctl[PL_CTL_FILES]; /* current, on disk */
 
 static void pl_ctl_init(void)
 {
-    int handle = core_alloc_ex(2*PL_CTL_SIZE, &buflib_ops_locked);
+    int handle = core_alloc_ex(PL_CTL_FILES*PL_CTL_SIZE, &buflib_ops_locked);
 
     if (handle > 0)
     {
         pl_ctl[0].buf = core_get_data(handle);
-        pl_ctl[1].buf = pl_ctl[0].buf + PL_CTL_SIZE;
+        for (int i = 1; i < PL_CTL_FILES; i++)
+            pl_ctl[i].buf = pl_ctl[i-1].buf + PL_CTL_SIZE;
     }
     pl_ctl[0].on_card = true;
 }
@@ -163,6 +177,12 @@ static struct pl_ctl *pl_ctl_by_name(const char *name)
         return &pl_ctl[0];
     if (!strcmp(name, PLAYLIST_CONTROL_FILE ".tmp"))
         return &pl_ctl[1];
+#ifdef HAVE_GUARDED_WRITES
+    /* see pl_get_tempname() */
+    if (!strcmp(name, PLAYLIST_CONTROL_FILE "_temp") ||
+        !strcmp(name, PLAYLIST_CONTROL_FILE ".tmp_temp"))
+        return &pl_ctl[2];
+#endif
     return NULL;
 }
 
@@ -197,9 +217,56 @@ static bool pl_ctl_load(struct pl_ctl *f)
         f->used = size;
         f->exists = true;
         f->on_card = false;
+#ifdef HAVE_GUARDED_WRITES
+        f->written = size;
+        f->replace = false;
+#endif
     }
     return ok;
 }
+
+#ifdef HAVE_GUARDED_WRITES
+/* Make the card have what is in RAM, if this is a file which is kept there.
+ * A file is only as long as it was when it was last closed if the power goes
+ * off, so there are never halves of a line. */
+static void pl_ctl_keep(struct pl_ctl *f)
+{
+    if (f != &pl_ctl[0] || f->on_card || !sdguard_on())
+        return;
+
+    if (!f->exists)
+    {
+        if (f->replace)
+            remove(PLAYLIST_CONTROL_FILE);
+        f->replace = false;
+        f->written = 0;
+        return;
+    }
+
+    if (f->written > f->used)
+        f->replace = true;
+    if (!f->replace && f->written == f->used)
+        return;
+    if (f->replace)
+        f->written = 0;
+
+    int fd = open(PLAYLIST_CONTROL_FILE, f->replace
+                  ? O_WRONLY|O_CREAT|O_TRUNC : O_WRONLY|O_CREAT|O_APPEND, 0666);
+    if (fd < 0)
+        return;
+    int len = f->used - f->written;
+    bool ok = write(fd, f->buf + f->written, len) == len;
+    if (close(fd) >= 0 && ok)
+    {
+        f->written += len;
+        f->replace = false;
+    }
+    else
+        f->replace = true;
+}
+#else
+#define pl_ctl_keep(f)
+#endif
 
 static int pl_ctl_open(const char *name, int oflag, ...)
 {
@@ -216,6 +283,9 @@ static int pl_ctl_open(const char *name, int oflag, ...)
         f->used = 0;
         f->exists = true;
         f->on_card = false;
+#ifdef HAVE_GUARDED_WRITES
+        f->replace = true;
+#endif
     }
     else if (!f->exists && !(f->on_card && pl_ctl_load(f)))
         return -1;
@@ -226,11 +296,15 @@ static int pl_ctl_open(const char *name, int oflag, ...)
 
 static int pl_ctl_close(int fd)
 {
+    if (pl_ctl_by_fd(fd))
+        pl_ctl_keep(pl_ctl_by_fd(fd));
     return pl_ctl_by_fd(fd) ? 0 : close(fd);
 }
 
 static int pl_ctl_fsync(int fd)
 {
+    if (pl_ctl_by_fd(fd))
+        pl_ctl_keep(pl_ctl_by_fd(fd));
     return pl_ctl_by_fd(fd) ? 0 : fsync(fd);
 }
 
@@ -279,6 +353,19 @@ static int pl_ctl_printf(int fd, const char *fmt, ...)
     struct pl_ctl *f = pl_ctl_by_fd(fd);
     va_list ap;
 
+#ifdef HAVE_GUARDED_WRITES
+    if (!f)
+    {
+        /* a playlist which is being saved */
+        char line[MAX_PATH+2];
+        va_start(ap, fmt);
+        int size = vsnprintf(line, sizeof(line), fmt, ap);
+        va_end(ap);
+        if (size < 0 || size >= (int)sizeof(line))
+            return -1;
+        return write(fd, line, size) == size ? size : -1;
+    }
+#endif
     if (!f)
         return -1;
 
@@ -305,6 +392,10 @@ static int pl_ctl_ftruncate(int fd, off_t length)
         return -1;
 
     f->used = length;
+#ifdef HAVE_GUARDED_WRITES
+    if (f->written > f->used)
+        f->replace = true;
+#endif
     return 0;
 }
 
@@ -323,6 +414,11 @@ static int pl_ctl_remove(const char *name)
 
     f->exists = f->on_card = false;
     f->used = 0;
+#ifdef HAVE_GUARDED_WRITES
+    /* The one on the card goes when it is replaced: until then a power cut
+     * leaves what there was. */
+    f->replace = true;
+#endif
     return 0;
 }
 
@@ -342,6 +438,10 @@ static int pl_ctl_rename(const char *old, const char *new)
         to->used = from->used;
         to->exists = true;
         to->on_card = false;
+#ifdef HAVE_GUARDED_WRITES
+        to->replace = true;
+        pl_ctl_keep(to);
+#endif
     }
     return pl_ctl_remove(old);
 }
@@ -4457,10 +4557,15 @@ int playlist_save(struct playlist_info* playlist, char *filename)
     if (!playlist)
         playlist = &current_playlist;
 
+#ifdef HAVE_GUARDED_WRITES
+    if (!sdguard_on())
+#endif
 #ifdef HAVE_READONLY_STORAGE
     /* Can't work, and a failure further on is a panic */
-    notify_access_error();
-    return -1;
+    {
+        notify_access_error();
+        return -1;
+    }
 #endif
 
     pathlen = format_track_path(save_path, filename,
@@ -4490,7 +4595,29 @@ int playlist_save(struct playlist_info* playlist, char *filename)
                 break;
         }
 
+#ifdef HAVE_GUARDED_WRITES
+    /* Here it can fail at any moment, and in most folders it does. Then the
+     * playlist has to be what it was. */
+    size_t size = playlist->amount * sizeof(*playlist->indices);
+    int saved = core_alloc(size);
+    if (saved <= 0)
+    {
+        rc = -1;
+        goto error;
+    }
+    memcpy(core_get_data(saved), (void *)playlist->indices, size);
+#endif
     rc = pl_save_playlist(playlist, save_path, tmpbuf, sizeof(tmpbuf));
+#ifdef HAVE_GUARDED_WRITES
+    if (rc < 0)
+        memcpy((void *)playlist->indices, core_get_data(saved), size);
+    core_free(saved);
+    if (rc < 0)
+    {
+        notify_access_error();
+        goto error;
+    }
+#endif
     if (rc < 0)
     {
         // TODO: If we fail here, we just need to reparse the old playlist file

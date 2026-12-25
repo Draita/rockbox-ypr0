@@ -123,9 +123,9 @@ void screen_dump(void)
 #endif
 
 #if CONFIG_RTC
-    create_datetime_filename(filename, HOME_DIR, "dump ", ".bmp", false);
+    create_datetime_filename(filename, SAVE_DIR, "dump ", ".bmp", false);
 #else
-    create_numbered_filename(filename, HOME_DIR, "dump_", ".bmp", 4
+    create_numbered_filename(filename, SAVE_DIR, "dump_", ".bmp", 4
                              IF_CNFN_NUM_(, NULL));
 #endif
 
