@@ -510,12 +510,13 @@ int main(int argc, char **argv)
     sigprocmask(SIG_UNBLOCK, &set, NULL);
     alarm(ALARM_S);
 
-    if (argc != 3)
+    /* "now" as third argument: a second menu, the button isn't held */
+    if (argc != 3 && (argc != 4 || strcmp(argv[3], "now")))
         return EXIT_FAILED;
     gpio_fd = open(GPIO_DEVICE, O_RDONLY);
     if (gpio_fd < 0)
         return EXIT_FAILED;
-    held = pressed_twice(PIN_USER);
+    held = argc == 4 ? 1 : pressed_twice(PIN_USER);
     if (held <= 0)
         return held ? EXIT_FAILED : EXIT_NOTHING;
 

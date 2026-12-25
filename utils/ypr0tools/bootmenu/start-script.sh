@@ -24,12 +24,13 @@ run() {
     return 1
 }
 
-echo "=== start" > $L
-
-rm -f $C
-if [ -f boot/bootmenu ]; then
+# menu <file> [now]: sets choice
+menu() {
+    choice=
+    rm -f $C
+    [ -f boot/bootmenu ] || return
     chmod +x boot/bootmenu
-    boot/bootmenu boot/menu.txt $C >> $L 2>&1 &
+    boot/bootmenu boot/$1 $C $2 >> $L 2>&1 &
     M=$!
     # stops a menu that hangs
     ( sleep 120; kill -9 $M ) > /dev/null 2>&1 &
@@ -39,7 +40,52 @@ if [ -f boot/bootmenu ]; then
     kill $W 2>/dev/null
     [ $R = 10 ] && [ -f $C ] && read choice < $C
     now "menu code $R choice $choice"
+}
+
+# Starts a file in /tmp, because the storage goes away while it runs. No
+# output to $L: a file that is open for writing blocks the read-only step.
+from_tmp() {
+    P=$1
+    shift
+    [ -f boot/$P ] && cp boot/$P /tmp/$P && chmod +x /tmp/$P || return 1
+    sync
+    /tmp/$P "$@"
+    R=$?
+    # 20: the storage doesn't answer any more, so nothing can be started
+    [ $R = 20 ] && exit 1
+    now "$P $* ended with code $R"
+    rm -f /tmp/$P
+}
+
+echo "=== start" > $L
+
+# The last start was a native image: save its log from RAM before anything
+# else uses that memory. Doesn't start the image again. The mark goes away
+# first, so that this can hang or crash only once.
+if [ -f /mnt/media0/native-pending ]; then
+    cp /mnt/media0/native-pending /tmp/native-pending
+    rm -f /mnt/media0/native-pending
+    sync
+    if [ -f boot/nativelog ]; then
+        chmod +x boot/nativelog
+        boot/nativelog /mnt/media0/native-log.txt /tmp/native-pending >> $L 2>&1 &
+        M=$!
+        ( sleep 15; kill -9 $M ) > /dev/null 2>&1 &
+        W=$!
+        wait $M
+        R=$?
+        kill $W 2>/dev/null
+        now "nativelog code $R"
+    fi
 fi
+
+menu menu.txt
+# two entries open a second menu
+case "$choice" in
+sleep|native)
+    menu $choice.txt now
+    ;;
+esac
 
 case "$choice" in
 poweroff)
@@ -48,15 +94,41 @@ poweroff)
     exit 0
     ;;
 sleeptest)
-    if [ -f boot/sleeptest ] && cp boot/sleeptest /tmp/sleeptest; then
-        chmod +x /tmp/sleeptest
+    from_tmp sleeptest /mnt/media0/sleep-test.txt standby
+    ;;
+sleepfix-*)
+    # the kernel module that keeps one more clock on during the sleep
+    if insmod boot/sleepfix.ko >> $L 2>&1; then
+        now "sleepfix is loaded"
+        from_tmp sleeptest /mnt/media0/sleep-test.txt ${choice#sleepfix-}
+        rmmod sleepfix >> $L 2>&1
+    fi
+    ;;
+sleep-mem)
+    from_tmp sleeptest /mnt/media0/sleep-test.txt mem
+    ;;
+native-[0-5])
+    # Checksums of the card, to compare with those of stage 3
+    if [ $choice = native-3 ] && [ -f boot/crc-linux ]; then
+        chmod +x boot/crc-linux
         sync
-        /tmp/sleeptest /mnt/media0/sleep-test.txt
-        R=$?
-        # 20: the storage doesn't answer any more, so nothing can be started
-        [ $R = 20 ] && exit 1
-        now "sleep test ended with code $R"
-        rm -f /tmp/sleeptest
+        boot/crc-linux > /mnt/media0/native-card.txt 2>&1
+    fi
+    # Only comes back if nothing was started; then Rockbox starts below
+    from_tmp nativeboot /mnt/media0/native-boot.txt boot/r0native.ko \
+        boot/ypr0n-test.r0n ${choice#native-}
+    ;;
+native-6)
+    from_tmp nativeboot /mnt/media0/native-boot.txt boot/r0native.ko \
+        boot/ypr0n-rockbox.r0n 6
+    ;;
+report)
+    if [ -f boot/memdump ]; then
+        chmod +x boot/memdump
+        now "hardware report starts"
+        sync
+        boot/memdump /mnt/media0/hardware-report.txt boot/*dumplist*.txt >> $L 2>&1
+        now "hardware report code $?"
     fi
     ;;
 rockbox.[0-9])

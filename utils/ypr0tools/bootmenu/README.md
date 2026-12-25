@@ -1,6 +1,6 @@
 Start menu for the Samsung YP-R0, meant to run from a script just before
-Rockbox: `bootmenu <menu.txt> <choice-file>`. Without the User button held it
-exits at once.
+Rockbox: `bootmenu <menu.txt> <choice-file> [now]`. Without the User button held
+it exits at once, except with `now`, for a second menu.
 
 - `menu.txt`: one `name|action` per line, at most 8, action `[A-Za-z0-9._-]`,
   lines with `#` are comments
