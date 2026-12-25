@@ -1761,8 +1761,14 @@ void M_Drawer (void)
    for (i=0;i<max;i++)
    {
       if (currentMenu->menuitems[i].name[0])
-         V_DrawNamePatch(x,y,0,currentMenu->menuitems[i].name,
-                         CR_DEFAULT, VPT_STRETCH);
+      {
+         /* some Ultimate Doom releases have episode 4 but not its menu title */
+         if (W_CheckNumForName(currentMenu->menuitems[i].name) == -1)
+            M_WriteText(x, y+4, i == 3 ? "THY FLESH CONSUMED" : "?");
+         else
+            V_DrawNamePatch(x,y,0,currentMenu->menuitems[i].name,
+                            CR_DEFAULT, VPT_STRETCH);
+      }
       y += LINEHEIGHT;
    }
 
