@@ -420,7 +420,8 @@ bool parse_cuesheet(struct cuesheet_file *cue_file, struct cuesheet *cue)
             s = strchr(s,':') + 1;
             cue->tracks[cue->track_count-1].offset += 13 * atoi(s);
 #else
-            cue->tracks[cue->track_count-1].offset = parse_cue_index(s);
+            if (cue->track_count > 0)
+                cue->tracks[cue->track_count-1].offset = parse_cue_index(s);
 #endif
         }
         else if (option != eCS_NOTFOUND)
