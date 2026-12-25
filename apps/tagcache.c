@@ -5450,6 +5450,28 @@ bool tagcache_prepare_shutdown(void)
     return true;
 }
 
+#ifdef HAVE_SUSPEND
+/* The same, but gives up after timeout ticks: the caller itself can be in the
+ * middle of a search, and would wait for its own lock. */
+bool tagcache_prepare_suspend(int timeout)
+{
+    long end = current_tick + timeout;
+
+    if (tagcache_get_commit_step() > 0)
+        return false;
+
+    tagcache_stop_scan();
+    while (read_lock || write_lock)
+    {
+        if (TIME_AFTER(current_tick, end))
+            return false;
+        sleep(1);
+    }
+
+    return true;
+}
+#endif
+
 void tagcache_shutdown(void)
 {
     /* Flush the command queue. */

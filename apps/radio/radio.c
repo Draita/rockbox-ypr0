@@ -629,7 +629,12 @@ void radio_screen(void)
                 break;
 
             default:
-                default_event_handler(button);
+                if (default_event_handler(button) == SYS_USB_CONNECTED)
+                {
+                    screen_freeze = true; /* was asleep, the radio is off */
+                    done = true;
+                    break;
+                }
                 if (!tuner_get(RADIO_PRESENT))
                 {
                     keep_playing = false;

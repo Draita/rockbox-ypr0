@@ -210,6 +210,10 @@ es9018
 es9218
 #endif
 
+#if defined(HAVE_SUSPEND)
+suspend
+#endif
+
 /* These features are only used by the manual so they won't break binary
  * compatibility
  */

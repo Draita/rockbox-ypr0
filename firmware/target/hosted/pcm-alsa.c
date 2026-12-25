@@ -593,7 +593,10 @@ static void open_hwdev(const char *device, snd_pcm_stream_t mode)
 #endif
     current_alsa_device = device;
 
-    atexit(alsadev_cleanup);
+    static bool registered = false;
+    if (!registered)
+        atexit(alsadev_cleanup);
+    registered = true;
 }
 
 static void sink_dma_init(void)
@@ -787,6 +790,19 @@ struct pcm_sink builtin_pcm_sink = {
         .stop     = sink_dma_stop,
     },
 };
+
+#ifdef HAVE_SUSPEND
+void pcm_alsa_suspend(void)
+{
+    close_hwdev();
+}
+
+void pcm_alsa_resume(void)
+{
+    open_hwdev(playback_dev, SND_PCM_STREAM_PLAYBACK);
+    builtin_pcm_sink.configured_freq = -1U; /* set up again when used */
+}
+#endif
 
 #ifdef HAVE_RECORDING
 void pcm_rec_lock(void)

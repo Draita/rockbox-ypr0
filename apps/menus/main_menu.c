@@ -488,7 +488,38 @@ MENUITEM_FUNCTION(debug_menu_item, 0, ID2P(LANG_DEBUG),
 MENUITEM_FUNCTION(show_legal_item, 0, ID2P(LANG_LEGAL_NOTICES),
                   show_legal, NULL, Icon_NOICON);
 
+#ifdef HAVE_SUSPEND
+/* The power button doesn't do it when it is set to sleep */
+static int power_off_item_callback(int action,
+                                   const struct menu_item_ex *this_item,
+                                   struct gui_synclist *this_list)
+{
+    (void)this_item;
+    (void)this_list;
+    if (action == ACTION_REQUEST_MENUITEM && !global_settings.sleep_on_power)
+        return ACTION_EXIT_MENUITEM;
+    return action;
+}
+
+static int power_off_from_menu(void)
+{
+#if CONFIG_CHARGING && !defined(HAVE_POWEROFF_WHILE_CHARGING)
+    if (charger_inserted())
+        charging_splash();
+    else
+#endif
+        sys_poweroff();
+    return 0;
+}
+
+MENUITEM_FUNCTION(power_off_item, 0, ID2P(LANG_POWER_OFF),
+                  power_off_from_menu, power_off_item_callback, Icon_NOICON);
+#endif /* HAVE_SUSPEND */
+
 MAKE_MENU(info_menu, ID2P(LANG_SYSTEM), 0, Icon_System_menu,
+#ifdef HAVE_SUSPEND
+          &power_off_item,
+#endif
           &show_info_item, &show_credits_item,
           &show_runtime_item, &show_legal_item, &debug_menu_item);
 /*      INFO MENU                  */

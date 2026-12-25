@@ -1109,6 +1109,10 @@ extern unsigned char plugin_end_addr[];
 #define str(x) language_strings[x]
 
 int plugin_load(const char* plugin, const void* parameter);
+#ifdef HAVE_SUSPEND
+bool plugin_is_running(void);
+void plugin_leave(void) NORETURN_ATTR;
+#endif
 
 /* defined by the plugin */
 extern const struct plugin_api *rb;
