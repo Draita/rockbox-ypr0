@@ -33,8 +33,8 @@ void gpio_dir(int port, int pin, bool output);
 /* The headphone output's mute pin, at any time and from any context */
 void gpio_mute(bool mute);
 #if CONFIG_TUNER
-/* Holds the radio chip in reset. At any time and from any context; does nothing
- * before radio_ypr0n_init(). */
+/* Holds the radio chip in reset, at any time and from any context. Only sets
+ * the level: radio_ypr0n_init() makes the pin an output. */
 void gpio_radio_off(void);
 #else
 #define gpio_radio_off() do {} while (0)
