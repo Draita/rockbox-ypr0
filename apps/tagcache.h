@@ -194,6 +194,9 @@ void tagcache_update_numeric(int idx_id, int tag, long data);
 struct tagcache_stat* tagcache_get_stat(void);
 int tagcache_get_commit_step(void);
 bool tagcache_prepare_shutdown(void);
+#ifdef HAVE_SUSPEND
+bool tagcache_prepare_suspend(int timeout);
+#endif
 void tagcache_shutdown(void);
 void tagcache_remove_statefile(void);
 

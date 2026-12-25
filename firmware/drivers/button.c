@@ -311,7 +311,12 @@ static void button_tick(void)
                         {
                             /* Tell the main thread that it's time to
                                power off */
+#ifdef HAVE_SUSPEND
+                            sys_power_button(repeat_count ==
+                                             POWEROFF_COUNT + 1);
+#else
                             sys_poweroff();
+#endif
 
                             /* Safety net for players without hardware
                                poweroff */

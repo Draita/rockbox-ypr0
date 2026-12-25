@@ -17330,3 +17330,122 @@
     ipod6g,ipodnano4g: "Click wheel side"
   </voice>
 </phrase>
+<phrase>
+  id: LANG_SLEEP_INSTEAD_OF_POWEROFF
+  desc: in the system settings: the power button suspends the player
+  user: core
+  <source>
+    *: none
+    suspend: "Sleep Instead of Power Off"
+  </source>
+  <dest>
+    *: none
+    suspend: "Sleep Instead of Power Off"
+  </dest>
+  <voice>
+    *: none
+    suspend: "Sleep Instead of Power Off"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_POWER_OFF
+  desc: in the system menu, when the power button is set to sleep
+  user: core
+  <source>
+    *: none
+    suspend: "Power Off"
+  </source>
+  <dest>
+    *: none
+    suspend: "Power Off"
+  </dest>
+  <voice>
+    *: none
+    suspend: "Power Off"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_GOING_TO_SLEEP
+  desc: shown until the screen goes off
+  user: core
+  <source>
+    *: none
+    suspend: "Going to sleep. Release the button."
+  </source>
+  <dest>
+    *: none
+    suspend: "Going to sleep. Release the button."
+  </dest>
+  <voice>
+    *: none
+    suspend: "Going to sleep"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_SLEEP_FAILED
+  desc: the system did not go to sleep, or woke up at once
+  user: core
+  <source>
+    *: none
+    suspend: "Could not sleep"
+  </source>
+  <dest>
+    *: none
+    suspend: "Could not sleep"
+  </dest>
+  <voice>
+    *: none
+    suspend: "Could not sleep"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_SLEEP_UNPLUG
+  desc: the system can not sleep with a cable connected
+  user: core
+  <source>
+    *: none
+    suspend: "Unplug the cable to sleep"
+  </source>
+  <dest>
+    *: none
+    suspend: "Unplug the cable to sleep"
+  </dest>
+  <voice>
+    *: none
+    suspend: "Unplug the cable to sleep"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_SLEEP_CARD_BUSY
+  desc: the memory card can not be unmounted
+  user: core
+  <source>
+    *: none
+    suspend: "Could not sleep: memory card in use"
+  </source>
+  <dest>
+    *: none
+    suspend: "Could not sleep: memory card in use"
+  </dest>
+  <voice>
+    *: none
+    suspend: "Could not sleep: memory card in use"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_SLEEP_READ_ONLY
+  desc: after a sleep, the internal storage can not be written
+  user: core
+  <source>
+    *: none
+    suspend: "Storage is read-only. Restart the player."
+  </source>
+  <dest>
+    *: none
+    suspend: "Storage is read-only. Restart the player."
+  </dest>
+  <voice>
+    *: none
+    suspend: "Storage is read-only. Restart the player."
+  </voice>
+</phrase>

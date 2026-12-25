@@ -20,6 +20,9 @@
 #define DIRFUNCTIONS_DEFINED
 #define FILEFUNCTIONS_DEFINED
 #include "plugin.h"
+#ifdef HAVE_SUSPEND
+#include <setjmp.h>
+#endif
 #include "open_plugin.h"
 #include <ctype.h>
 #include <string.h>
@@ -945,6 +948,36 @@ static void plugin_release_pages(void)
 #endif
 }
 
+#ifdef HAVE_SUSPEND
+static bool plugin_running = false;
+static jmp_buf plugin_exit_env;
+
+bool plugin_is_running(void)
+{
+    return plugin_running;
+}
+
+/* Back to plugin_load(), for a plugin that has cleaned up. It can't always do
+ * this itself: on hosted targets _exit() in a plugin ends Rockbox, because the
+ * one of the C library comes first. */
+void plugin_leave(void)
+{
+    longjmp(plugin_exit_env, 1);
+}
+
+static int NO_INLINE plugin_run(struct plugin_header *hdr,
+                                const void *parameter)
+{
+    int rc = PLUGIN_USB_CONNECTED;
+
+    plugin_running = true;
+    if (setjmp(plugin_exit_env) == 0)
+        rc = hdr->entry_point(parameter);
+    plugin_running = false;
+    return rc;
+}
+#endif
+
 int plugin_load(const char* plugin, const void* parameter)
 {
     struct plugin_header *p_hdr;
@@ -1081,7 +1114,11 @@ int plugin_load(const char* plugin, const void* parameter)
 
     plugin_check_open_close__enter();
 
+#ifdef HAVE_SUSPEND
+    int rc = plugin_run(p_hdr, parameter); /* run the loaded plugin */
+#else
     int rc = p_hdr->entry_point(parameter); /* run the loaded plugin */
+#endif
 
     /* unlock the tree and restore the dirfilter pointer */
     tree_unlock_cache(tc);
@@ -1159,10 +1196,26 @@ int plugin_load(const char* plugin, const void* parameter)
     if (rc == PLUGIN_ERROR)
         splash(HZ*2, ID2P(LANG_PLUGIN_ERROR));
 
+#ifdef HAVE_SUSPEND
+    /* The plugin was only asked to quit, now its files are closed */
+    bool slept = sys_suspend_pending() &&
+                 default_event_handler(SYS_POWEROFF) == SYS_USB_CONNECTED;
+    if (slept)
+        rc = PLUGIN_USB_CONNECTED;
+#endif
+
     if (resume_plugin && rc != PLUGIN_GOTO_PLUGIN && !pfn_tsr_exit)
     {
             /*plugin = resume_plugin;*/
             /*parameter = rockbox_api.plugin_tsr;*/
+#ifdef HAVE_SUSPEND
+            if (slept)
+            {
+                /* the screens that led here still have to end */
+                plugin_load(resume_plugin, rockbox_api.plugin_tsr);
+                return rc;
+            }
+#endif
             return plugin_load(resume_plugin, rockbox_api.plugin_tsr);
     }
     return rc;

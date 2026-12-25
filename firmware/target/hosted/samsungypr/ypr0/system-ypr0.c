@@ -188,6 +188,53 @@ static int mount_sd(void)
 
 static int sd_thread_stack[DEFAULT_STACK_SIZE];
 
+#ifdef HAVE_SUSPEND
+/* The kernel removes the card for a sleep and looks for it again afterwards */
+#define RESUME_ATTEMPTS 120 /* 12 s */
+#define LATE_ATTEMPTS   24  /* after that one every 5 s, for 2 minutes */
+static bool sd_suspended, sd_resuming, sd_was_mounted;
+
+/* Unmount the card and leave it alone until sd_resume(). Returns false, with
+ * the card still mounted, if a file on it stays open. */
+bool sd_suspend(void)
+{
+    int attempts = 20;
+
+    sd_suspended = true;
+    while (unmount_sd())
+    {
+        if (errno != EBUSY)
+        {
+            sd_was_mounted = false;
+            return true;
+        }
+        if (--attempts == 0)
+        {
+            sd_suspended = false;
+            return false;
+        }
+        sleep(HZ/10);
+    }
+    sd_was_mounted = true;
+    return true;
+}
+
+/* Let the sd thread mount and announce what is in the slot now */
+void sd_resume(void)
+{
+    if (!sd_suspended)
+        return; /* sd_suspend() failed, it is still mounted */
+    sd_resuming = sd_was_mounted || storage_present(1);
+    sd_suspended = false;
+}
+
+/* The card is there, but not mounted yet */
+bool sd_resume_busy(void)
+{
+    return sd_resuming && storage_present(1);
+}
+#endif /* HAVE_SUSPEND */
+
 enum {
     STATE_POLL,
     STATE_DEBOUNCE,
@@ -199,11 +246,33 @@ static void NORETURN_ATTR sd_thread(void)
     int ret, state = STATE_POLL;
     bool last_present, present;
     int attempts = 0;
+#ifdef HAVE_SUSPEND
+    int late = 0;
+    long next_try = 0;
+#endif
 
     last_present = present = storage_present(1); /* shut up gcc */
 
     while (1)
     {
+#ifdef HAVE_SUSPEND
+        if (sd_suspended)
+        {
+            state = STATE_POLL;
+            late = 0;
+            sleep(HZ/20);
+            continue;
+        }
+        if (sd_resuming && state == STATE_POLL)
+        {
+            /* same as the card being changed */
+            attempts = 0;
+            last_present = present = storage_present(1);
+            queue_broadcast(present ? SYS_HOTSWAP_INSERTED :
+                                      SYS_HOTSWAP_EXTRACTED, 0);
+            state = STATE_MOUNT;
+        }
+#endif
         switch (state)
         {
             case STATE_POLL:
@@ -212,6 +281,20 @@ static void NORETURN_ATTR sd_thread(void)
                 present = storage_present(1);
                 if (last_present != present)
                     state = STATE_DEBOUNCE;
+#ifdef HAVE_SUSPEND
+                if (!present)
+                    late = 0;
+                else if (late > 0 && TIME_AFTER(current_tick, next_try))
+                {
+                    late--;
+                    next_try = current_tick + 5*HZ;
+                    if (mount_sd() == 0)
+                    {
+                        late = 0;
+                        queue_broadcast(SYS_FS_CHANGED, 0);
+                    }
+                }
+#endif
                 break;
 
             case STATE_DEBOUNCE:
@@ -235,6 +318,25 @@ static void NORETURN_ATTR sd_thread(void)
                     ret = mount_sd();
                 else
                     ret = unmount_sd();
+#ifdef HAVE_SUSPEND
+                if (sd_resuming)
+                {
+                    if (!present)
+                        ret = 0; /* was unmounted before the sleep */
+                    else if (ret && attempts < RESUME_ATTEMPTS &&
+                             storage_present(1))
+                    {
+                        attempts++;
+                        break;
+                    }
+                    sd_resuming = false;
+                    if (ret && present)
+                    {
+                        late = LATE_ATTEMPTS;
+                        next_try = current_tick + 5*HZ;
+                    }
+                }
+#endif
                 if (ret == 0)
                 {
                     NOTEF("Successfully %smounted SD card\n", present ? "":"un");

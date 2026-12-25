@@ -24,4 +24,10 @@
 #include "system-hosted.h"
 
 #define NEED_GENERIC_BYTESWAPS
+
+#ifdef HAVE_SUSPEND /* system-ypr0.c */
+bool sd_suspend(void);
+void sd_resume(void);
+bool sd_resume_busy(void);
+#endif
 #endif /* __SYSTEM_TARGET_H__ */

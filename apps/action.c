@@ -1266,6 +1266,15 @@ void action_wait_for_release(void)
     button_clear_pressed();
 }
 
+#ifdef HAVE_SUSPEND
+void action_buttons_released(void)
+{
+    action_last.button = BUTTON_REL;
+    action_last.wait_for_release = false;
+    button_clear_queue();
+}
+#endif
+
 int get_action(int context, int timeout)
 {
     action_cur_t current;

@@ -994,6 +994,9 @@ void settings_apply(bool read_disk)
     storage_spindown(global_settings.disk_spindown);
 #endif
     set_poweroff_timeout(global_settings.poweroff);
+#ifdef HAVE_SUSPEND
+    set_suspend_on_power(global_settings.sleep_on_power);
+#endif
     if (global_settings.sleeptimer_on_startup)
         set_sleeptimer_duration(global_settings.sleeptimer_duration);
     set_keypress_restarts_sleep_timer(

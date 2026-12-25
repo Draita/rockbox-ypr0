@@ -39,4 +39,10 @@ void pcm_alsa_set_capture_device(const char *device);
 unsigned int pcm_alsa_get_rate(void);
 unsigned int pcm_alsa_get_xruns(void);
 
+#ifdef HAVE_SUSPEND
+/* Close and reopen the device around a sleep. Nothing may play meanwhile. */
+void pcm_alsa_suspend(void);
+void pcm_alsa_resume(void);
+#endif
+
 #endif /* __PCM_ALSA_RB_H__ */
