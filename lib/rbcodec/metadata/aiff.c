@@ -102,6 +102,9 @@ bool get_aiff_metadata(int fd, struct mp3entry* id3)
             id3->frequency = get_long_be(&buf[10]);
             id3->frequency >>= (16+14-buf[9]);
 
+            if (id3->frequency == 0)
+                return false;
+
             /* save format infos */
             id3->bitrate = ((buf[6]<<8)|buf[7]) * numChannels * id3->frequency;
             id3->bitrate /= 1000;
