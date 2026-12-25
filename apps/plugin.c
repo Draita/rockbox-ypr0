@@ -75,8 +75,9 @@
 
 #ifdef SAMSUNG_YPR0
 #include <sys/mman.h>
-/* page aligned, for plugin_release_pages() */
-static unsigned char pluginbuf[PLUGIN_BUFFER_SIZE] __attribute__((aligned(4096)));
+/* Reserved on first use: as a static array it would count towards the memory
+ * the kernel must be able to provide before it starts Rockbox at all */
+static unsigned char *pluginbuf;
 #elif (CONFIG_PLATFORM & PLATFORM_HOSTED)
 static unsigned char pluginbuf[PLUGIN_BUFFER_SIZE];
 #endif
@@ -917,11 +918,26 @@ static const struct plugin_api rockbox_api = {
 static int plugin_buffer_handle;
 static size_t plugin_buffer_size;
 
+#ifdef SAMSUNG_YPR0
+static void plugin_reserve_pages(void)
+{
+    if (pluginbuf)
+        return;
+
+    void *p = mmap(NULL, PLUGIN_BUFFER_SIZE, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED)
+        panicf("No memory for plugins");
+    pluginbuf = p;
+}
+#endif
+
 /* Give the memory a plugin used back to the system once it has been closed */
 static void plugin_release_pages(void)
 {
 #ifdef SAMSUNG_YPR0
-    madvise(pluginbuf, sizeof(pluginbuf), MADV_DONTNEED);
+    if (pluginbuf)
+        madvise(pluginbuf, PLUGIN_BUFFER_SIZE, MADV_DONTNEED);
 #endif
 }
 
@@ -1174,6 +1190,10 @@ size_t plugin_reserve_buffer(size_t buffer_size)
 void* plugin_get_buffer(size_t *buffer_size)
 {
     int buffer_pos;
+
+#ifdef SAMSUNG_YPR0
+    plugin_reserve_pages();
+#endif
 
     if (current_plugin_handle)
     {
