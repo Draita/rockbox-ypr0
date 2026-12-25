@@ -78,6 +78,7 @@
 /* Reserved on first use: as a static array it would count towards the memory
  * the kernel must be able to provide before it starts Rockbox at all */
 static unsigned char *pluginbuf;
+static bool plugin_used_buffer;
 #elif (CONFIG_PLATFORM & PLATFORM_HOSTED)
 static unsigned char pluginbuf[PLUGIN_BUFFER_SIZE];
 #endif
@@ -932,12 +933,15 @@ static void plugin_reserve_pages(void)
 }
 #endif
 
-/* Give the memory a plugin used back to the system once it has been closed */
+/* Give the memory a plugin used back to the system once it has been closed.
+ * Leave it alone if the plugin didn't ask for the buffer: it can belong to the
+ * core then, e.g. to the playlist viewer that opened view_text */
 static void plugin_release_pages(void)
 {
 #ifdef SAMSUNG_YPR0
-    if (pluginbuf)
+    if (plugin_used_buffer)
         madvise(pluginbuf, PLUGIN_BUFFER_SIZE, MADV_DONTNEED);
+    plugin_used_buffer = false;
 #endif
 }
 
@@ -1193,6 +1197,8 @@ void* plugin_get_buffer(size_t *buffer_size)
 
 #ifdef SAMSUNG_YPR0
     plugin_reserve_pages();
+    if (current_plugin_handle)
+        plugin_used_buffer = true;
 #endif
 
     if (current_plugin_handle)

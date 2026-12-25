@@ -30,7 +30,7 @@
  * off look at the pins only every 4th tick (40 ms) to save power. */
 #define SCREEN_OFF_DIVIDER  4
 
-static int last_key = BUTTON_NONE;
+static int last_key = -1; /* not read yet */
 static bool last_headphones, skip_poll;
 static unsigned int poll_count;
 

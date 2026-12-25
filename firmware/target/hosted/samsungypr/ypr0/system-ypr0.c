@@ -23,6 +23,9 @@
 #include <unistd.h>
 #include <sys/mount.h>
 #include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <ucontext.h>
 
 #include "system.h"
 #include "kernel.h"
@@ -37,6 +40,7 @@
 #include "gpio-ypr.h"
 #include "ascodec.h"
 #include "backlight.h"
+#include "backlight-target.h"
 #include "rbunicode.h"
 #include "logdiskf.h"
 
@@ -48,11 +52,35 @@ void power_off(void)
     exit(EXIT_SUCCESS);
 }
 
+/* Report a crash to whoever started Rockbox */
+static void crash_handler(int sig, siginfo_t *info, void *context)
+{
+    struct sigcontext *uc = &((ucontext_t *)context)->uc_mcontext;
+    char buf[100];
+    int len = snprintf(buf, sizeof(buf),
+                       "CRASH: signal %d address %p pc %08lx lr %08lx\n", sig,
+                       info->si_addr, uc->arm_pc, uc->arm_lr);
+
+    if (write(STDERR_FILENO, buf, len) < 0)
+        len = 0;
+    _exit(128 + sig);
+}
+
 uintptr_t *stackbegin;
 uintptr_t *stackend;
 void system_init(void)
 {
+    static const int signals[] = { SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV };
+    struct sigaction sa;
+    unsigned int i;
     int *s;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_flags = SA_SIGINFO;
+    sa.sa_sigaction = crash_handler;
+    for (i = 0; i < ARRAYLEN(signals); i++)
+        sigaction(signals[i], &sa, NULL);
+
     /* fake stack, OS manages size (and growth) */
     stackbegin = stackend = (uintptr_t*)&s;
     /* Here begins our platform specific initilization for various things */
@@ -68,7 +96,13 @@ void system_reboot(void)
 
 void system_exception_wait(void)
 {
-    system_reboot();
+    /* Leave the message on the screen for a while. The exit code tells the
+     * script that started Rockbox that this was no normal shutdown */
+    backlight_hw_on();
+    usleep(5*1000*1000);
+    ascodec_close();
+    gpio_close();
+    _exit(EXIT_FAILURE);
 }
 
 #ifdef HAVE_MULTIDRIVE

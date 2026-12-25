@@ -94,6 +94,10 @@ void panicf( const char *fmt, ...)
     vsnprintf( panic_buf, sizeof(panic_buf), fmt, ap );
     va_end( ap );
 
+#ifdef SAMSUNG_YPR0
+    fprintf(stderr, "PANIC: %s\n", panic_buf);
+#endif
+
     lcd_set_viewport(NULL);
 
     int y = 1;

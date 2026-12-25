@@ -308,6 +308,12 @@ static int copy_move_file(struct file_op_params *src, const char *dst_path,
         return FORC_NO_BUFFER_AVAIL;
     }
 
+#ifdef SAMSUNG_YPR0
+    /* The buffer is 16 MB here. A read or write call stops all threads, and
+       with them the music and the cancel button, until it is done */
+    buffersize = MIN(buffersize, 64*1024);
+#endif
+
     buffersize &= ~0x1ff;  /* Round buffer size to multiple of sector size */
 
     int src_fd = open(src->path, O_RDONLY);

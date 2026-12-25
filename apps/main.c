@@ -172,6 +172,8 @@ static void boot_mark(const char *name)
     clock_gettime(CLOCK_MONOTONIC, &ts); /* counts from the start of Linux */
     boot_marks[boot_mark_count].name = name;
     boot_marks[boot_mark_count++].ms = ts.tv_sec*1000 + ts.tv_nsec/1000000;
+    /* shows how far a failed start came */
+    fprintf(stderr, "started: %s\n", name);
 }
 
 static void boot_log_write(void)
