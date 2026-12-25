@@ -346,6 +346,15 @@ enum codec_status codec_run(void)
     if ((format.chunksize / format.blockalign) * format.samplesperblock * format.channels
            > PCM_SAMPLE_SIZE)
         format.chunksize = (PCM_SAMPLE_SIZE / format.blockalign) * format.blockalign;
+    /* An ADPCM byte holds several samples, so a block can decode to more than
+     * the buffer holds, whatever samplesperblock says */
+    if (format.bitspersample < 8 &&
+        (uint64_t)format.chunksize * 8 / MAX(format.bitspersample, 1)
+            > PCM_SAMPLE_SIZE)
+    {
+        DEBUGF("CODEC_ERROR: ADPCM block too large\n");
+        return CODEC_ERROR;
+    }
     if (format.chunksize == 0)
     {
         DEBUGF("CODEC_ERROR: chunksize is 0\n");
