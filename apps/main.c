@@ -393,7 +393,18 @@ static void init_tagcache(void)
     long talked_tick = 0;
 #endif
     tagcache_init();
+#ifdef HAVE_GUARDED_WRITES
+    /* Looking for files can take long as well */
+    clear = tagcache_splash_build(false, false, false);
+    if (tagcache_gave_up())
+    {
+        splash(HZ*5, "Building the music database was cut off twice. "
+                     "To try again: Settings, General Settings, Database");
+        clear = true;
+    }
+#else
     clear = tagcache_splash_build(true, false, false);
+#endif
     tagtree_init();
 
     if (clear)
@@ -558,6 +569,9 @@ static void init(void)
     system_init();
     core_allocator_init();
     kernel_init();
+#ifdef SAMSUNG_YPR0N
+    wdt_set_main();
+#endif
 
 #if defined(HAVE_BOOTDATA) && !defined(BOOTLOADER)
     verify_boot_data();

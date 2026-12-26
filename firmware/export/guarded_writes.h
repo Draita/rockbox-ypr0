@@ -100,6 +100,8 @@ bool sd_write_possible(void);
 
 void sdguard_progress(void);    /* called now and then by sdguard_start() */
 void sdguard_stopped(void);     /* called once when writing stops */
+/* The database is being built, and got further in the last minute */
+bool tagcache_gets_on(void);
 
 #endif /* HAVE_GUARDED_WRITES */
 #endif /* GUARDED_WRITES_H */

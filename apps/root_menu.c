@@ -189,6 +189,14 @@ static int browser(void* param)
                     /* Allow user to exit */
                     if (action_userabort(HZ/2))
                         break;
+#ifdef HAVE_GUARDED_WRITES
+                    /* One that was left alone, don't offer to start another */
+                    if (tagcache_is_modifying())
+                    {
+                        tagcache_splash_build(false, true, false);
+                        continue;
+                    }
+#endif
 
                     /* Maybe just needs to reboot due to delayed commit */
                     if (stat->commit_delayed)

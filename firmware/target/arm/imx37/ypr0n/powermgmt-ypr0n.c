@@ -213,8 +213,11 @@ static void no_press_tick(void)
             return;
         }
     }
-    /* Music can go on by itself after a start */
+    /* Music can go on by itself after a start, and so can the database */
     if (audio_status() == AUDIO_STATUS_PLAY ||
+#ifdef HAVE_GUARDED_WRITES
+        tagcache_gets_on() ||
+#endif
         (get_radio_status() & FMRADIO_PLAYING))
     {
 #ifdef HAVE_GUARDED_WRITES

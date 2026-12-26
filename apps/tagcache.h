@@ -216,6 +216,9 @@ bool tagcache_is_usable(void);
 bool tagcache_is_modifying(void);
 void tagcache_start_scan(void);
 void tagcache_stop_scan(void);
+/* Two builds in a row were cut off, and it doesn't start another by itself.
+ * True only at the first start after that. */
+bool tagcache_gave_up(void);
 /* If not, a database that is there can still be used */
 bool tagcache_can_build(void);
 bool tagcache_update(void);

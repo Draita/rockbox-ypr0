@@ -962,8 +962,14 @@ static void tagtree_buffer_event(unsigned short id, void *ev_data)
 
     logf("be:%s", id3->path);
 
+#ifdef HAVE_GUARDED_WRITES
+    /* A build in the background can take long, and may never have ended */
+    if (!tagcache_is_usable())
+        return;
+#else
     while (!tagcache_is_usable())
         yield();
+#endif
 
     if (!tagcache_find_index(&tcs, id3->path))
     {

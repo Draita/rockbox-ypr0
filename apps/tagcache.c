@@ -150,6 +150,9 @@
 /* Temporary database containing new tags to be committed to the main db. */
 #define TAGCACHE_FILE_TEMP       "database_tmp.tcd"
 
+/* Builds that were started and haven't ended */
+#define TAGCACHE_FILE_TRIES      "database_tries.tcd"
+
 /* The main database master index and numeric data. */
 #define TAGCACHE_FILE_MASTER     "database_idx.tcd"
 
@@ -282,6 +285,9 @@ enum tagcache_queue {
     CMD_UPDATE_MASTER_HEADER,
     CMD_UPDATE_NUMERIC,
 };
+
+/* Data of Q_UPDATE and Q_REBUILD: nobody asked for it */
+#define Q_AUTOMATIC 1
 
 struct tagcache_command_entry {
     int32_t command;
@@ -765,12 +771,35 @@ static bool update_master_header(void)
 
 #if !defined(PLUGIN)
 #ifndef __PCTOOL__
+#ifdef HAVE_GUARDED_WRITES
+static long got_on;     /* when it last got further, for tagcache_gets_on() */
+
+static void note_progress(void)
+{
+    static int entries, step;
+    static long since;
+
+    if (entries != processed_dir_count || step != tc_stat.commit_step)
+    {
+        entries = processed_dir_count;
+        step = tc_stat.commit_step;
+        since = current_tick;
+    }
+    /* No step takes a quarter of an hour, so then it goes round in circles */
+    if (TIME_BEFORE(current_tick, since + HZ*60*15))
+        got_on = current_tick;
+}
+#endif
+
 static bool do_timed_yield(void)
 {
     /* Sorting can lock up for quite a while, so yield occasionally */
     static long wakeup_tick = 0;
     if (TIME_AFTER(current_tick, wakeup_tick))
     {
+#ifdef HAVE_GUARDED_WRITES
+        note_progress();
+#endif
         yield();
         wakeup_tick = current_tick + (HZ/25);
         return true;
@@ -793,7 +822,14 @@ static void allocate_tempbuf(void)
 #else /* !__PCTOOL__ */
     /* Need to pass dummy ops to prevent the buffer being moved
      * out from under us, since we yield during the tagcache commit. */
+#ifdef HAVE_GUARDED_WRITES
+    /* Not all there is: a commit can take minutes on a slow card, in the
+     * background, and playback stops without memory or panics at its start */
+    size = 8*1024*1024;
+    tempbuf_handle = core_alloc_ex(size, &buflib_ops_locked);
+#else
     tempbuf_handle = core_alloc_maximum(&size, &buflib_ops_locked);
+#endif
     if (tempbuf_handle > 0)
     {
         tempbuf = core_get_data(tempbuf_handle);
@@ -5009,6 +5045,9 @@ static bool check_dir(const char *dirname, int add_files)
                     sizeof (curpath) - len);
 
         processed_dir_count++;
+#ifdef HAVE_GUARDED_WRITES
+        note_progress();
+#endif
         if (info.attribute & ATTR_DIRECTORY)
         {
 #ifndef SIMULATOR
@@ -5264,6 +5303,9 @@ void tagcache_build(void)
     /* If it ended early everybody would wait for it forever */
     if (tagcache_is_modifying())
         tagcache_commit_finalize();
+    /* It ended well, or because somebody wanted that */
+    if (tagcache_is_usable() || check_event_queue())
+        remove_db_file(TAGCACHE_FILE_TRIES);
 #endif
 }
 #endif /* __PCTOOL__ */
@@ -5324,6 +5366,46 @@ bool tagcache_can_build(void)
 #endif
 }
 
+#ifdef HAVE_GUARDED_WRITES
+/* This file has a byte for each build that was started and hasn't ended. Two
+ * are enough: a build that hangs would otherwise do so at every start. */
+#define MAX_TRIES 2
+static bool gave_up;
+
+static int NO_INLINE count_tries(void)
+{
+    int fd = open_db_fd(TAGCACHE_FILE_TRIES, O_RDONLY);
+    if (fd < 0)
+        return 0;
+
+    int count = ffilesize(fd);
+    close(fd);
+    return count;
+}
+
+static void NO_INLINE add_try(bool by_user)
+{
+    int fd = open_db_fd(TAGCACHE_FILE_TRIES, O_WRONLY | O_CREAT |
+                                             (by_user ? O_TRUNC : O_APPEND));
+    if (fd >= 0)
+    {
+        write(fd, "", 1);
+        close(fd);
+    }
+}
+
+bool tagcache_gave_up(void)
+{
+    return gave_up;
+}
+
+bool tagcache_gets_on(void)
+{
+    return tagcache_is_modifying() &&
+           TIME_BEFORE(current_tick, got_on + HZ*60);
+}
+#endif
+
 /*
  * db_file_exists is noinline to minimize stack usage
  */
@@ -5345,9 +5427,21 @@ static void tagcache_thread(void)
 #ifdef HAVE_GUARDED_WRITES
     /* An interrupted commit can't be finished, that would add everything to
      * files which have a part of it already */
-    if (tagcache_can_build() && db_file_exists(TAGCACHE_FILE_MASTER) &&
-        !check_all_headers())
-        queue_post(&tagcache_queue, Q_REBUILD, 0);
+    bool broken = tagcache_can_build() && db_file_exists(TAGCACHE_FILE_MASTER) &&
+                  !check_all_headers();
+    bool rebuild = false;
+    if ((broken || db_file_exists(TAGCACHE_FILE_TEMP)) &&
+        count_tries() >= MAX_TRIES)
+    {
+        gave_up = count_tries() == MAX_TRIES;
+        if (gave_up)
+            add_try(false);     /* say it only once */
+    }
+    else if (broken)
+    {
+        rebuild = true;
+        queue_post(&tagcache_queue, Q_REBUILD, Q_AUTOMATIC);
+    }
     else
 #endif
     /* If the previous cache build/update was interrupted, commit
@@ -5364,11 +5458,16 @@ static void tagcache_thread(void)
 #endif
         {
             allocate_tempbuf();
+#ifdef HAVE_GUARDED_WRITES
+            add_try(false);
+            if (commit())
+                remove_db_file(TAGCACHE_FILE_TRIES);
+            free_tempbuf();
+            /* there may be more files than it had got to */
+            queue_post(&tagcache_queue, Q_UPDATE, Q_AUTOMATIC);
+#else
             commit();
             free_tempbuf();
-#ifdef HAVE_GUARDED_WRITES
-            /* there may be more files than it had got to */
-            queue_post(&tagcache_queue, Q_UPDATE, 0);
 #endif
         }
     }
@@ -5388,7 +5487,11 @@ static void tagcache_thread(void)
     cpu_boost(false);
 
     /* Startup waits for this in tagcache_splash_build(), so don't sleep here */
-    if (tc_stat.ready_state < TC_READYSTATE_READY)
+    if (tc_stat.ready_state < TC_READYSTATE_READY
+#ifdef HAVE_GUARDED_WRITES
+        && !rebuild     /* or startup would go on just before that begins */
+#endif
+        )
     {
         /* Updates ready_state internally to either READY or ERR */
         tagcache_commit_finalize();
@@ -5424,6 +5527,9 @@ static void tagcache_thread(void)
 #ifdef HAVE_TC_RAMCACHE
                 free_ramcache();
 #endif
+#ifdef HAVE_GUARDED_WRITES
+                add_try(ev.data != Q_AUTOMATIC);
+#endif
                 if (ev.id == Q_REBUILD)
                 {
                     tc_stat.ready_state = TC_READYSTATE_BUILDING;
@@ -5451,8 +5557,15 @@ static void tagcache_thread(void)
                 if (check_done || (tc_stat.ready_state < TC_READYSTATE_READY))
                     break ;
 
-                if (global_settings.tagcache_autoupdate && tagcache_can_build())
+                if (global_settings.tagcache_autoupdate && tagcache_can_build()
+#ifdef HAVE_GUARDED_WRITES
+                    && count_tries() < MAX_TRIES
+#endif
+                    )
                 {
+#ifdef HAVE_GUARDED_WRITES
+                    add_try(false);
+#endif
 #ifdef HAVE_TC_RAMCACHE
                     free_ramcache();
 #endif /* HAVE_RC_RAMCACHE */
@@ -5699,8 +5812,33 @@ bool tagcache_splash_build(bool commit_only, bool run_once, bool voice)
               tc_stat.ready_state == TC_READYSTATE_VERIFYING);
     }
     logf("tc_stat.ready_state: %d", tc_stat.ready_state);
+#ifdef HAVE_GUARDED_WRITES
+    bool leave = false, before = true;
+#endif
     while (tagcache_is_modifying())
     {
+#ifdef HAVE_GUARDED_WRITES
+        /* This can take much longer than the watchdog does */
+        if (tagcache_gets_on())
+            wdt_feed();
+        /* Any button pressed from now on: it goes on in the background */
+        while (!run_once && !leave && !button_queue_empty())
+        {
+            int button = button_get(false);
+            if (button & SYS_EVENT)
+            {
+                /* not for here, and at the start nobody can handle it yet */
+                button_queue_post(button, button_get_data());
+                leave = true;
+            }
+            else if (!before && button != BUTTON_NONE &&
+                     !(button & (BUTTON_REL | BUTTON_REPEAT)))
+                leave = true;
+        }
+        before = false;
+        if (leave)
+            break;
+#endif
         stat = tagcache_get_stat();
         /* Display building progress */
         if(voice && global_settings.talk_menu &&

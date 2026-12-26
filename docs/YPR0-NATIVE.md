@@ -36,7 +36,9 @@ brings back the normal system.
    test program, and a build with `-DYPR0N_SD_READONLY` has none at all. See
    "Writing to the card".
 5. The hardware watchdog (WDOG1, 0xC3F98000) is armed by the loader and fed
-   only by the main loop. A hang resets the player.
+   only by the main loop. A hang resets the player. Reading from the card in
+   the main thread feeds it too, for at most 15 minutes, and so does waiting
+   for a database that gets further.
 6. Start only without external power and with at least 40% battery.
 7. Audio starts muted and at a low volume.
 8. Every wait loop has a time limit.
@@ -56,7 +58,8 @@ wipes it after half a minute, when it goes to sleep or when somebody asks for a
 restart or for power off.
 
 The buttons may not work after a cold start. So Rockbox switches off after a
-minute without sound if no button has been pressed since the start.
+minute without sound if no button has been pressed since the start, but not while
+the database is being built.
 
 ## Start from the menu
 The start menu (`YPR0N_MENU`, at 0x41000000) calls `native_start()`. That reads
@@ -384,6 +387,9 @@ The database is built and saved like the rest. A power cut while files are
 looked for costs nothing, the next start goes on. One while they are added to it
 (`dirty` in `database_idx.tcd`) leaves half changed files: the next start builds
 it again, also without being asked. Ratings and play counts in it are then gone.
+After two builds that were cut off (`database_tries.tcd` has a byte for each) it
+says so once and leaves it to the user. A press leaves the screen that counts the
+files, also at the start. The build then goes on in the background.
 
 ## Compared with Rockbox under Linux
 The codecs, menus, keys and settings are the same (`settings_list.c` of both
