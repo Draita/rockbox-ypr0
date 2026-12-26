@@ -45,16 +45,29 @@ void show_page(const char *title, const char *text)
     send(0, LCD_HEIGHT);
 }
 
-/* The first line of a reason, at most COLUMNS characters */
+/* One short line of our own for a reason; the full text is on What went wrong */
+static const char *short_reason(const char *text)
+{
+    static const struct { const char *in, *out; } known[] = {
+        { "damaged", "Rockbox is damaged" },
+        { "Not on the SD card", "Rockbox is missing" },
+        { "No SD card", "No SD card" },
+        { "The SD card can't", "Card can't be read" },
+        { "Middle button held", "Middle button held" },
+        { "Last start failed", "Last start failed" },
+        { "Started from Linux", "Started from Linux" },
+    };
+
+    for (unsigned int i = 0; i < ARRAYLEN(known); i++)
+        for (const char *t = text; *t; t++)
+            if (!strncmp(t, known[i].in, strlen(known[i].in)))
+                return known[i].out;
+    return "Start failed";
+}
+
 void draw_why(int y, const char *text)
 {
-    char line[COLUMNS + 1];
-    int n = 0;
-
-    for (; n < COLUMNS && text[n] && text[n] != '\n'; n++)
-        line[n] = text[n];
-    line[n] = 0;
-    con_big(6, y, 2, line);
+    con_big(6, y, 2, short_reason(text));
 }
 
 /* For finding dead buttons: what the pins read now (0 = pressed, Power 1) and
