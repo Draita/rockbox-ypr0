@@ -158,6 +158,15 @@ static void lp_write(const struct lp_regs *regs)
     EMPGC1_ARM = regs->empgc1;
 }
 
+#ifdef BOOTLOADER
+/* Stage 5 only: STOP with VSTBY, exactly the 0x740 of mode 4 in Linux
+ * (0xc0023aac). No voltage is written: the chip lowers its own request when the
+ * clocks have stopped, and takes it back before they start again. */
+static bool lower_voltage;
+#else
+#define lower_voltage false
+#endif
+
 /* mxc_cpu_lp_set (kernel 0xc0023a34) for its modes 0, 2 and 4 */
 static struct lp_regs lp_for_level(enum imx37_sleep_level level,
                                    struct lp_regs regs)
@@ -185,6 +194,8 @@ static struct lp_regs lp_for_level(enum imx37_sleep_level level,
     {
         /* Linux sets VSTBY as well, see lp_read() */
         regs.clpcr |= CLPCR_SBYOS | CLPCR_STBY_COUNT;
+        if (lower_voltage)
+            regs.clpcr |= CLPCR_VSTBY;
     }
 
     return regs;
@@ -924,6 +935,7 @@ static const struct { const char *name, *what; } levels[] =
         "then, a restart is enough.\n" },
 };
 #define OFF_TEST    (SLEEP_STOP + 1)    /* in the menu, behind the levels */
+#define VOLT_TEST   (SLEEP_STOP + 2)
 
 static void show(void)
 {
@@ -1015,12 +1027,13 @@ static const char *test_part(enum imx37_sleep_level level, int part,
 
 static int test_level(enum imx37_sleep_level level)
 {
+    const char *name = lower_voltage ? "5 Stop, low voltage" : levels[level].name;
     struct imx37_sleep_info info[2];
     bool failed = false;
 
     memset(info, 0, sizeof (info));
     con_clear();
-    con_printf("Sleep test %s\n\n%s\n", levels[level].name, levels[level].what);
+    con_printf("Sleep test %s\n\n%s\n", name, levels[level].what);
     con_printf("Part 1: the screen goes dark. Press\nNOTHING. It wakes by itself after\n"
                "about %d seconds.\n\n", CLOCK_SECONDS + 2);
     con_printf("Part 2: dark again. Wait 10 seconds,\nthen TAP Power. Do not hold it.\n\n");
@@ -1079,7 +1092,7 @@ static int test_level(enum imx37_sleep_level level)
         con_printf("Back %d us after the alarm\n", info[0].late_us);
 
     int result = failed ? FAILED : missing ? NOT_PROVEN : PASSED;
-    con_printf("\nRESULT: level %s: %s\n", levels[level].name, words[result]);
+    con_printf("\nRESULT: level %s: %s\n", name, words[result]);
     if (missing)
         con_printf("%s.\n%s", missing, failed ? "" : "Nothing is broken. Try again.\n");
     else if (!failed)
@@ -1124,6 +1137,7 @@ static void test_off(void)
 int stage_sleep(void)
 {
     int result[SLEEP_STOP + 1] = { 0 };
+    int volt_result = NOT_TRIED;
     int selected = SLEEP_STOP;
 
     con_printf("Starting our own screen driver...\n");
@@ -1141,6 +1155,10 @@ int stage_sleep(void)
                        levels[i].name, words[result[i]]);
         con_printf("%c 4 Switch off while asleep\n",
                    selected == OFF_TEST ? '>' : ' ');
+        con_printf("%c 5 Stop, low voltage: %s\n",
+                   selected == VOLT_TEST ? '>' : ' ',
+                   result[SLEEP_STOP] == PASSED ? words[volt_result] :
+                                                  "first 3");
         con_printf("\nUp/Down = choose\nMiddle = read about it and start\n"
                    "Power = end\n");
         show();
@@ -1150,10 +1168,21 @@ int stage_sleep(void)
             break;
         else if (button == BUTTON_UP && selected > SLEEP_DOZE)
             selected--;
-        else if (button == BUTTON_DOWN && selected < OFF_TEST)
+        else if (button == BUTTON_DOWN && selected < VOLT_TEST)
             selected++;
         else if (button == BUTTON_SELECT && selected == OFF_TEST)
             test_off();
+        else if (button == BUTTON_SELECT && selected == VOLT_TEST)
+        {
+            /* Without a good level 3 a failure here would say nothing */
+            if (result[SLEEP_STOP] != PASSED)
+                continue;
+            lower_voltage = true;
+            int rc = test_level(SLEEP_STOP);
+            lower_voltage = false;
+            if (rc != NOT_TRIED)
+                volt_result = rc;
+        }
         else if (button == BUTTON_SELECT)
         {
             int rc = test_level(selected);
@@ -1170,6 +1199,8 @@ int stage_sleep(void)
         passed += result[i] == PASSED;
         others += result[i] == FAILED || result[i] == NOT_PROVEN;
     }
+    con_printf("5 Stop, low voltage: %s\n", words[volt_result]);
+    others += volt_result == FAILED || volt_result == NOT_PROVEN;
     return passed && !others ? 0 : -1;
 }
 #endif /* BOOTLOADER */
