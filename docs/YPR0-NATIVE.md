@@ -409,7 +409,7 @@ says so once and leaves it to the user. A press leaves the screen that counts th
 files, also at the start. The build then goes on in the background.
 
 ## USB
-**Not tried on a player yet.** Off unless built with
+**Not tried on a player yet**, only in an emulator with a simulated PC. Off unless built with
 `make EXTRA_DEFINES=-DYPR0N_USB`. Without that define nothing of it is in the
 image. The card is then a drive for a PC; keyboard, sound, serial and setting the
 clock from the PC are left out.
@@ -442,9 +442,11 @@ around each access to the card. Nothing can be running from a PLL that is off, s
 its going off again takes nothing away; if it is found on it is left alone. The
 card can't be hit: `esdhc_clock_init()` chose PLL2 because PLL3 was off. If the
 PHY isn't on the crystal (CSCMR1 bit 26, as MBoot leaves it), USB stays off.
+So as it is, USB only works if Rockbox was started from Linux, which sets that bit.
 
-`EXTRA_DEFINES=-DYPR0N_USB_PROBE` with a bootloader build gives the first thing to
-run on a player: clocks on, registers +0x000, +0x124 and +0x600 to +0x60C into the
+The first thing to run on a player is a test program (`--type=b`) made with
+`make EXTRA_DEFINES="-DBOOTLOADER -ffunction-sections -fdata-sections -DYPR0N_USB_PROBE"`
+(the first three are in its Makefile already, and this replaces them): clocks on, registers +0x000, +0x124 and +0x600 to +0x60C into the
 log, clocks off. It writes nothing to the USB block. PLL3 is part of it: without it
 CCGR2.CG12 would have no clock, and an access could hang.
 
