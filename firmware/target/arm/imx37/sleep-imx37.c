@@ -648,6 +648,8 @@ static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
     const unsigned int period = watchdog_seconds(level) / 2;
     const unsigned int seconds_before = info->seconds;
     unsigned int idle_rounds = 0, checked = info->seconds, unchecked = 0;
+    unsigned int quick = 0;             /* returns at once, in a row */
+    uint32_t quick_since = 0;
     uint64_t gpt_us = 0, ticks = 0, last = clock ? srtc_ticks() : 0;
     enum imx37_wake wake = 0;
 
@@ -729,6 +731,22 @@ static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
             if (++idle_rounds >= 100)
                 wake = WAKE_UNKNOWN;
         }
+
+        /* A wait that returns at once is no sleep, whatever the alarms say:
+         * 100 such returns in a row, or 2 seconds of them, and this level
+         * gives up. The rest of Rockbox goes on, with a line in the log. */
+        if (!wake && round_us < 1000)
+        {
+            if (quick++ == 0)
+                quick_since = before_wait.gpt;
+            if (quick >= 100 || after_wait.gpt - quick_since >= 2000000)
+            {
+                ramlog_printf("sleep: the wait returned at once %u times in a row, giving up", quick);
+                wake = WAKE_UNKNOWN;
+            }
+        }
+        else
+            quick = 0;
 
         if (!wake && max_seconds && info->seconds >= max_seconds)
             wake = WAKE_TIME;
