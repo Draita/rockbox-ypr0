@@ -124,20 +124,18 @@ int mask = global_settings.bt_selective_softlock_actions_mask;
 /*    TAGCACHE MENU                */
 #ifdef HAVE_TAGCACHE
 
-#ifdef HAVE_READONLY_STORAGE
-/* The database can't be built or updated here: say so, don't ask */
-static void tagcache_rebuild_with_splash(void)
+/* If the database can't be built or updated: say so, don't ask */
+static bool tagcache_check_writable(void)
 {
-#ifdef HAVE_GUARDED_WRITES
-    splash(HZ*3, "Not possible here: copy a database with a PC");
-#else
-    splash(HZ*2, "The card is read-only");
-#endif
+    if (!tagcache_can_build())
+        splash(HZ*2, "The card is read-only");
+    return tagcache_can_build();
 }
-#define tagcache_update_with_splash tagcache_rebuild_with_splash
-#else
+
 static void tagcache_rebuild_with_splash(void)
 {
+    if (!tagcache_check_writable())
+        return;
     static const char *lines[] = {ID2P(LANG_TAGCACHE_FORCE_UPDATE)};
     static const struct text_message message = {lines, 1};
     if (gui_syncyesno_run(&message, NULL, NULL) == YESNO_YES)
@@ -148,6 +146,8 @@ static void tagcache_rebuild_with_splash(void)
 
 static void tagcache_update_with_splash(void)
 {
+    if (!tagcache_check_writable())
+        return;
     static const char *lines[] = {ID2P(LANG_TAGCACHE_UPDATE)};
     static const struct text_message message = {lines, 1};
     if (gui_syncyesno_run(&message, NULL, NULL) == YESNO_YES)
@@ -155,20 +155,18 @@ static void tagcache_update_with_splash(void)
         tagcache_update();
     }
 }
-#endif
 
 static int dirs_to_scan(void)
 {
-    if(plugin_load(VIEWERS_DIR"/db_folder_select.rock", NULL) > PLUGIN_OK)
+    if(plugin_load(VIEWERS_DIR"/db_folder_select.rock", NULL) > PLUGIN_OK &&
+        tagcache_can_build())
     {
-#ifndef HAVE_READONLY_STORAGE
         static const char *lines[] = {ID2P(LANG_TAGCACHE_BUSY),
                                       ID2P(LANG_TAGCACHE_FORCE_UPDATE)};
         static const struct text_message message = {lines, 2};
 
         if (gui_syncyesno_run(&message, NULL, NULL) == YESNO_YES)
             tagcache_rebuild_with_splash();
-#endif
     }
     return 0;
 }
@@ -655,16 +653,14 @@ static int autoresume_callback(int action,
 
     if (action == ACTION_EXIT_MENUITEM  /* on exit */
         && global_settings.autoresume_enable
-        && !tagcache_is_usable())
+        && !tagcache_is_usable() && tagcache_can_build())
     {
-#ifndef HAVE_READONLY_STORAGE
         static const char *lines[] = {ID2P(LANG_TAGCACHE_BUSY),
                                       ID2P(LANG_TAGCACHE_FORCE_UPDATE)};
         static const struct text_message message = {lines, 2};
 
         if (gui_syncyesno_run(&message, NULL, NULL) == YESNO_YES)
             tagcache_rebuild_with_splash();
-#endif
     }
     return action;
 }

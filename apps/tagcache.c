@@ -98,6 +98,7 @@
 #ifndef __PCTOOL__
 #include "lang.h"
 #include "eeprom_settings.h"
+#include "guarded_writes.h"
 #endif
 #define USR_CANCEL false
 #else/*!defined(PLUGIN)*/
@@ -2338,7 +2339,12 @@ static void NO_INLINE add_tagcache(char *path, unsigned long mtime)
         {
             logf("failed to retrieve index entry");
             DB_LOG("error", "failed to retrieve index entry");
+#ifdef HAVE_GUARDED_WRITES
+            /* Half deleted when the power went off, see delete_entry() */
+            idx.tag_seek[tag_mtime] = ~mtime;
+#else
             return ;
+#endif
         }
 
         if ((unsigned long)idx.tag_seek[tag_mtime] == mtime)
@@ -3515,6 +3521,20 @@ static bool commit(void)
     /* Mark DB dirty so it will stay disabled if commit fails. */
     current_tcmh.dirty = true;
     update_master_header();
+#ifdef HAVE_GUARDED_WRITES
+    /* That does nothing while committing, and then a power cut leaves half
+     * changed files which look good. */
+    if ((masterfd = open_master_fd(&tcmh, true)) >= 0)
+    {
+        tcmh.dirty = true;
+        lseek(masterfd, 0, SEEK_SET);
+        write_master_header(masterfd, &tcmh);
+#ifndef PLUGIN  /* has no fsync() */
+        fsync(masterfd);
+#endif
+        close(masterfd);
+    }
+#endif
 
     /* Now create the index files. */
     tc_stat.commit_step = 0;
@@ -4137,7 +4157,11 @@ static bool delete_entry(long idx_id)
     if (myidx.flag & FLAG_DELETED)
     {
         logf("delete_entry(): already deleted!");
+#ifndef HAVE_GUARDED_WRITES
         goto cleanup;
+#endif
+        /* But its name is still there, or nobody would ask: the power went off
+         * halfway. The rest is only written at the end, so do it again. */
     }
 
     myidx.flag |= FLAG_DELETED;
@@ -5098,7 +5122,10 @@ void do_tagcache_build(const char *path[])
     roots_ll[0].path = path[0];
     roots_ll[0].next = NULL;
 
-#if defined(HAVE_MULTIVOLUME) && !defined(SIMULATOR) && !defined(__PCTOOL__) && !defined(APPLICATION)
+/* The YP-R0 has one card. The file browser, playlists and a database from the
+ * build for Linux all have its files as /..., without the volume. */
+#if defined(HAVE_MULTIVOLUME) && !defined(SIMULATOR) && !defined(__PCTOOL__) && !defined(APPLICATION) \
+    && !defined(SAMSUNG_YPR0N)
     extern bool ns_volume_is_visible(int volume); /*rb_namespace.c*/
     /* i is for the path vector, j for the roots_ll array */
     int i = 1, j = 1;
@@ -5233,6 +5260,11 @@ void tagcache_build(void)
     vect[res] = NULL;
 
     do_tagcache_build((const char**)vect);
+#ifdef HAVE_GUARDED_WRITES
+    /* If it ended early everybody would wait for it forever */
+    if (tagcache_is_modifying())
+        tagcache_commit_finalize();
+#endif
 }
 #endif /* __PCTOOL__ */
 
@@ -5281,7 +5313,17 @@ void tagcache_unload_ramcache(void)
 
 #ifndef __PCTOOL__
 
-#ifndef HAVE_READONLY_STORAGE
+bool tagcache_can_build(void)
+{
+#if defined(HAVE_GUARDED_WRITES)
+    return sdguard_on();
+#elif defined(HAVE_READONLY_STORAGE)
+    return false;
+#else
+    return true;
+#endif
+}
+
 /*
  * db_file_exists is noinline to minimize stack usage
  */
@@ -5293,7 +5335,6 @@ static bool NO_INLINE db_file_exists(const char* filename)
 
     return file_exists(buf);
 }
-#endif /* !HAVE_READONLY_STORAGE */
 
 static void tagcache_thread(void)
 {
@@ -5301,10 +5342,17 @@ static void tagcache_thread(void)
     bool check_done = false;
     tc_stat.ready_state = TC_READYSTATE_NOTSTARTED;
     cpu_boost(true);
-#ifndef HAVE_READONLY_STORAGE
+#ifdef HAVE_GUARDED_WRITES
+    /* An interrupted commit can't be finished, that would add everything to
+     * files which have a part of it already */
+    if (tagcache_can_build() && db_file_exists(TAGCACHE_FILE_MASTER) &&
+        !check_all_headers())
+        queue_post(&tagcache_queue, Q_REBUILD, 0);
+    else
+#endif
     /* If the previous cache build/update was interrupted, commit
      * the changes first in foreground. */
-    if (db_file_exists(TAGCACHE_FILE_TEMP))
+    if (tagcache_can_build() && db_file_exists(TAGCACHE_FILE_TEMP))
     {
 #if !(defined(__APPLE__) && (CONFIG_PLATFORM & PLATFORM_SDL))
         static const char *lines[] = {ID2P(LANG_TAGCACHE_BUSY),
@@ -5318,9 +5366,12 @@ static void tagcache_thread(void)
             allocate_tempbuf();
             commit();
             free_tempbuf();
+#ifdef HAVE_GUARDED_WRITES
+            /* there may be more files than it had got to */
+            queue_post(&tagcache_queue, Q_UPDATE, 0);
+#endif
         }
     }
-#endif /* !HAVE_READONLY_STORAGE */
 
 #ifdef HAVE_TC_RAMCACHE
 #ifdef HAVE_EEPROM_SETTINGS
@@ -5400,8 +5451,7 @@ static void tagcache_thread(void)
                 if (check_done || (tc_stat.ready_state < TC_READYSTATE_READY))
                     break ;
 
-#ifndef HAVE_READONLY_STORAGE
-                if (global_settings.tagcache_autoupdate)
+                if (global_settings.tagcache_autoupdate && tagcache_can_build())
                 {
 #ifdef HAVE_TC_RAMCACHE
                     free_ramcache();
@@ -5409,7 +5459,6 @@ static void tagcache_thread(void)
                     check_deleted_file_refs();
                     tagcache_build();
                 }
-#endif
 #ifdef HAVE_TC_RAMCACHE
                 if (global_settings.tagcache_ram)
                 {
@@ -5535,11 +5584,7 @@ void tagcache_start_scan(void)
 
 bool tagcache_update(void)
 {
-#ifdef HAVE_READONLY_STORAGE
-    return false; /* the state would stay at "updating" */
-#endif
-
-    if (tc_stat.ready_state < TC_READYSTATE_READY)
+    if (tc_stat.ready_state < TC_READYSTATE_READY || !tagcache_can_build())
         return false;
 
     /* Ensure splash waits for build to start */
@@ -5551,9 +5596,8 @@ bool tagcache_update(void)
 
 bool tagcache_rebuild(void)
 {
-#ifdef HAVE_READONLY_STORAGE
-    return false; /* the state would stay at "building" */
-#endif
+    if (!tagcache_can_build())
+        return false;
 
     /* Ensure splash waits for build to start */
     tc_stat.ready_state = TC_READYSTATE_NOTSTARTED;

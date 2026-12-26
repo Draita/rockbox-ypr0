@@ -246,6 +246,10 @@ int rbfs_mkdir(const char *path)
 #ifdef HAVE_GUARDED_WRITES
     if (CHECK_WRITABLE_PATH(path) < 0)
     {
+        /* the database asks for the folder it is in, and goes on if that is
+         * there */
+        if (test_stream_exists_internal(path, FF_DIR) > 0)
+            errno = EEXIST;
         file_internal_unlock_WRITER();
         return -1;
     }

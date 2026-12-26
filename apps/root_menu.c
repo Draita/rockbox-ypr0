@@ -174,12 +174,10 @@ static int browser(void* param)
         break;
 #ifdef HAVE_TAGCACHE
         case GO_TO_DBBROWSER:
-#ifdef HAVE_READONLY_STORAGE
-            /* It can't be built here, so don't offer to */
-            if (!tagcache_is_usable())
+            /* If it can't be built don't offer to */
+            if (!tagcache_is_usable() && !tagcache_can_build())
                 splash(HZ*2, ID2P(LANG_TAGCACHE_BUSY));
-#else
-            if (!tagcache_is_usable())
+            else if (!tagcache_is_usable())
             {
                 bool reinit_attempted = false;
 
@@ -218,7 +216,6 @@ static int browser(void* param)
                     }
                 }
             }
-#endif
             if (!tagcache_is_usable())
                 return GO_TO_PREVIOUS;
             if (tagtree_reload_if_pending(tc))

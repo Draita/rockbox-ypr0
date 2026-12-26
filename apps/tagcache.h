@@ -216,6 +216,8 @@ bool tagcache_is_usable(void);
 bool tagcache_is_modifying(void);
 void tagcache_start_scan(void);
 void tagcache_stop_scan(void);
+/* If not, a database that is there can still be used */
+bool tagcache_can_build(void);
 bool tagcache_update(void);
 bool tagcache_rebuild(void);
 int tagcache_get_max_commit_step(void);
