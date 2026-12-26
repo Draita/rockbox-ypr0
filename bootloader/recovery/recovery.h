@@ -92,10 +92,12 @@ void NORETURN_ATTR switch_off(void);
 int menu(void);
 
 #ifdef YPR0N_USB_HW
-/* usb.c: the card for a PC */
+/* usb.c: the card for a PC. Stop before Rockbox or LightROM starts: the
+ * controller writes to memory by itself. */
 enum usb_drive { USB_NO_CABLE, USB_CHARGER, USB_WAITING, USB_CONNECTED, USB_EJECTED };
 void usb_drive_start(void);
 enum usb_drive usb_drive_state(void);
+void usb_drive_stop(void);
 #endif
 
 #endif

@@ -1,6 +1,7 @@
 /* Recovery: the card as a drive for a PC, from the start menu. Only in a build
  * with -DYPR0N_USB (see docs/YPR0-NATIVE.md). The stack and the driver are
- * usb-ypr0n.c and firmware/usbstack. */
+ * usb-ypr0n.c and firmware/usbstack. The controller runs only between
+ * usb_drive_start() and usb_drive_stop(). */
 #include "recovery.h"
 #include "usb.h"
 
@@ -42,6 +43,16 @@ enum usb_drive usb_drive_state(void)
         asked = true;
     }
     return type == TYPE_CHARGER ? USB_CHARGER : USB_WAITING;
+}
+
+void usb_drive_stop(void)
+{
+    if (!inited)
+        return;
+    /* Controller stopped and its DMA off; the gates go back as ccm_gate()
+     * counted them. CSCMR1 bit 26 is not put back, see docs/YPR0-NATIVE.md. */
+    usb_enable(false);
+    ramlog_puts("usb: drive stopped");
 }
 
 #endif /* YPR0N_USB_HW */
