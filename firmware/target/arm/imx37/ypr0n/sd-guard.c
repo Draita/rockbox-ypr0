@@ -80,8 +80,12 @@
 /* Below this the card counts as full */
 #define MIN_FREE_KB     2048
 
-#define FAT_CHUNK       256     /* sectors read at a time, all that one
-                                   command can do */
+/* Sectors read at a time. One command can do 256, but see sound_start() */
+#ifdef YPR0N_FAST_START
+#define FAT_CHUNK       256
+#else
+#define FAT_CHUNK       64
+#endif
 #define CHAIN_CHUNK     8
 
 #define ATTR_DIR        0x10
@@ -1050,7 +1054,7 @@ static const char * check_folder(uint32_t c, int *twins, uint32_t *sector,
 
         /* Ours are read to the end, others mostly end soon: 4 sectors, then as
          * much again as there was */
-        uint32_t n = ours ? g.l.cluster_sectors : MIN(g.l.cluster_sectors, 4);
+        uint32_t n = MIN(g.l.cluster_sectors, ours ? FAT_CHUNK : 4);
         for (uint32_t s = 0; s < g.l.cluster_sectors; s += n, n = s)
         {
             if (end && !ours)
