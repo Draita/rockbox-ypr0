@@ -32,6 +32,11 @@ struct pcm_ypr0n_stats
 };
 extern volatile struct pcm_ypr0n_stats pcm_ypr0n_stats;
 
+/* For cpufreq-imx37.c, which has interrupts off for 0.1 ms: is there enough in
+ * the current buffer for that, and do what the interrupt does */
+bool pcm_ypr0n_can_wait(void);
+void pcm_ypr0n_feed(void);
+
 /* audio-ypr0n.c: clocks, pads and signal routing. Leaves the headphones
  * muted. */
 void audio_ypr0n_init(void);
