@@ -1328,6 +1328,7 @@ target/arm/imx37/system-imx37.c
 target/arm/imx37/tzic-imx37.c
 target/arm/imx37/ypr0n/ascodec-ypr0n.c
 target/arm/imx37/ypr0n/audio-ypr0n.c
+target/arm/imx37/ypr0n/test/test-audio.c
 target/arm/imx37/ypr0n/backlight-ypr0n.c
 target/arm/imx37/ypr0n/button-ypr0n.c
 target/arm/imx37/ypr0n/cold-ypr0n.c
