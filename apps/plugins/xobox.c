@@ -1271,10 +1271,9 @@ static int xobox_loop (void)
                     rb->splash (HZ, "Paused");
                 break;
             case QUIT:
-                if (!pause) {
-                    if (xobox_menu(true)) {
-                        quit = true;
-                    }
+                pause = false;
+                if (xobox_menu(true)) {
+                    quit = true;
                 }
                 break;
             default:

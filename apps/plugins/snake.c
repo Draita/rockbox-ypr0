@@ -605,7 +605,12 @@ static int snake_game_loop (void) {
             rb->sleep(HZ/level);
         }
 
-        button=rb->button_get(false);
+        /* One press per step, so that quick turns are not lost. The rest would
+         * only pile up: at a low speed the snake got seconds behind. */
+        do
+            button = pause ? rb->button_get_w_tmo(HZ/10) : rb->button_get(false);
+        while (button > 0 && (button & (BUTTON_REL|BUTTON_REPEAT)) &&
+               button != SNAKE_QUIT && button != SNAKE_PLAYPAUSE);
 
 #ifdef HAS_BUTTON_HOLD
         if (rb->button_hold() && !pause)
