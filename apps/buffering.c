@@ -669,13 +669,16 @@ static bool buffer_handle(int handle_id, size_t to_buffer)
     bool stop = false;
     while (h->end < h->filesize && !stop)
     {
+        /* Keep the lock until the data is read: bufstripsize() may shorten
+           the file meanwhile, and a new handle would be placed right in the
+           part that is still being read */
+        mutex_lock(&llist_mutex);
+
         /* max amount to copy */
         size_t widx = h->widx;
         ssize_t copy_n = h->filesize - h->end;
         copy_n = MIN(copy_n, BUFFERING_DEFAULT_FILECHUNK);
         copy_n = MIN(copy_n, (off_t)(buffer_len - widx));
-
-        mutex_lock(&llist_mutex);
 
         /* read only up to available space and stop if it would overwrite
            the next handle; stop one byte early to avoid empty/full alias
@@ -683,18 +686,22 @@ static bool buffer_handle(int handle_id, size_t to_buffer)
         size_t next = ringbuf_offset(HLIST_NEXT(h) ?: HLIST_FIRST);
         ssize_t overlap = ringbuf_add_cross_full(widx, copy_n, next);
 
-        mutex_unlock(&llist_mutex);
-
         if (overlap > 0) {
             stop = true;
             copy_n -= overlap;
         }
 
-        if (copy_n <= 0)
-            return false; /* no space for read */
+        if (copy_n <= 0) {
+            mutex_unlock(&llist_mutex);
+            if (stop)
+                return false; /* no space for read */
+            break; /* shortened to what is there already */
+        }
 
         /* rc is the actual amount read */
         ssize_t rc = read(h->fd, ringbuf_ptr(widx), copy_n);
+
+        mutex_unlock(&llist_mutex);
 
         if (rc <= 0) {
             /* Some kind of filesystem error, maybe recoverable if not codec */
@@ -1433,11 +1440,15 @@ ssize_t bufread(int handle_id, size_t size, void *dest)
 
 off_t bufstripsize(int handle_id, off_t size)
 {
+    mutex_lock(&llist_mutex);
+
     struct memory_handle *h = find_handle(handle_id);
     if (!h || h->filesize < size)
-        return ERR_INVALID_VALUE;
+        size = ERR_INVALID_VALUE;
+    else
+        h->filesize = size;
 
-    h->filesize = size;
+    mutex_unlock(&llist_mutex);
     return size;
 }
 
