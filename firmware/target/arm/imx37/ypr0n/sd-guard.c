@@ -854,8 +854,11 @@ void sdguard_finish(void)
     unsigned long cpsr;
     asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
 
-    /* in a thread, with interrupts on. During CHECKING this stops the test
-     * write of the check, if it is under way; the rest of it only reads. */
+    /* In a thread, with interrupts on. During CHECKING g.on is set from the
+     * first write of the check on (run_check()), so this holds the check's
+     * own write (test sectors, copy_fat_sector(), drop_twin(); each is one
+     * sdguard_write()) and waits up to 5 s for the one under way. g.dead
+     * then stops any new one. Before its first write the check only reads. */
     if ((cpsr & 0x9f) == 0x1f && on_now())
     {
         sdguard_hold(true);
