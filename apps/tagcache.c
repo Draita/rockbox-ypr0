@@ -491,6 +491,10 @@ static ssize_t read_tagfile_entry(int fd, struct tagfile_entry *buf)
     if (ret == sizeof(*buf) && tc_stat.econ)
         swap_tagfile_entry(buf);
 
+    /* From a damaged file: everybody uses it as the size of a buffer */
+    if (ret == sizeof(*buf) && buf->tag_length < 0)
+        return -1;
+
     return ret;
 }
 
