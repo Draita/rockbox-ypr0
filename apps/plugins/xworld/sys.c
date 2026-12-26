@@ -802,8 +802,8 @@ static void do_pause_menu(struct System* sys)
 
 void sys_processEvents(struct System* sys)
 {
+    handle_system_events();
     int btn = rb->button_status();
-    rb->button_clear_queue();
 
     static int oldbuttonstate = 0;
 

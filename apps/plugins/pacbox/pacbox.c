@@ -34,6 +34,7 @@
 #include "lib/configfile.h"
 #include "lib/playback_control.h"
 #include "lib/helper.h"
+#include "lib/pluginlib_exit.h"
 static fb_data *lcd_fb;
 
 /*Allows split screen jump and makes pacman invincible if you start at 18 credits (for testing purposes)*/
@@ -437,7 +438,6 @@ void joystick(void)
     int status;
     /* Check the button status */
     status = rb->button_status();
-    rb->button_clear_queue();
     /*handle buttons if AI is off */
 #ifdef PACMAN_HAS_REMOTE
     setDeviceMode( Joy1_Left, (status & PACMAN_LEFT || status == PACMAN_RC_LEFT) ? DeviceOn : DeviceOff);
@@ -637,8 +637,8 @@ static int gameProc( void )
         frame_counter++;
 
         /* Check the button status */
+        handle_system_events();
         status = rb->button_status();
-        rb->button_clear_queue();
 
 #ifdef HAS_BUTTON_HOLD
         if (rb->button_hold())
@@ -795,6 +795,7 @@ enum plugin_status plugin_start(const void* parameter)
     if (loadROMS()) {
         start_time = *rb->current_tick-1;
 
+        rb_atexit(stop_sound);
         gameProc();
 
         /* Save the user settings if they have changed */

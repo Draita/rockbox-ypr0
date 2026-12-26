@@ -37,6 +37,8 @@ int vga_pause_bg;
 #include "zxvid_com.h"
 #include "spmain.h"
 #include "spperif.h"
+#include "lib/helper.h"
+#include "lib/pluginlib_exit.h"
 
 struct zxbox_settings settings;
 
@@ -53,6 +55,13 @@ static size_t         gbuf_size = 0;
 
 long video_frames IBSS_ATTR = 0 ;
 long start_time IBSS_ATTR = 0;
+
+static void stop_sound(void)
+{
+    rb->mixer_channel_stop(PCM_MIXER_CHAN_PLAYBACK);
+    rb->audio_stop();
+    rb->mixer_set_frequency(HW_SAMPR_DEFAULT);
+}
 
 enum plugin_status plugin_start(const void* parameter)
 {
@@ -91,6 +100,7 @@ enum plugin_status plugin_start(const void* parameter)
    rb->profile_thread();
 #endif
 
+    rb_atexit(stop_sound);
     start_spectemu(parameter);
 
 #ifdef RB_PROFILE
@@ -105,9 +115,6 @@ enum plugin_status plugin_start(const void* parameter)
     grey_show(false);
     grey_release();
 #endif
-
-    rb->audio_stop();
-    rb->mixer_set_frequency(HW_SAMPR_DEFAULT);
 
 return PLUGIN_OK;
 }
@@ -137,6 +144,7 @@ void spkb_process_events( int evenframe )
             return;
         }
 #endif
+        handle_system_events();
         int buttons = rb->button_status();
         if ( buttons == previous_state )
             return;

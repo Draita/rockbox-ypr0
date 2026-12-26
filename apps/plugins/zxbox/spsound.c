@@ -37,7 +37,6 @@ int sound_avail = 0;
 int sound_on = 1;
 
 int sound_to_autoclose = 0;
-int doneplay=0;
 
 
 #ifdef HAVE_SOUND
@@ -63,7 +62,14 @@ static int last_not_played=0;
 static int sndstate = SPS_CLOSED;
 
 static void close_snd(int normal);
-unsigned short my_buf[TMNUM*2*3*2];
+
+/* TMNUM samples are the sound of two frames of the Spectrum: 40 ms */
+#define OUT_FRAMES (44100*2/50)
+#define NUM_BUFS   3
+static short my_buf[NUM_BUFS][OUT_FRAMES*2];
+/* These only go up; the difference is what waits, or plays */
+static volatile unsigned int bufs_written, bufs_played;
+static volatile bool buf_playing;
 
 
 const byte lin8_ulaw[] = {
@@ -187,53 +193,50 @@ void autoclose_sound(void)
 }
 static void get_more(const void** start, size_t* size)
 {
-    doneplay = 1;
-    (void)start;
-    (void)size;
+    if(buf_playing)
+        bufs_played++;
+
+    buf_playing = bufs_written != bufs_played;
+    if(!buf_playing)
+        return; /* the channel stops */
+
+    *start = my_buf[bufs_played % NUM_BUFS];
+    *size = sizeof(my_buf[0]);
 }
 
-/* sp_sound_buf is Unsigned 8 bit, Rate 8000 Hz, Mono */
+static bool sound_stopped(void)
+{
+    return rb->mixer_channel_status(PCM_MIXER_CHAN_PLAYBACK) == CHANNEL_STOPPED;
+}
+
+/* sp_sound_buf is Unsigned 8 bit, Mono */
 
 static void write_buf(void){
-    int i,j;
+    /* This is also what keeps the game at the right speed */
+    while(!sound_stopped() && bufs_written - bufs_played >= NUM_BUFS)
+        rb->sleep(0);
 
-    /* still not sure what is the best way to do this */
-#if 0
-    my_buf[i] = /*(sp_sound_buf[i]<<8)-0x8000*/sp_sound_buf[i]<<8;
+    if(sound_stopped()) {
+        /* start over, a menu may have stopped it in the middle */
+        buf_playing = false;
+        if(bufs_written - bufs_played >= NUM_BUFS)
+            bufs_played = bufs_written - 1;
+    }
 
+    short *out = my_buf[bufs_written % NUM_BUFS];
+    for (int i = 0; i < OUT_FRAMES; i++) {
+        int sample = sp_sound_buf[i * TMNUM / OUT_FRAMES] - 128;
+        *out++ = sample * 256 >> settings.volume;
+        *out++ = sample * 256 >> settings.volume;
+    }
+    bufs_written++;
 
-    for (i = 0, j = 0; i<TMNUM; i++, j+=6)
-        my_buf[j] = my_buf[j+1] = my_buf[j+2] = my_buf[j+3] = my_buf[j+4] = my_buf[j+5] = (((byte)sp_sound_buf[i])<<8) >> settings.volume;
-#endif
-
-
-    for (i = 0, j = 0; i<TMNUM; i++, j+=12)
-        my_buf[j] = my_buf[j+1] = my_buf[j+2] = my_buf[j+3]\
-                    = my_buf[j+4] = my_buf[j+5] = my_buf[j+6]\
-                    = my_buf[j+7] = my_buf[j+8] = my_buf[j+9] \
-                    = my_buf[j+10] = my_buf[j+11] \
-                    = (((byte)sp_sound_buf[i])<<8) >> settings.volume;
-
-    static const struct mixer_play_cbs cbs = {
-        .get_more = get_more,
-    };
-    rb->mixer_channel_play_data(PCM_MIXER_CHAN_PLAYBACK, &cbs, (unsigned char*)(my_buf),TMNUM*4*3*2);
-
-#if 0
-    /* can use to save and later analyze what we produce */
-    i = rb->open ( "/sound.raw" , O_WRONLY | O_APPEND | O_CREAT, 0666);
-    rb->write ( i  , sp_sound_buf , TMNUM );
-    rb->close (i);
-
-
-    i = rb->open ( "/sound2.raw" , O_WRONLY | O_APPEND |O_CREAT, 0666);
-    rb->write ( i  , (unsigned char *)my_buf , TMNUM*4*3 );
-    rb->close (i);
-#endif
-
-    while(!doneplay)
-        rb->yield();
-
+    if(sound_stopped() && bufs_written - bufs_played >= 2) {
+        static const struct mixer_play_cbs cbs = {
+            .get_more = get_more,
+        };
+        rb->mixer_channel_play_data(PCM_MIXER_CHAN_PLAYBACK, &cbs, NULL, 0);
+    }
 }
 void play_sound(int evenframe)
 {
@@ -245,8 +248,12 @@ void play_sound(int evenframe)
       return;
     }
     close_snd(1);
+    sndstate = SPS_CLOSED;
     return;
   }
+
+  if(sndstate != SPS_OPENED) /* it was off, or the menu switched it on */
+    open_snd();
 
   z80_proc.sound_change = 0;
 

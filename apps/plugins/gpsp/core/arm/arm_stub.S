@@ -1060,7 +1060,13 @@ defsymbl(ibtc_table)
 
 @ Make this section executable!
 .text
+#ifdef ROCKBOX_NATIVE
+@ With the other zeroed memory: all of a plugin's memory is executable, and its
+@ linker script knows no section of this name
+.section .bss.jit,"aw",%nobits
+#else
 .section .jit,"awx",%nobits
+#endif
 .align 4
 defsymbl(rom_translation_cache)
   .space ROM_TRANSLATION_CACHE_SIZE

@@ -19,6 +19,7 @@
  ****************************************************************************/
 #include "plugin.h"
 #include "lib/helper.h"
+#include "lib/pluginlib_exit.h"
 #include "loader.h"
 #include "rockmacros.h"
 #include "input.h"
@@ -584,6 +585,30 @@ void doevents(void)
     }
 }
 
+/* Also when the game is left in the middle, to sleep or switch off */
+static void rockboy_cleanup(void)
+{
+#ifdef HAVE_WHEEL_POSITION
+    rb->wheel_send_events(true);
+#endif
+
+#if defined(HAVE_LCD_MODES) && (HAVE_LCD_MODES & LCD_MODE_PAL256)
+    rb->lcd_set_mode(LCD_MODE_RGB565);
+#endif
+
+    backlight_use_settings();
+
+    if(!rb->audio_status())
+        rockboy_pcm_close();
+
+    if(shut&&!cleanshut)
+        return;
+
+    savesettings();
+
+    cleanup();
+}
+
 static int gnuboy_main(const char *rom)
 {
     rb->lcd_puts(0,0,"Init video");
@@ -652,20 +677,8 @@ enum plugin_status plugin_start(const void* parameter)
     /* ignore backlight time out */
     backlight_ignore_timeout();
 
+    rb_atexit(rockboy_cleanup);
     gnuboy_main(parameter);
-
-#ifdef HAVE_WHEEL_POSITION
-    rb->wheel_send_events(true);
-#endif
-
-#if defined(HAVE_LCD_MODES) && (HAVE_LCD_MODES & LCD_MODE_PAL256)
-    rb->lcd_set_mode(LCD_MODE_RGB565);
-#endif
-
-    backlight_use_settings();
-
-    if(!rb->audio_status())
-        rockboy_pcm_close();
 
     if(shut&&!cleanshut)
     {
@@ -674,10 +687,6 @@ enum plugin_status plugin_start(const void* parameter)
     }
 
     rb->splash(HZ/2, "Closing Rockboy");
-
-    savesettings();
-
-    cleanup();
 
     return PLUGIN_OK;
 }

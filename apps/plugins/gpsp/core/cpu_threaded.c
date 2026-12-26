@@ -289,6 +289,12 @@ typedef struct
   void platform_cache_sync(void *baseaddr, void *endptr) {
     ctr_flush_invalidate_cache();
   }
+#elif defined(ROCKBOX_NATIVE)
+  extern void gpsp_cache_sync(void);
+  extern void gpsp_bad_jump(u32 pc);
+  void platform_cache_sync(void *baseaddr, void *endptr) {
+    gpsp_cache_sync();
+  }
 #elif defined(ARM_ARCH) || defined(ARM64_ARCH)
   void platform_cache_sync(void *baseaddr, void *endptr) {
     __clear_cache(baseaddr, endptr);
@@ -303,6 +309,11 @@ typedef struct
 #endif
 
 void translate_icache_sync() {
+#ifdef ROCKBOX_NATIVE
+    // One call does the whole cache, so not once for each of the two
+    if (last_rom_translation_ptr < rom_translation_ptr)
+        last_ram_translation_ptr = ram_translation_ptr;
+#endif
     // Cache emitted code can only grow
     if (last_rom_translation_ptr < rom_translation_ptr) {
         platform_cache_sync(last_rom_translation_ptr, rom_translation_ptr);
@@ -2823,6 +2834,9 @@ u8 function_cc *block_lookup_address_arm(u32 pc)
   }
   jit_exec_enable();
 
+#ifdef ROCKBOX_NATIVE
+  gpsp_bad_jump(pc);
+#endif
   printf("bad jump %x (%x)\n", pc, reg[REG_PC]);
   fflush(stdout);
   return NULL;
@@ -2842,6 +2856,9 @@ u8 function_cc *block_lookup_address_thumb(u32 pc)
     }
   }
   jit_exec_enable();
+#ifdef ROCKBOX_NATIVE
+  gpsp_bad_jump(pc);
+#endif
   printf("bad jump %x (%x)\n", pc, reg[REG_PC]);
   fflush(stdout);
   return NULL;

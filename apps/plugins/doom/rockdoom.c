@@ -40,6 +40,7 @@
 #include "hu_stuff.h"
 #include "st_stuff.h"
 #include "lib/helper.h"
+#include "lib/pluginlib_exit.h"
 
 extern boolean timingdemo, singledemo, demoplayback, fastdemo; // killough
 
@@ -598,7 +599,11 @@ int doom_menu()
 
    if( (status=Dbuild_base(names)) == 0 ) // Build up the base wad files (select last added file)
    {
-      rb->splash(HZ*2, "Missing Base WAD!");
+      if ( fileexists(GAMEBASE"rockdoom.wad") )
+         rb->splash(HZ*4, "Put rockdoom.wad in " GAMEBASE);
+      else
+         rb->splash(HZ*4, "Missing Base WAD! Put doom.wad, doomu.wad, "
+                          "doom2.wad or another in " GAMEBASE);
       return -2;
    }
 
@@ -650,6 +655,31 @@ int doom_menu()
    }
 
    return (gamever);
+}
+
+/* Also when the game is left in the middle, to sleep or switch off */
+static void doom_cleanup(void)
+{
+   backlight_use_settings();
+
+   M_SaveDefaults ();
+
+   I_Quit(); // Make SURE everything was closed out right
+
+   while(--fpoint>0)
+   {
+#if (CONFIG_PLATFORM & PLATFORM_HOSTED)
+      close(filearray[fpoint]);
+#else
+      rb->close(filearray[fpoint]);
+#endif
+   }
+
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+   rb->cpu_boost(false);
+#endif
+
+   rb->talk_disable(false);
 }
 
 extern int systemvol;
@@ -733,33 +763,12 @@ enum plugin_status plugin_start(const void* parameter)
    rb->lcd_set_backdrop(NULL);
 #endif
 
+   rb_atexit(doom_cleanup);
    D_DoomMain ();
 
 #ifdef RB_PROFILE
    rb->profstop();
 #endif
 
-   backlight_use_settings();
-
-   M_SaveDefaults ();
-
-   I_Quit(); // Make SURE everything was closed out right
-
-   printf("There were still: %d files open\n", fpoint);
-   while(fpoint>0)
-   {
-#if (CONFIG_PLATFORM & PLATFORM_HOSTED)
-      close(filearray[fpoint]);
-#else
-      rb->close(filearray[fpoint]);
-#endif
-      fpoint--;
-   }
-
-#ifdef HAVE_ADJUSTABLE_CPU_FREQ
-   rb->cpu_boost(false);
-#endif
-
-   rb->talk_disable(false);
    return PLUGIN_OK;
 }

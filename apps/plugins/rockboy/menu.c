@@ -283,7 +283,11 @@ static bool do_slot(int slot_id, bool is_load) {
     }
 
     /* load/save file */
-    return do_file(path_buf, desc_buf, is_load);
+    if (do_file(path_buf, desc_buf, is_load))
+        return true;
+    if (!is_load)
+        rb->splash(HZ*2, "Could not save");
+    return false;
 }
 
 /*

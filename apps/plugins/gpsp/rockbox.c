@@ -488,6 +488,7 @@ enum plugin_status plugin_start(const void *parameter)
     seen_crc = saved_crc = sram_crc();
     loaded = true;
     rb_atexit(cleanup);
+    warn_no_saves();
 
     backlight_ignore_timeout();
     draw_screen();
@@ -504,6 +505,7 @@ enum plugin_status plugin_start(const void *parameter)
             status_cb(true, fill * 100 / RING, fill < RING / 4);
         }
         retro_run();
+        rb->yield();        /* a slow game never waits below */
 
         /* the sound card is the clock; give up waiting if it stalls */
         long limit = *rb->current_tick + HZ / 4;

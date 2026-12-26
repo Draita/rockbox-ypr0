@@ -59,15 +59,18 @@ void sysevt_poll(void)
 
     for (;;)
     {
-        /* check for USB connection */
-        if ((rb->default_event_handler(rb->button_get(false)) == SYS_USB_CONNECTED)
+        /* USB, or the player is asked to sleep: leave the game */
+        if (rb->default_event_handler(rb->button_get(false)) == SYS_USB_CONNECTED)
+        {
+            control_set(Control_EXIT);
+            return;
+        }
 #if defined(HAS_BUTTON_HOLD)
-              || rb->button_hold()
-#endif
-            )
+        if (rb->button_hold())
         {
             sysmenu_exec();
         }
+#endif
 
         currentKey = rb->button_status();
         if (currentKey != previousKey)

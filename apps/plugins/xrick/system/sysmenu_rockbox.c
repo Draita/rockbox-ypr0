@@ -165,6 +165,7 @@ void sysmenu_exec(void)
                 break;
             }
 #endif
+            case MENU_ATTACHED_USB:
             case Menu_QUIT:
             {
                 control_set(Control_EXIT);

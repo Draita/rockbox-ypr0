@@ -62,6 +62,7 @@
 #include "i_system.h"
 
 #include "rockmacros.h"
+#include "lib/pluginlib_exit.h"
 
 //
 // I_GetTime
@@ -154,5 +155,7 @@ void I_Error (char *error, ...)
       G_CheckDemoStatus();
 
    I_Quit();
-   rb->sleep(HZ*2);
+   rb->splash(HZ*3, p_buf); /* printf() is silent during the game */
+   /* The callers count on this not to return, some would crash */
+   exit(PLUGIN_ERROR);
 }

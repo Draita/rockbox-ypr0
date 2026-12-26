@@ -24,6 +24,7 @@
 #include "lcd-gb.h"
 #include "hw.h"
 #include "config.h"
+#include "lib/pluginlib_exit.h"
 
 #if CONFIG_KEYPAD == SANSA_E200_PAD || CONFIG_KEYPAD == SANSA_FUZE_PAD
 #define ROCKBOY_SCROLLWHEEL
@@ -72,6 +73,11 @@ void ev_poll(void)
             /* loop only until all button events are popped off */
             quit = true;
             btn = rb->button_status();
+        }
+        else if (btn & SYS_EVENT)
+        {
+            exit_on_usb(btn);
+            continue;
         }
         buttons |= btn;
 #if defined(HAVE_SCROLLWHEEL) && !defined(ROCKBOY_SCROLLWHEEL)

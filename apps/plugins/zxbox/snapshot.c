@@ -579,7 +579,7 @@ static void snsh_sna_load(SNFILE *fp)
   sp_init_screen_mark();
 }
 
-static void save_snapshot_file_type(char *name, int type)
+static bool save_snapshot_file_type(char *name, int type)
 {
   int snsh;
   snsh = rb->open(name, O_WRONLY);
@@ -587,7 +587,7 @@ static void save_snapshot_file_type(char *name, int type)
       snsh = rb->creat(name, 0666);
       if(snsh < 0) {
         put_msg("Could not create snapshot file");
-        return;
+        return false;
       }
   }
   
@@ -595,6 +595,7 @@ static void save_snapshot_file_type(char *name, int type)
   else if(type == SN_Z80) snsh_z80_save(snsh);
 
   rb->close(snsh);
+  return true;
 }
 
 void save_snapshot_file(char *name)
@@ -611,7 +612,8 @@ void save_snapshot_file(char *name)
     type = SN_Z80;
   }
 
-  save_snapshot_file_type(filenamebuf, type);
+  if(!save_snapshot_file_type(filenamebuf, type))
+    return;
   char msgbuf [MAXFILENAME];
   rb->snprintf(msgbuf,MAXFILENAME, "Saved snapshot to file %s", filenamebuf);
   put_msg(msgbuf);
@@ -625,8 +627,12 @@ void save_quick_snapshot(void)
 void save_snapshot(void)
 {
   char name[MAXFILENAME];
+#ifdef HAVE_GUARDED_WRITES /* nothing else can be written */
+  rb->strlcpy(name, ROCKBOX_DIR "/", sizeof(name));
+#else
   name[0]='/';
   name[1]='\0';
+#endif
   put_msg("Enter name of snapshot file to save:");
   if (!rb->kbd_input((char*)&name, sizeof(name), NULL))
     save_snapshot_file(&name[0]);

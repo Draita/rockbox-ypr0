@@ -32,6 +32,21 @@
 #define DEFAULT_BRIGHTNESS_SETTING 0
 #endif
 
+/**
+ * For games that only look at which buttons are held: once per frame, instead
+ * of button_clear_queue(). It takes everything out of the button queue, and
+ * leaves the plugin if the player has to sleep, switch off or go to USB, so
+ * have something clean up with rb_atexit(). Some players restart when nobody
+ * looks at that queue for a few minutes.
+ */
+void handle_system_events(void);
+
+/**
+ * Before a game that can be saved: tell that it can't be on a card which
+ * Rockbox does not write to.
+ */
+void warn_no_saves(void);
+
 int talk_val(long n, int unit, bool enqueue);
 
 /**
