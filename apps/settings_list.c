@@ -1400,13 +1400,19 @@ const struct settings_list settings[] = {
                 formatter_time_unit_0_is_off, getlang_time_unit_0_is_off,
                 set_poweroff_timeout),
 #ifdef HAVE_SUSPEND
-    OFFON_SETTING(0, sleep_on_power, LANG_SLEEP_INSTEAD_OF_POWEROFF, false,
-                  "sleep instead of power off", set_suspend_on_power),
+#ifdef SAMSUNG_YPR0N
+#define SLEEP_ON_POWER_DEFAULT true
+#else
+#define SLEEP_ON_POWER_DEFAULT false
+#endif
+    OFFON_SETTING(0, sleep_on_power, LANG_SLEEP_INSTEAD_OF_POWEROFF,
+                  SLEEP_ON_POWER_DEFAULT, "sleep instead of power off",
+                  set_suspend_on_power),
     /* not in a menu: which kind of sleep the kernel is asked for */
 #ifdef SAMSUNG_YPR0N
-    /* levels 1 to 3 of sleep-imx37.h; the last two have to pass their test on
-     * the player first */
-    CHOICE_SETTING(0, sleep_mode, -1, 0, "sleep mode", "doze,wait,stop", NULL,
+    /* levels 1 to 3 of sleep-imx37.h. The last has to pass stage 5 of the test
+     * program on the player before this is installed. */
+    CHOICE_SETTING(0, sleep_mode, -1, 2, "sleep mode", "doze,wait,stop", NULL,
                    3, "doze", "wait", "stop"),
 #else
     CHOICE_SETTING(0, sleep_mode, -1, 0, "sleep mode", "standby,mem", NULL, 2,

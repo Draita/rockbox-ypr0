@@ -153,14 +153,18 @@ Every stage writes its results to the RAM log. The next Linux start copies it
 to `/mnt/media0/native-log.txt`.
 
 ## Sleep in Rockbox
-Off by default: Settings, General Settings, System, "Sleep Instead of Power
-Off". Then holding Power sleeps, a tap on Power wakes, and System gets a Power
+On by default on this branch: Settings, General Settings, System, "Sleep
+Instead of Power Off". Holding Power sleeps, a tap on Power wakes, and System gets a Power
 Off item. The shared part is `sleep_player()` in `apps/misc.c`, the same as in
 the hosted version. Idle power off, the sleep timer and a low battery still
 switch the player off.
-- Levels, `sleep mode` in config.cfg: `doze` (level 1, the default), `wait`
-  (2) and `stop` (3). They are `imx37_sleep()`'s levels. Use 2 and 3 only
-  after stage 5 has proved them on the player.
+- Levels, `sleep mode` in config.cfg: `doze` (level 1), `wait` (2) and `stop`
+  (3, the default). They are `imx37_sleep()`'s levels. Level 3 has not been
+  proved on the player yet: stage 5 must say PASSED there first.
+- If level 2 or 3 is refused or fails, it sleeps at level 1 and logs why.
+- After 2 days asleep, counted by the SRTC, the player switches off.
+- The log says "really slept" only if the clocks prove it: in level 3 the GPT
+  must stand still while the SRTC runs, for at least 5 seconds.
 - Order: radio and playback stop, settings saved, button released (at most
   15 s, else refused), card, sound and screen off, sleep. Back in reverse.
 - The hardware watchdog keeps running. The CPU wakes about every minute to feed
