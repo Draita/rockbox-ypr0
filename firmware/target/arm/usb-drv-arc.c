@@ -1042,6 +1042,13 @@ static int prime_transfer(int ep_num, void* ptr, int len, bool send, bool wait)
             goto pt_error;
         }
 
+#ifdef YPR0N_USB_AUDIO
+        /* cable out: nothing will prime, do not keep the interrupts off for the rest of the 250 ms */
+        if (!(us & 0x3ff) && !(REG_OTGSC & OTGSC_A_VBUS_VALID)) {
+            rc = -1;
+            goto pt_error;
+        }
+#endif
         if (us >= 250000) {
             logf("prime timeout");
             rc = -2;
