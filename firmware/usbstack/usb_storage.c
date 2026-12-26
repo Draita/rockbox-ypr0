@@ -154,6 +154,7 @@
 #define ASC_INVALID_COMMAND         0x20
 #define ASC_LOGICAL_UNIT_NOT_SUPPORTED 0x25
 #define ASC_WRITE_PROTECTED         0x27
+#define ASC_MEDIUM_CHANGED          0x28
 
 /* A drive whose driver can only read it is reported write protected */
 #ifdef HAVE_STORAGE_READONLY
@@ -287,6 +288,7 @@ struct capacity_16 {
     unsigned char block_size[4];
     unsigned char flags[2];
     unsigned char lowest_aligned_lba[2];
+    unsigned char reserved[16];     /* the host asks for all 32 bytes */
 } __attribute__ ((packed));
 
 struct format_capacity {
@@ -348,6 +350,10 @@ static void receive_time(void);
 static void fill_inquiry(IF_MD_NONVOID(int lun));
 static void send_and_read_next(void);
 static bool ejected[NUM_DRIVES];
+#ifdef USB_STORAGE_ONLY
+/* A card came in: the host has to forget what it knew of the last one */
+static bool changed[NUM_DRIVES];
+#endif
 static bool locked[NUM_DRIVES];
 
 static bool set_transfer_range(uint64_t usb_lba, uint32_t usb_count,
@@ -435,6 +441,9 @@ static void usb_storage_notify_hotswap(int volume,bool inserted)
     logf("notify %d",inserted);
     if(inserted && check_disk_present(IF_MD(volume))) {
         ejected[volume] = false;
+#ifdef USB_STORAGE_ONLY
+        changed[volume] = true;
+#endif
     }
     else {
         ejected[volume] = true;
@@ -562,6 +571,9 @@ static int usb_storage_init_connection(void)
     for(i=0;i<storage_num_drives();i++) {
         locked[i] = false;
         ejected[i] = !check_disk_present(IF_MD(i));
+#ifdef USB_STORAGE_ONLY
+        changed[i] = false;
+#endif
         queue_broadcast(SYS_USB_LUN_LOCKED, (i<<16)+0);
     }
     return 0;
@@ -590,6 +602,14 @@ static void usb_storage_transfer_complete(int ep,int dir,int status,int length)
     account_data_transfer(dir, status, length);
     if(dir == USB_DIR_OUT)
         out_data = false;
+#ifdef USB_STORAGE_ONLY
+    /* A CBW has exactly 31 bytes (BOT 6.2.1). handle_scsi_ready() refuses it
+     * without the signature. */
+    if(dir == USB_DIR_OUT && length != sizeof(struct command_block_wrapper) &&
+       (state == WAITING_FOR_COMMAND ||
+        state == WAITING_FOR_CSW_COMPLETION_OR_COMMAND))
+        cbw->signature = 0;
+#endif
 
     switch(state) {
         case WAITING_FOR_STORAGE:
@@ -953,6 +973,17 @@ static void handle_scsi_ready(struct command_block_wrapper* cbw)
 
     if(ejected[lun])
         lun_present = false;
+#ifdef USB_STORAGE_ONLY
+    else if(hw_sector_count == 0) {
+        /* The driver lost the card, by an error or because it is being pulled:
+         * only the next access starts it again */
+        if(check_disk_present(IF_MD(lun))) {
+            storage_get_info(lun,&info);
+            hw_sector_count = info.num_sectors;
+        }
+        lun_present = hw_sector_count != 0;
+    }
+#endif
 
     unsigned int block_size_mult = 1; /* Number of LOGICAL storage device blocks in each USB block */
 #ifdef MAX_VIRT_SECTOR_SIZE
@@ -968,6 +999,20 @@ static void handle_scsi_ready(struct command_block_wrapper* cbw)
     cur_cmd.tag = cbw->tag;
     cur_cmd.lun = lun;
     cur_cmd.cur_cmd = cbw->command_block[0];
+
+#ifdef USB_STORAGE_ONLY
+    if(changed[lun] && lun_present &&
+       cbw->command_block[0] != SCSI_INQUIRY &&
+       cbw->command_block[0] != SCSI_REPORT_LUNS &&
+       cbw->command_block[0] != SCSI_REQUEST_SENSE) {
+        changed[lun] = false;
+        send_csw(UMS_STATUS_FAIL);
+        cur_sense_data.sense_key=SENSE_UNIT_ATTENTION;
+        cur_sense_data.asc=ASC_MEDIUM_CHANGED;
+        cur_sense_data.ascq=0;
+        return;
+    }
+#endif
 
     switch (cbw->command_block[0]) {
         case SCSI_TEST_UNIT_READY:
@@ -1160,7 +1205,8 @@ static void handle_scsi_ready(struct command_block_wrapper* cbw)
             break;
         }
 
-#ifdef USB_STORAGE_WRITE_CACHE
+        /* Without a cache there is nothing to do, but Windows asks anyway */
+#if defined(USB_STORAGE_WRITE_CACHE) || defined(USB_STORAGE_ONLY)
         case SCSI_SYNCHRONIZE_CACHE_10:
         case SCSI_SYNCHRONIZE_CACHE_16: {
             /* the driver's cache */
@@ -1285,6 +1331,7 @@ static void handle_scsi_ready(struct command_block_wrapper* cbw)
             logf("scsi read_capacity16 %d",lun);
 
             if(lun_present) {
+                memset(tb.capacity_data_16, 0, sizeof(struct capacity_16));
                 /* "block count" actually means "number of last block" */
 #ifdef STORAGE_64BIT_SECTOR
                     tb.capacity_data_16->block_count[2] =
@@ -1303,15 +1350,6 @@ static void handle_scsi_ready(struct command_block_wrapper* cbw)
                         ((bcount-1) & 0x0000ff00)>>8;
                     tb.capacity_data_16->block_count[7] =
                         ((bcount-1) & 0x000000ff);
-
-                    tb.ms_data_10->block_descriptor.block_size[0] =
-                        (bsize & 0xff000000)>>24;
-                    tb.ms_data_10->block_descriptor.block_size[1] =
-                        (bsize & 0x00ff0000)>>16;
-                    tb.ms_data_10->block_descriptor.block_size[2] =
-                        (bsize & 0x0000ff00)>>8;
-                    tb.ms_data_10->block_descriptor.block_size[3] =
-                        (bsize & 0x000000ff);
 
                 tb.capacity_data_16->block_size[0] = (bsize & 0xff000000)>>24;
                 tb.capacity_data_16->block_size[1] = (bsize & 0x00ff0000)>>16;
