@@ -222,7 +222,7 @@ static inline void usb_configure_drivers(int for_state)
         usb_core_enable_driver(USB_DRIVER_MASS_STORAGE, false);
 #endif
 #ifdef USB_ENABLE_HID
-#ifdef USB_ENABLE_CHARGING_ONLY
+#if defined(USB_ENABLE_CHARGING_ONLY) || defined(YPR0N_CARD_AS_SOUND)
         usb_core_enable_driver(USB_DRIVER_HID, false);
 #else
         usb_core_enable_driver(USB_DRIVER_HID, true);
@@ -259,7 +259,11 @@ static inline void usb_configure_drivers(int for_state)
 #endif
 #endif
 #ifdef USB_ENABLE_HID
+#ifdef YPR0N_CARD_AS_SOUND
+        usb_core_enable_driver(USB_DRIVER_HID, false); /* one class at a time */
+#else
         usb_core_enable_driver(USB_DRIVER_HID, usb_hid);
+#endif
 #endif
 #ifdef USB_ENABLE_SERIAL
         usb_core_enable_driver(USB_DRIVER_SERIAL, usb_serial);
