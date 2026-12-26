@@ -25,7 +25,8 @@
  * player, so this list only ever gets longer with a source.
  *
  * Never on it, although Samsung writes some of them: the supply voltages 0x17
- * and 0x18.1 to 0x18.5, the charger 0x19. The two of 0x18 that are here switch
+ * and 0x18.1 to 0x18.5, the charger 0x19 (its one exception is not here but in
+ * charger_write(), ascodec-ypr0n.c). The two of 0x18 that are here switch
  * the codec's supply on; pmu_write() has one more condition for them. */
 static const struct
 {

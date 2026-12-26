@@ -30,6 +30,16 @@
 #define PMU_SELECT      0x1c
 #define PMU_SELECT_GATE (1 << 3)
 
+/* The charger's one exception, not on the list in pmu-list.c: 0x19.1 from 0x5c,
+ * as MBoot leaves it (4.20 V, 350 mA), to 0x0c, as Linux does without a cable
+ * (4.20 V, 55 mA: pmu_chg_getstatus in r0pmu.ko clears the current, bits 4 to
+ * 6). Only in the menu and Rockbox, not in the test program. */
+#if !defined(BOOTLOADER) || defined(YPR0N_MENU)
+#define CHARGER_WRITE
+#endif
+#define CHARGER_MBOOT   0x5c
+#define CHARGER_LINUX   0x0c
+
 unsigned int pmu_refused;
 
 static struct mutex pmu_mtx;
@@ -60,6 +70,10 @@ void ascodec_init(void)
     if (!identified)
         ramlog_printf("PMU: register 20 is %d, the loader had %d: no writes",
                       pmu_id, pmu_id_expected);
+#ifdef CHARGER_WRITE
+    else
+        pmu_write(AS3543_CHARGER, 1, CHARGER_LINUX);
+#endif
 }
 
 bool pmu_identified(void)
@@ -126,10 +140,57 @@ int pmu_read(int reg, int sub)
     return rc;
 }
 
+#ifdef CHARGER_WRITE
+/* From pmu_write(). Once, whatever happens: any other old value stays, and
+ * after an error nothing is tried again. */
+static int charger_write(void)
+{
+    int rc = 0, now = 0;
+    /* Nothing in between. I2C is polled and has time limits. */
+    int irq = disable_interrupt_save(IRQ_FIQ_STATUS);
+
+    ascodec_lock();
+    int old = pmu_read(AS3543_CHARGER, 1);
+    if (old == CHARGER_MBOOT)
+    {
+        int gate = rc = select_sub(1);
+        if (rc >= 0)
+            rc = read_reg(PMU_SELECT);
+        /* 0x19.2 is something else: only if 0x19.1 is really selected */
+        if (rc >= 0)
+            rc = (rc & (PMU_SELECT_GATE | 7)) == (gate | 1) ?
+                 i2c_write_pmu(AS3543_CHARGER, CHARGER_LINUX) : PMU_REFUSED;
+        if (rc >= 0 && !gate)
+            rc = i2c_write_pmu(PMU_SELECT, 1 | PMU_SELECT_GATE);
+        now = pmu_read(AS3543_CHARGER, 1);
+    }
+    ascodec_unlock();
+    restore_interrupt(irq);
+
+    if (old == CHARGER_LINUX)
+        return 0;
+    if (old != CHARGER_MBOOT)
+    {
+        ramlog_printf("charger: 19.1 is %x (%d), left alone", old, old);
+        return old < 0 ? old : PMU_REFUSED;
+    }
+    if (rc >= 0 && now != CHARGER_LINUX)
+        rc = now < 0 ? now : PMU_REFUSED;
+    ramlog_printf("charger: 19.1 was %x, now %x, %s (%d)", old, now,
+                  rc < 0 ? "FAILED" : "good", rc);
+    return rc < 0 ? rc : 0;
+}
+#endif
+
 /* The steps for the sub-registers are those of as3543_write_subreg (kernel
  * 0xc0141ad4) and MBoot 0x122cc */
 int pmu_write(int reg, int sub, int value)
 {
+#ifdef CHARGER_WRITE
+    if (identified && pmu_id == 0x61 &&
+        reg == AS3543_CHARGER && sub == 1 && value == CHARGER_LINUX)
+        return charger_write();
+#endif
     /* The codec's supply only on the chip version it was seen on. `identified`:
      * read twice. */
     if (!identified || !address_ok(reg, sub) ||
@@ -208,7 +269,7 @@ bool ascodec_endofch(void)
     return value >= 0 && (value & CHG_ENDOFCH);
 }
 
-/* Only for the debug screen. There is no function to change it. */
+/* Only for the debug screen. Only charger_write() changes it. */
 int ascodec_read_charger(void)
 {
     return ascodec_read_pmu(AS3543_CHARGER, 1);

@@ -234,8 +234,8 @@ int _battery_voltage(void)
 }
 #endif
 
-/* The charger is never set up here, only looked at: it goes on as Linux left
- * it, and is safe by itself (the chip regulates). */
+/* The charger is only looked at here: it goes on as Linux left it, or as
+ * ascodec_init() set it, and is safe by itself (the chip regulates). */
 static bool charging;
 
 unsigned int power_input_status(void)

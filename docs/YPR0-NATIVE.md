@@ -16,6 +16,12 @@ brings back the normal system.
    it at every start (AS3543Init, 0xC0181C30 to 0xC0181C4C). Only in Rockbox
    itself, not in the menu or test program, only if register 0x20 was read
    twice as 0x61, and written only if it is different.
+   One more, in the menu and Rockbox but not in the test program: the charging
+   current. `charger_write()` changes 0x19.1 from 0x5c (MBoot: 4.20 V, 350 mA)
+   to 0x0c (Linux without a cable: 4.20 V, 55 mA), once at the start, on chip
+   0x61 only. It isn't on the list, so anything else for 0x19 is still refused.
+   Any other old value is left alone, and nothing is tried again. A cable
+   plugged in later charges with 55 mA; Linux would go back to 350 mA.
 3. PLLs, CPU speed and voltage (GPIO1_9), and the memory controller (ESDCTL)
    are left as found. Clock gates may be switched on, and off only for clocks
    a driver switched on itself.
