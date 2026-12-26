@@ -706,7 +706,12 @@ static bool buffer_handle(int handle_id, size_t to_buffer)
         if (rc <= 0) {
             /* Some kind of filesystem error, maybe recoverable if not codec */
             if (h->type == TYPE_CODEC) {
+                /* Part of a codec is of no use. Leave nothing of it, so that
+                   the codec thread takes it from the file instead of waiting
+                   for the rest for ever. */
                 logf("Partial codec");
+                h->widx = h->data;
+                h->end = h->filesize = h->start;
                 break;
             }
 

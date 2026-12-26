@@ -231,7 +231,7 @@ int codec_load_buf(int hid, struct codec_api *api)
 {
     int rc = bufread(hid, CODEC_SIZE, codecbuf);
 
-    if (rc < 0) {
+    if (rc <= 0) {
         logf("Codec: cannot read buf handle");
         return CODEC_ERROR;
     }
