@@ -37,6 +37,8 @@
 #include "viewport.h"
 #include "file.h"
 #include "splash.h"
+#include "powermgmt.h"
+#include "plugin.h"
 #include "core_alloc.h"
 
 #ifndef O_BINARY
@@ -860,6 +862,14 @@ int kbd_input(char* text, int buflen, ucschar_t *kbd)
                 {
                     FOR_NB_SCREENS(l)
                         screens[l].setfont(FONT_SYSFIXED);
+#ifdef HAVE_SUSPEND
+                    /* a plugin has to quit before the player can sleep */
+                    if (sys_suspend_pending() && plugin_is_running())
+                    {
+                        ret = -1;
+                        done = true;
+                    }
+#endif
                 }
                 break;
 

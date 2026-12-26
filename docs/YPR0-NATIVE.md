@@ -116,8 +116,14 @@ switch the player off.
 - A refusal (external power, a held button, a power chip that doesn't answer,
   a clock alarm that doesn't work, another memory setup) says so and Rockbox
   carries on.
-- A plugin is asked to quit first. One that ignores this (the menu of 2048
-  does) can't sleep: after about 10 seconds the player switches off normally.
+- A plugin is asked to quit first. One that ignores this is made to a second
+  later, when it next asks for a button: `apps/plugin.c` then runs its
+  `atexit()` function, stops its sound and returns to Rockbox, as
+  `exit_on_usb()` in a plugin does. Only a plugin that never asks for a button,
+  or that has a thread, timer or event callback but no `atexit()` function,
+  can't sleep: after about 10 seconds the player switches off normally.
+- On a card that Rockbox may not write to a plugin still runs, but doesn't keep
+  scores, settings or games. The first time it tries, Rockbox says so.
 
 ## Clock gates
 On the real bus an access to a block without its clock may hang. So a driver
