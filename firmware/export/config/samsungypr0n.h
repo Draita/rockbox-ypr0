@@ -131,7 +131,7 @@
 #define BATTERY_CAPACITY_MAX     600
 #define BATTERY_CAPACITY_INC     0
 #define CONFIG_BATTERY_MEASURE   VOLTAGE_MEASURE
-/* The charger stays as it is found, we only look at it */
+/* The chip charges, powermgmt-ypr0n.c starts and stops it */
 #define CONFIG_CHARGING          CHARGING_MONITOR
 #define HAVE_RESET_BATTERY_FILTER
 /* Can sleep instead of powering off, see suspend-ypr0n.c */

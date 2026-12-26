@@ -68,6 +68,9 @@ void power_off(void)
     audio_ypr0n_close();        /* mutes first, so that nothing pops */
 #endif
     marker_clear();             /* somebody wants it off, nothing failed */
+#ifndef BOOTLOADER
+    charger_close();
+#endif
     pmu_write(0x1b, 1, 0x00);   /* backlight */
     gpio_mute(true);
     pmu_write(0x20, 0, 0x03);
