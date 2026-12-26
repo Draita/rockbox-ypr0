@@ -80,7 +80,9 @@ static bool wait_released(void)
 
 /* The whole file, header, size and checksum. *image_size is without the 8
  * bytes at the end. */
-static const char *load(uint8_t *buf, size_t *image_size)
+/* The file system and the card, once: the start menu's USB Drive needs the
+ * card too, and a second storage_init() panics. */
+void native_storage_start(void)
 {
     static bool started;
 
@@ -91,6 +93,11 @@ static const char *load(uint8_t *buf, size_t *image_size)
         started = true;
         sleep(HZ / 10);
     }
+}
+
+static const char *load(uint8_t *buf, size_t *image_size)
+{
+    native_storage_start();
     if (!sd_ypr0n_inserted())
         return "No SD card in the\nplayer.";
     wdt_feed();

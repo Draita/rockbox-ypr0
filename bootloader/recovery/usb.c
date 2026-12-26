@@ -9,7 +9,6 @@
 
 #include "sd.h"
 #include "storage.h"
-#include "disk_cache.h"
 
 #define TYPE_PC         0x04    /* usb-ypr0n.c, the cable detector's answer */
 #define TYPE_CHARGER    0x40
@@ -110,13 +109,7 @@ void usb_drive_run(const char *why)
     /* The card is started here, as Rockbox does at boot; the menu never
      * needed it before. Only when the screen opens. The card's driver
      * takes a disk cache buffer to start, so its one-time init goes first. */
-    static bool card_up;
-    if (!card_up)
-    {
-        dc_init();
-        storage_init();     /* once: a second init panics */
-        card_up = true;
-    }
+    native_storage_start();
     if (!sd_present(IF_MD(0)))
     {
         show_page("USB Drive", "No card in\nthe player.\n\n"
