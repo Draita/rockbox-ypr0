@@ -206,6 +206,13 @@ int pmu_write(int reg, int sub, int value)
     ascodec_lock();
     int gate = has_subs(reg) ? select_sub(sub) : 0;
     int rc = gate;
+    if (rc >= 0 && reg == 0x18)
+    {
+        /* The others behind 0x18 are supply voltages: be sure of the one */
+        rc = read_reg(PMU_SELECT);
+        if (rc >= 0 && (rc & (PMU_SELECT_GATE | 7)) != (gate | sub))
+            rc = PMU_REFUSED;
+    }
     if (rc >= 0)
         rc = i2c_write_pmu(reg, value);
     if (rc >= 0 && has_subs(reg) && !gate)

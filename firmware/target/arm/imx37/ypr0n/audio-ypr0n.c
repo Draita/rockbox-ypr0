@@ -88,7 +88,8 @@ void audio_ypr0n_reopen(void)
 
 /* What the kernel does once, when its sound driver starts (AS3543Init from
  * 0xc0181c30, AS3543SetPLL at 0xc0181b34), in its order: supply, then clock.
- * Only what isn't there yet: after Linux nothing. */
+ * Only what isn't there yet: after Linux nothing. The second supply register
+ * only once the first one reads back right. */
 static void codec_power(void)
 {
     static const struct { uint8_t reg, sub, value; } want[] =
@@ -99,14 +100,32 @@ static void codec_power(void)
         { 0x1a, 5, 0x00 }, { 0x1a, 2, 0xcc }, { 0x1a, 7, 0x01 },
     };
 
+    bool supply = true;
+
     for (unsigned int i = 0; i < ARRAYLEN(want); i++)
     {
-        int now = pmu_read(want[i].reg, want[i].sub);
-        if (now < 0 || now == want[i].value)
+        const int reg = want[i].reg, sub = want[i].sub, value = want[i].value;
+
+        if (reg == 0x18 && !supply)
+        {
+            ramlog_printf("codec: %02x.%d not written", reg, sub);
             continue;
-        pmu_write(want[i].reg, want[i].sub, want[i].value);
-        ramlog_printf("codec: %02x.%d was %02x, now %02x", want[i].reg,
-                      want[i].sub, now, pmu_read(want[i].reg, want[i].sub));
+        }
+        int now = pmu_read(reg, sub);
+        if (now >= 0 && now != value)
+        {
+            int old = now;
+            int rc = pmu_write(reg, sub, value);
+            now = pmu_read(reg, sub);
+            ramlog_printf("codec: %02x.%d was %02x, now %02x (%d)", reg, sub,
+                          old, now, rc);
+            if (rc < 0 && reg == 0x18)
+                supply = false;
+        }
+        else if (now < 0)
+            ramlog_printf("codec: error %d reading %02x.%d", now, reg, sub);
+        if (reg == 0x18 && now != value)
+            supply = false;
     }
 }
 

@@ -165,7 +165,7 @@ void cold_log(void)
 }
 
 /* Not here: the headphone pin, because it would have to be driven against
- * whatever is plugged in; the codec's supply, which only goes on; clocks,
+ * whatever is plugged in; the codec's supply, which is never written back; clocks,
  * because MBoot's sources may be off. */
 void cold_put_back(void)
 {
