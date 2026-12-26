@@ -200,7 +200,13 @@ static bool on_now(void)
  */
 #define CHECK_TICKS     (20 * HZ)   /* CHECKING for longer: the guard is off */
 #define writing_ok()    (on_now() && (!g.pending || is_checker()))
-#define CHECK_ABORT()   do { if (g.dead) return aborted; } while (0)
+/* Where the check may be stopped: by who stopped it, or by the 20 s. Nobody
+ * need be waiting for it then: it makes that end itself, and before a write. */
+#define CHECK_ABORT()   do { \
+        if (!g.dead && TIME_AFTER(current_tick, g.check_end)) \
+            abandon("the check took too long"); \
+        if (g.dead) return aborted; \
+    } while (0)
 
 static const char aborted[] = "the check was stopped";
 
