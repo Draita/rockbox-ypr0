@@ -431,6 +431,11 @@ What happens:
    Music plays on until the PC wants the drive.
 3. Rockbox saves what waits, closes its files and lets go of the card
    (`sdguard_lend()`). Only then the PC gets its first answer.
+   In a plugin: one that knows about USB cleans up and shows the USB screen
+   itself, with its memory still taken, so `usb_storage.c` has its own 128 kB.
+   One that doesn't is ended after a second (`apps/plugin.c`), then Rockbox does.
+   If the PC wrote anything, step 5 needs memory too: in a plugin that holds all
+   of it Rockbox then can't save until a restart.
 4. The PC may write if Rockbox itself may: `/.rocknative/allow-writes` is there
    and the card was good at the start. Otherwise the drive is write protected.
    What the PC writes isn't looked at, it is the whole card.
@@ -493,6 +498,20 @@ builds compared), except for the following.
 | Card | seen as `/`, hosted as `/mnt/mmc` | playlists of the hosted build are understood, the settings go through the same tool |
 | CPU | always 532 MHz, but it stops when idle | rule 3. Under Linux 200 or 532 MHz, and it never stops (`mxc_jtag_enabled`) |
 | Directory cache, database in RAM | there | hosted Linux has its own cache |
+
+## Game Boy emulators
+gpSP and Rockboy draw straight into the picture that the IPU sends:
+`rb->lcd_get_scanout()` gives its address (`FRAME`, 24 bit, not cached). It
+returns NULL when the screen is off or gets its pixels over SPI; then they draw
+in Rockbox's framebuffer and call `lcd_update()`, as Rockboy also does for a
+rotated picture or with its statistics on. The framebuffer doesn't have the
+game's picture in it, only what is around it. No register of the IPU is touched,
+so nothing has to be put back at the end.
+
+New code from gpSP's translator is only cleaned from L1 (`gpsp_cache_sync()`):
+L2 is behind both L1 caches, so it can stay; Samsung's kernel does the same in
+`v6_coherent_kern_range`. The IPU could fetch RGB565 itself,
+but that would only save about 3 % of the time of a frame.
 
 ## The offline map (`aarhusmap.rock`)
 Its source is in its own repository, not here; `env/build-native.sh` there builds

@@ -157,12 +157,40 @@ static void sound_stop(void)
 }
 
 /** picture **/
+#ifdef HAVE_LCD_SCANOUT
+/* 24 bit colour of the low byte and of the high byte of a pixel */
+static uint32_t rgb_table[512];
+
+static void make_table(void)
+{
+    for (unsigned i = 0; i < 256; i++)
+    {
+        unsigned b = i & 31, g = i >> 5, r = i >> 3, h = i & 7;
+        rgb_table[i] = (b << 3 | b >> 2) | g << 10;
+        rgb_table[i + 256] = (h << 5 | h >> 1) << 8 | (r << 3 | r >> 2) << 16;
+    }
+}
+#endif
+
 static void video_refresh(const void *data, unsigned w, unsigned h, size_t pitch)
 {
     frames_run++;
     if (!data)
         return;             /* skipped frame */
     frames_shown++;
+#ifdef HAVE_LCD_SCANOUT
+    /* Straight to the screen: Rockbox's framebuffer would be written and read
+     * again for nothing. It keeps the text around the picture. */
+    char *out = rb->lcd_get_scanout();
+    if (out)
+    {
+        extern void gpsp_blit(void *dst, const void *src, const uint32_t *table);
+        out += (SCREEN_Y * LCD_WIDTH + (LCD_WIDTH - GBA_W) / 2) * 3;
+        for (unsigned y = 0; y < h; y++, out += LCD_WIDTH * 3)
+            gpsp_blit(out, (const char *)data + y * pitch, rgb_table);
+        return;
+    }
+#endif
     for (unsigned y = 0; y < h; y++)
     {
         const uint16_t *s = (const uint16_t *)((const char *)data + y * pitch);
@@ -490,6 +518,9 @@ enum plugin_status plugin_start(const void *parameter)
     rb_atexit(cleanup);
     warn_no_saves();
 
+#ifdef HAVE_LCD_SCANOUT
+    make_table();
+#endif
     backlight_ignore_timeout();
     draw_screen();
     rb->button_clear_queue();

@@ -78,8 +78,11 @@ void emu_run(void)
         if(*rb->current_tick-timeten>=10)
         {
             timeten=*rb->current_tick;
-            if(framesin<6) options.frameskip++;
-            if(framesin>6) options.frameskip--;
+            /* Having had to wait for the sound means that there is time left,
+             * also if only 5 frames fell in these 10 ticks */
+            if(framesin<6 && !pcm.waited) options.frameskip++;
+            if(framesin>6 || pcm.waited) options.frameskip--;
+            pcm.waited=0;
             if(options.frameskip>options.maxskip) options.frameskip=options.maxskip;
             if(options.frameskip<0) options.frameskip=0;
             framesin=0;
