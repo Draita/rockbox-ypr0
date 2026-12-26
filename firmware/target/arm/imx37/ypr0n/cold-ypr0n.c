@@ -79,11 +79,14 @@ void cold_board(void)
         pads++;
     }
 
-    /* Two the kernel sets together with the panel's SPI and the radio's I2C */
-    if (CTL(PAD_SD2_CMD) != 0xe0)
-        CTL(PAD_SD2_CMD) = 0xe0;
+    /* Two the kernel sets with the panel's SPI and the radio's I2C. The first
+     * can't tell whether that was done: a player shows a0 for the kernel's e0. */
     if (IOMUXC_GROUP_H3 != 0x100)
+    {
+        CTL(PAD_SD2_CMD) = 0xe0;
         IOMUXC_GROUP_H3 = 0x100;
+        pads += 2;
+    }
 
     int clock = srtc_start();
     if (pads || clock)
