@@ -294,7 +294,8 @@ Neither source switches a supply or a clock for the chip, nor does this driver.
 
 Rules:
 - The chip is held in reset except while the radio is in use, and during the
-  0.4 s at start in which `si4700_init()` looks for it. `audio_ypr0n_close()`
+  0.4 s at start in which `si4700_init()` looks for it (`sound_start()` in `main.c`: a thread, while
+  the main thread reads the card). `audio_ypr0n_close()`
   puts it back, so that covers power off and sleep. Panics, exceptions, restarts
   and the lost battery measurement do it with `gpio_radio_off()`.
 - Every transfer has the time limits of `i2c-imx37.c`. After an error the bus is
@@ -340,6 +341,12 @@ Four layers, each of which refuses on its own:
 3. `sdmmc_host.c`: writes only come from the guard.
 4. `sd-ypr0n.c`: the command filter. CMD24 and CMD25 pass, erase, lock, CSD,
    CID and write protect commands never do.
+
+The check takes 2.7 s for a card of 64 GB in the emulator. 1.9 s of that is
+reading both FATs, 15 MB. They have to be compared, so only a faster clock for
+the card would shorten it much. The first FAT stays in RAM until the check is
+over, to follow the chains without the card. If there is no room for it (four
+bytes per cluster) the chains are read again, with the same result.
 
 Each write: status, CRC, busy with a time limit, CMD13. FAT and folder sectors
 are read back. At most three tries, then writing is off until the next start,

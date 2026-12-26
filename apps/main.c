@@ -544,6 +544,28 @@ bool sdguard_allowed(void)
 }
 #endif
 
+/* The radio and the sound chip take 0.6 s to start, nearly all of it waiting.
+ * The card can be read meanwhile. */
+static void sound_start_thread(void) INIT_ATTR;
+static void sound_start_thread(void)
+{
+    radio_init();
+    pcm_init();
+}
+
+/* The thread to wait for before anything uses the two, or 0 */
+static unsigned int INIT_ATTR sound_start(void)
+{
+    static uint32_t stack[(DEFAULT_STACK_SIZE + 0x800) / sizeof (uint32_t)];
+    unsigned int id = create_thread(sound_start_thread, stack, sizeof (stack), 0,
+                                    "sound start"
+                                    IF_PRIO(, PRIORITY_USER_INTERFACE)
+                                    IF_COP(, CPU));
+    if (!id)
+        sound_start_thread();
+    return id;
+}
+
 /* Saving is for those who ask for it, on a card without any errors */
 static void INIT_ATTR allow_writes(void)
 {
@@ -705,7 +727,9 @@ static void init(void)
     powermgmt_init();
 #endif
 
-#if CONFIG_TUNER
+#ifdef SAMSUNG_YPR0N
+    unsigned int sound_id = sound_start();
+#elif CONFIG_TUNER
     radio_init();
 #endif
     prng_init();  /* After RTC */
@@ -847,13 +871,17 @@ static void init(void)
         }
     }
 
+#ifndef SAMSUNG_YPR0N
     pcm_init();
+#endif
     dsp_init();
 
 #ifdef HAVE_GUARDED_WRITES
     allow_writes();
 #endif
 #ifdef SAMSUNG_YPR0N
+    if (sound_id)
+        thread_wait(sound_id);
     crash_report();     /* if the last run ended in one */
 #endif
 #ifdef YPR0N_USB_HW
