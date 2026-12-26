@@ -1367,8 +1367,12 @@ static bool usb_audio_fast_transfer_complete(int ep, int dir, int status, int le
 
         /* guard against IRQ to avoid race with completion audio completion */
         int oldlevel = disable_irq_save();
-        /* setup a new transaction except if we ran out of buffers */
-        if(rx_usb_idx != rx_play_idx)
+        /* setup a new transaction except if we ran out of buffers. The slot
+         * before rx_play_idx is still being played, so it stays free: that
+         * also keeps a full ring apart from an empty one (rx_usb_idx ==
+         * rx_play_idx), which playback_audio_get_more() took for underflow
+         * and never recovered from. */
+        if(((rx_usb_idx + 1) % NR_BUFFERS) != rx_play_idx)
         {
             logf("usbaudio: new transaction");
             usb_drv_recv_nonblocking(EP_ISO_OUT, rx_buffer, BUFFER_SIZE);
