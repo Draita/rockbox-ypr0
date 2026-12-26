@@ -186,14 +186,15 @@ static inline void usb_stack_enable(bool enable)
 }
 
 #ifdef HAVE_HOTSWAP
-static inline void usb_handle_hotswap(long id)
+static inline void usb_handle_hotswap(long id, int drive)
 {
+    (void)drive;
     switch(id)
     {
     case SYS_HOTSWAP_INSERTED:
     case SYS_HOTSWAP_EXTRACTED:
-#ifdef HAVE_HOTSWAP_STORAGE_AS_MAIN /* the only drive */
-        usb_core_hotswap_event(0, id == SYS_HOTSWAP_INSERTED);
+#ifdef HAVE_HOTSWAP_STORAGE_AS_MAIN /* not always the second drive */
+        usb_core_hotswap_event(drive, id == SYS_HOTSWAP_INSERTED);
 #else
         usb_core_hotswap_event(1, id == SYS_HOTSWAP_INSERTED);
 #endif
@@ -325,8 +326,9 @@ static inline void usb_stack_enable(bool enable)
 }
 
 #ifdef HAVE_HOTSWAP
-static inline void usb_handle_hotswap(long id)
+static inline void usb_handle_hotswap(long id, int drive)
 {
+    (void)drive;
 #if CONFIG_STORAGE_HAS(MMC)
     switch(id)
     {
@@ -560,7 +562,7 @@ static void NORETURN_ATTR usb_thread(void)
 #if CONFIG_STORAGE_HAS(MMC)
         case USB_REENABLE:
 #endif
-            usb_handle_hotswap(ev.id);
+            usb_handle_hotswap(ev.id, ev.data);
             break;
 #endif
 
