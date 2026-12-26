@@ -351,6 +351,8 @@ static struct usb_class_driver_ep_allocation ep_allocs[2] = {
 bool alloc_failed = false;
 bool usb_audio_playing = false;
 int tmp_saved_vol;
+/* the player's own volume when the PC connected: the PC may lower it, never raise it */
+static int player_vol;
 
 /* buffers used for usb, queuing and playback */
 static unsigned char *rx_buffer;
@@ -986,7 +988,8 @@ static bool feature_unit_set_volume(int value, uint8_t cmd)
 
     // setvol does range checking for us!
     // we cannot guarantee the host will send us a volume within our range
-    global_status.volume = usb_audio_volume_to_db(value, sound_numdecimals(SOUND_VOLUME));
+    int db = usb_audio_volume_to_db(value, sound_numdecimals(SOUND_VOLUME));
+    global_status.volume = MIN(db, player_vol);
     setvol();
     return true;
 }
@@ -997,7 +1000,7 @@ static bool feature_unit_get_volume(int *value, uint8_t cmd)
     {
         case USB_AC_CUR_REQ: *value = db_to_usb_audio_volume(sound_current(SOUND_VOLUME), sound_numdecimals(SOUND_VOLUME)); break;
         case USB_AC_MIN_REQ: *value = db_to_usb_audio_volume(sound_min(SOUND_VOLUME), sound_numdecimals(SOUND_VOLUME)); break;
-        case USB_AC_MAX_REQ: *value = db_to_usb_audio_volume(sound_max(SOUND_VOLUME), sound_numdecimals(SOUND_VOLUME)); break;
+        case USB_AC_MAX_REQ: *value = db_to_usb_audio_volume(player_vol, sound_numdecimals(SOUND_VOLUME)); break;
         case USB_AC_RES_REQ: *value = db_to_usb_audio_volume(sound_steps(SOUND_VOLUME), sound_numdecimals(SOUND_VOLUME)); break;
         default:
             logf("usbaudio: feature unit VOLUME doesn't support %s setting", usb_audio_ac_ctl_req_str(cmd));
@@ -1188,7 +1191,7 @@ static int usb_audio_init_connection(void)
 
     usb_as_playback_intf_alt = 0;
     set_playback_sampling_frequency(HW_SAMPR_DEFAULT);
-    tmp_saved_vol = sound_current(SOUND_VOLUME);
+    player_vol = tmp_saved_vol = sound_current(SOUND_VOLUME);
     usb_audio_playing = false;
     return 0;
 }
@@ -1209,6 +1212,10 @@ static void usb_audio_disconnect(void)
     usb_audio_stop_playback();
     usb_audio_free_buf();
     usbaudio_active = false;
+
+    /* the player's own volume comes back, also after a mute or a lower PC volume */
+    global_status.volume = player_vol;
+    setvol();
 }
 
 bool usb_audio_get_active(void)
