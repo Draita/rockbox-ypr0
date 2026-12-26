@@ -181,6 +181,13 @@ static int WRAPPER(close)(int fildes)
     return rc;
 }
 
+static int plugin_open_utf8(const char *path, int oflag)
+{
+    int fildes = open_utf8(path, oflag);
+    plugin_check_open_close__open(fildes);
+    return fildes;
+}
+
 static void plugin_check_open_close__exit(void)
 {
     if (current_plugin_handle)
@@ -209,6 +216,7 @@ static void plugin_check_open_close__exit(void)
 
 #else /* !HAVE_PLUGIN_CHECK_OPEN_CLOSE */
 
+#define plugin_open_utf8 open_utf8
 #define PCOC_WRAPPER(_x_) FS_PREFIX(_x_)
 #define plugin_check_open_close__enter()
 #define plugin_check_open_close__exit()
@@ -779,7 +787,7 @@ static const struct plugin_api rockbox_api = {
 #endif /* HAVE_BUTTON_LIGHT */
 
     /* file */
-    open_utf8,
+    plugin_open_utf8,
     PCOC_WRAPPER(open),
     PCOC_WRAPPER(creat),
     PCOC_WRAPPER(close),
