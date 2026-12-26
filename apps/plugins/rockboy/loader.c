@@ -1,3 +1,4 @@
+#include <errno.h>
 #include "rockmacros.h"
 #include "defs.h"
 #include "regs.h"
@@ -291,7 +292,8 @@ void sn_load(void)
 
 void cleanup(void)
 {
-    if (sram_save() < 0 && mbc.batt && ram.loaded && mbc.ramsize)
+    if (sram_save() < 0 && mbc.batt && ram.loaded && mbc.ramsize &&
+        errno != EROFS) /* else the core has said so */
         rb->splash(HZ*2, "Could not save the game");
     rtc_save();
     /* IDEA - if error, write emergency savestate..? */

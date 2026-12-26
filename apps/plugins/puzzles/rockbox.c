@@ -215,6 +215,7 @@
  *  [2]: https://en.wikipedia.org/wiki/Xiaolin_Wu%27s_line_algorithm
  */
 
+#include <errno.h>
 #include "plugin.h"
 
 #include "help.h"
@@ -3373,7 +3374,8 @@ static void save_game(void)
     int fd = rb->open(fname, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if(fd < 0)
     {
-        rb->splash(HZ, "Could not save the game");
+        if(errno != EROFS) /* else the core has said so */
+            rb->splash(HZ, "Could not save the game");
         return;
     }
     midend_serialize(me, write_wrapper, (void*) fd);

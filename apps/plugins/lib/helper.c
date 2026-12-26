@@ -210,8 +210,5 @@ void handle_system_events(void)
 
 void warn_no_saves(void)
 {
-#ifdef HAVE_READONLY_STORAGE
-    if (!rb->file_exists(ROCKBOX_DIR "/allow-writes"))
-        rb->splash(HZ*2, "Read-only card: the game can't be saved");
-#endif
+    /* plugin.c says so at the first write that fails */
 }

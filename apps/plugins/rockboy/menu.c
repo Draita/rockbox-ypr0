@@ -4,6 +4,7 @@
 /* Note: this file only exposes one function: do_user_menu().        */
 /*********************************************************************/
 
+#include <errno.h>
 #include "lib/helper.h"
 #include "button.h"
 #include "rockmacros.h"
@@ -285,7 +286,7 @@ static bool do_slot(int slot_id, bool is_load) {
     /* load/save file */
     if (do_file(path_buf, desc_buf, is_load))
         return true;
-    if (!is_load)
+    if (!is_load && errno != EROFS) /* else the core has said so */
         rb->splash(HZ*2, "Could not save");
     return false;
 }
