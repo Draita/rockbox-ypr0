@@ -128,6 +128,9 @@ int do_user_menu(void) {
 
     rb->lcd_setfont(FONT_SYSFIXED); /* Reset the font */
     rb->lcd_clear_display(); /* Clear display for screen size changes */
+#ifdef HAVE_LCD_SCANOUT
+    rb->lcd_update(); /* the game only draws its own part */
+#endif
 
     /* Keep the RTC in sync */
 #if CONFIG_RTC

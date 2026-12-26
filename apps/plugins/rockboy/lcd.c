@@ -64,6 +64,16 @@ unsigned char *vdest;
 fb_data *vdest;
 #endif
 
+#ifdef HAVE_LCD_SCANOUT
+/* The picture as wide as on the screen, three words for four pixels, before it
+ * is copied to the screen at once. Only if it isn't rotated and has no text in
+ * it, otherwise it goes through the framebuffer. */
+static unsigned int rows[144][LCD_WIDTH * 3 / 4];
+static unsigned int pal24[64];  /* PAL in words */
+static bool direct;
+static int next_row;            /* the first one not drawn yet */
+#endif
+
 static fb_data* get_framebuffer(void)
 {
     struct viewport *vp_main = *(rb->screens[SCREEN_MAIN]->current_viewport);
@@ -780,6 +790,10 @@ void lcd_begin(void)
     }
 #endif
     WY = R_WY;
+#ifdef HAVE_LCD_SCANOUT
+    direct = !options.rotate && !options.showstats && rb->lcd_get_scanout();
+    next_row = 0;
+#endif
 }
 
 #ifdef HAVE_LCD_COLOR
@@ -789,6 +803,57 @@ int SCALEHL IDATA_ATTR=1<<16;
 int SCALEHS IDATA_ATTR=1<<16;
 int swidth  IDATA_ATTR=160;
 int sremain IDATA_ATTR=LCD_WIDTH-160;
+#endif
+
+#ifdef HAVE_LCD_SCANOUT
+/* Four pixels to three words */
+#define PACK(a, b, c, d) \
+    ({ unsigned int b_ = (b), c_ = (c); \
+       d_[0] = (a) | b_ << 24; \
+       d_[1] = b_ >> 8 | c_ << 16; \
+       d_[2] = c_ >> 16 | (d) << 8; d_ += 3; })
+
+static void direct_line(void)
+{
+    const byte *s = BUF;
+    unsigned int *d_ = rows[L];
+    const unsigned int *p = pal24;
+
+    if (SCALEWL == 1 << 16)
+    {
+        for (int i = 0; i < 160 / 4; i++, s += 4)
+            PACK(p[s[0]], p[s[1]], p[s[2]], p[s[3]]);
+    }
+    else /* 160 to 240: each second pixel twice, the same ones as below */
+    {
+        for (int i = 0; i < 160 / 8; i++, s += 8)
+        {
+            unsigned int b = p[s[1]], d = p[s[3]], f = p[s[5]], h = p[s[7]];
+            PACK(p[s[0]], b, b, p[s[2]]);
+            PACK(d, d, p[s[4]], f);
+            PACK(f, p[s[6]], h, h);
+        }
+    }
+
+    /* A line that was left out, as just after the start, is like this one */
+    for (; next_row < L; next_row++)
+        memcpy(rows[next_row], rows[L], sizeof (rows[0]));
+    next_row = L + 1;
+}
+
+static void direct_show(void)
+{
+    char *out = rb->lcd_get_scanout();
+    if (!out) /* switched off since the first line */
+        return;
+
+    out += (options.scaling == 0 ? S2 : options.scaling == 1 ? S3 : S1) * 3;
+    for (int line = 0, at = 0x8000; line < 144; line++)
+    {
+        for (; at >> 16 <= line; at += SCALEHS, out += LCD_WIDTH * 3)
+            memcpy(out, rows[line], swidth * 3);
+    }
+}
 #endif
 
 void setvidmode(void)
@@ -925,6 +990,16 @@ void lcd_refreshline(void)
     }
     spr_scan();
 
+#ifdef HAVE_LCD_SCANOUT
+    if (direct)
+    {
+        direct_line();
+        if (L == 143)
+            direct_show();
+        return;
+    }
+#endif
+
 #if !defined(HAVE_LCD_COLOR)
 #if LCD_DEPTH == 1
     if (scanline_ind == 7)
@@ -1043,6 +1118,9 @@ static void updatepalette(int i)
     if(memcmp(&PAL[i], &px, sizeof(fb_data)))
     {
         PAL[i] = px;
+#ifdef HAVE_LCD_SCANOUT
+        pal24[i] = px.b | px.g << 8 | px.r << 16;
+#endif
 #if defined(HAVE_LCD_MODES) && (HAVE_LCD_MODES & LCD_MODE_PAL256)
         rb->lcd_pal256_update_pal(PAL);
 #endif
@@ -1086,7 +1164,6 @@ void vram_write(addr a, byte b)
     if (a >= 0x1800) return;
     patdirty[((R_VBK&1)<<9)+(a>>4)] = 1;
     anydirty = 1;
-    pal_dirty();
 }
 
 void vram_dirty(void)
@@ -1119,4 +1196,5 @@ void lcd_reset(void)
     memset(&lcd, 0, sizeof lcd);
     lcd_begin();
     vram_dirty();
+    pal_dirty();
 }

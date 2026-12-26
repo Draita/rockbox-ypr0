@@ -83,7 +83,10 @@ int rockboy_pcm_submit(void)
     }
 
     while (!doneplay)
-    {rb->yield();}
+    {
+        pcm.waited = 1;
+        rb->yield();
+    }
 
     doneplay=0;
 

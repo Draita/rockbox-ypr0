@@ -11,6 +11,7 @@ struct pcm
     int stereo;
     short *buf;
     int pos;
+    int waited;     /* for the end of the last piece of sound */
 };
 
 extern struct pcm pcm;
