@@ -5814,6 +5814,8 @@ bool tagcache_splash_build(bool commit_only, bool run_once, bool voice)
     logf("tc_stat.ready_state: %d", tc_stat.ready_state);
 #ifdef HAVE_GUARDED_WRITES
     bool leave = false, before = true;
+    struct queue_event later[4];    /* nobody can handle these at the start */
+    unsigned int events = 0;
 #endif
     while (tagcache_is_modifying())
     {
@@ -5827,9 +5829,12 @@ bool tagcache_splash_build(bool commit_only, bool run_once, bool voice)
             int button = button_get(false);
             if (button & SYS_EVENT)
             {
-                /* not for here, and at the start nobody can handle it yet */
-                button_queue_post(button, button_get_data());
-                leave = true;
+                later[events].id = button;
+                later[events++].data = button_get_data();
+                /* Headphones for example come with every start */
+                if (button == SYS_POWEROFF || button == SYS_REBOOT ||
+                    button == SYS_USB_CONNECTED || events == ARRAYLEN(later))
+                    leave = true;
             }
             else if (!before && button != BUTTON_NONE &&
                      !(button & (BUTTON_REL | BUTTON_REPEAT)))
@@ -5895,6 +5900,10 @@ bool tagcache_splash_build(bool commit_only, bool run_once, bool voice)
         else
             sleep(HZ/4);
     }
+#ifdef HAVE_GUARDED_WRITES
+    for (unsigned int i = 0; i < events; i++)
+        button_queue_post(later[i].id, later[i].data);
+#endif
     return retval;
 }
 #endif /*!defined(__PCTOOL__)*/
