@@ -60,6 +60,9 @@ int main(void)
      * start that failed, and when Rockbox can't be started. */
     if (!from_linux && normal_start() && !middle_held())
         start_rockbox();
+    else
+        why_menu = from_linux ? "Started from Linux" :
+                   normal_start() ? "Middle button held" : "Last start failed";
 
     /* A few times at most: then something keeps pressing buttons */
     for (int i = 0; i < 10; i++)

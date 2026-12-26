@@ -76,6 +76,8 @@ void NORETURN_ATTR switch_off(void)
 const char * const items[] =
     { "Rockbox, no Linux", "LightROM", "Switch off" };
 
+const char *why_menu;
+
 #define ITEM_Y(i)       (52 + (i) * 44)
 #define ITEM_HEIGHT     36
 #define COUNT_Y         200
@@ -94,6 +96,8 @@ int menu(void)
     draw_page("START MENU", "");
     for (unsigned int i = 0; i < ARRAYLEN(items); i++)
         draw_item(i, selected);
+    if (why_menu)
+        draw_why(35, why_menu);
     con_big(6, 240, 2, "Up/Down, then the");
     con_big(6, 260, 2, "middle or Power");
     send(0, LCD_HEIGHT);

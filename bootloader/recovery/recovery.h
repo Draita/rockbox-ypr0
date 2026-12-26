@@ -70,6 +70,10 @@ extern bool from_linux;
 enum { ITEM_ROCKBOX, ITEM_LIGHTROM, ITEM_OFF };
 extern const char * const items[];
 
+/* Why the menu is up: the reason text, first line shown. Set in main.c and
+ * start.c. */
+extern const char *why_menu;
+
 /* One file per part; the parts call each other through these */
 void set_marker(uint32_t step);
 void button_tick(void);
@@ -77,6 +81,7 @@ void feed(void);
 int wait_button(int ticks);
 void send(int y, int height);
 void draw_line(int y, int height, const char *text, bool invert);
+void draw_why(int y, const char *text);
 void draw_page(const char *title, const char *text);
 void show_page(const char *title, const char *text);
 void draw_pins(void);

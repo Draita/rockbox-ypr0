@@ -45,6 +45,18 @@ void show_page(const char *title, const char *text)
     send(0, LCD_HEIGHT);
 }
 
+/* The first line of a reason, at most COLUMNS characters */
+void draw_why(int y, const char *text)
+{
+    char line[COLUMNS + 1];
+    int n = 0;
+
+    for (; n < COLUMNS && text[n] && text[n] != '\n'; n++)
+        line[n] = text[n];
+    line[n] = 0;
+    con_big(6, y, 2, line);
+}
+
 /* For finding dead buttons: what the pins read now (0 = pressed, Power 1) and
  * how they are set up. Two small lines at the bottom. */
 #define PINS_Y          284

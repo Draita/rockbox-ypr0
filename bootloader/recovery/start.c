@@ -64,6 +64,7 @@ void start_rockbox(void)
     if (!bad)
         bad = native_start();
     set_marker(STEP_MENU);
+    why_menu = bad;
 
     ramlog_printf("menu: not started: %s", bad);
     char text[200];
