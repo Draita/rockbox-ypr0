@@ -28,8 +28,10 @@
 
 #ifdef HAVE_GUARDED_WRITES
 
+const char sdguard_slow[] = "the card answers slowly";
+long sdg_slow_end;
+
 #ifdef YPR0N_BACKGROUND_CHECK
-#define CHECK_TICKS     (20 * HZ)   /* CHECKING for longer: the guard is off */
 #define CHECK_ABORT()   do { \
         if (!sdg.dead && TIME_AFTER(current_tick, sdg.check_end)) \
             sdg_abandon("the check took too long"); \
@@ -84,6 +86,8 @@ uint32_t sdg_next_of(uint32_t c)
         return letoh32(whole_fat[c]) & ENTRY_MASK;
 
     uint32_t sector = c / FAT_ENTRIES;
+    if (sdg_too_slow())
+        return 0;
     if (sector < chain_at || sector >= chain_at + CHAIN_CHUNK)
     {
         chain_at = MIN(sector, sdg.l.fat_sectors - CHAIN_CHUNK);
@@ -256,6 +260,8 @@ static const char * check_fats(uint32_t *differs)
             return reading;
         sdguard_progress();
         CHECK_ABORT();
+        if (sdg_too_slow())
+            return sdguard_slow;
 
         for (uint32_t i = 0; i < n * FAT_ENTRIES; i += FAT_ENTRIES)
         {
@@ -417,7 +423,7 @@ const char * sdg_check_folder(uint32_t c, int *twins, uint32_t *sector,
 
         /* Ours are read to the end, others mostly end soon: 4 sectors, then as
          * much again as there was */
-        uint32_t n = ours ? sdg.l.cluster_sectors : MIN(sdg.l.cluster_sectors, 4);
+        uint32_t n = MIN(sdg.l.cluster_sectors, ours ? FAT_CHUNK : 4);
         for (uint32_t s = 0; s < sdg.l.cluster_sectors; s += n, n = s)
         {
             if (end && !ours)
@@ -492,6 +498,8 @@ static const char * check_folders(void)
                 more = true;
                 sdguard_progress();
                 CHECK_ABORT();
+                if (sdg_too_slow())
+                    return sdguard_slow;
                 const char *why = sdg_check_folder(c, NULL, NULL, NULL);
                 if (why)
                     return why;
@@ -511,6 +519,7 @@ const char * sdguard_start(void)
     if (done && !sdg_again)
         return "it was checked before";
     done = true;
+    sdg_slow_end = current_tick + CHECK_TICKS;
     if (!sdg_again)
         mutex_init(&sdg.lock);
 
@@ -573,6 +582,10 @@ const char * sdguard_start(void)
         why = check_folders();
     if (!why && (uint64_t)sdg.free * sdg.l.cluster_sectors / 2 < MIN_FREE_KB)
         why = "the card is full";
+    if (sdg_too_slow()) /* before the first write */
+        why = sdguard_slow;
+    if (why)
+        ramlog_printf("card check: %s", why);
 
     if (!why)
     {
@@ -631,6 +644,7 @@ static const char * reserve(void)
     if (done && !sdg_again)
         return "it was checked before";
     done = true;
+    sdg_slow_end = current_tick + CHECK_TICKS;
     if (!sdg_again)
         mutex_init(&sdg.lock);
 
@@ -703,6 +717,8 @@ static const char * run_check(void)
         why = check_folders();
     if (!why && (uint64_t)sdg.free * sdg.l.cluster_sectors / 2 < MIN_FREE_KB)
         why = "the card is full";
+    if (sdg_too_slow()) /* before the first write */
+        why = sdguard_slow;
     CHECK_ABORT();
 
     if (!why)

@@ -140,7 +140,8 @@ const char * sdg_find_way(uint32_t differs)
     const char *why = not_taken;
 
     sdg.checking = true;
-    for (int way = 0; way < SD_WRITE_WAYS && why == not_taken && on_now();
+    for (int way = 0; way < SD_WRITE_WAYS && why == not_taken && on_now() &&
+                      !sdg_too_slow();
          way++)
     {
         sd_ypr0n_set_write_way(way);

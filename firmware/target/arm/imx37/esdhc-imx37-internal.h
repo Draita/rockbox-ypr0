@@ -58,9 +58,9 @@
 #include "mmu-imx37.h"
 #include "sdma-imx37.h"
 #endif
+#include "ramlog.h"
 #ifdef SDMMC_HOST_CHECK_CARD
 #include "crc32.h"
-#include "ramlog.h"
 #endif
 
 #if defined(HAVE_GUARDED_WRITES) && defined(BOOTLOADER)
@@ -144,6 +144,7 @@
 #define LIMIT_IDLE          500000  /* 500 ms as Samsung (c0154718) */
 #define LIMIT_COMMAND       20000
 #define LIMIT_DATA          500000  /* a card may take 100 ms */
+#define LIMIT_DATA_FIRST    200000  /* until it is tried again */
 #define LIMIT_BUSY          500000
 #define LIMIT_WRITE_BUSY    1000000 /* the standard has 250 or 500 ms */
 #define LIMIT_STORING       (10*HZ) /* before it is started over; in ticks */
@@ -176,6 +177,8 @@ struct esdhc_state
     uint32_t bus_clock;
     unsigned int refused;   /* commands the read-only guard stopped */
     unsigned int errors;    /* commands which failed */
+    uint32_t bad_argument;  /* of the last transfer that failed, */
+    unsigned int bad_tries; /* how often, 0: it went well after all */
 #ifdef YPR0N_SD_HIGH_SPEED
     bool fast;              /* the card is in high speed mode */
     bool slow;              /* but goes slower, it was written to */

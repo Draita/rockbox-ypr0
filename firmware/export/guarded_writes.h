@@ -55,6 +55,7 @@ struct sdguard_layout
 
 /* Check the card and allow writing. NULL, or why not. Once, at start. */
 const char * sdguard_start(void);
+extern const char sdguard_slow[];   /* the answer after 20 s */
 bool sdguard_on(void);
 #ifdef YPR0N_BACKGROUND_CHECK
 /*

@@ -234,12 +234,13 @@ int esdhc_dma_read(const struct sdmmc_host_command *cmd, int pieces)
 int esdhc_read_data(const struct sdmmc_host_command *cmd)
 {
     uint8_t *buf = cmd->buffer;
+    const unsigned int limit = esdhc.bad_tries ? LIMIT_DATA : LIMIT_DATA_FIRST;
     struct patience p;
     uint32_t status;
 
     for (int block = 0; block < cmd->nr_blocks; block++)
     {
-        esdhc_patience_start(&p, LIMIT_DATA);
+        esdhc_patience_start(&p, limit);
 #ifdef YPR0N_SD_IRQ
         /* the first takes a tenth of a millisecond or more, the others less */
         p.wake = IRQ_READ_READY | IRQ_DATA_ERRORS;
@@ -263,7 +264,7 @@ int esdhc_read_data(const struct sdmmc_host_command *cmd)
     }
 
     /* the CRC of the last block is known only now */
-    esdhc_patience_start(&p, LIMIT_DATA);
+    esdhc_patience_start(&p, limit);
     while (!((status = ESDHC_IRQSTAT) & (IRQ_DATA_DONE | IRQ_DATA_ERRORS)))
         if (!esdhc_patience_wait(&p, true))
             return SDMMC_STATUS_TIMEOUT;

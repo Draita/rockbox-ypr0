@@ -559,9 +559,12 @@ static void init(void)
 #include "guarded_writes.h"
 #include "sd-target.h"
 
+static long check_since;        /* on the screen, 0: not there */
+
 void sdguard_progress(void)
 {
     static int count;
+    static int shown;
 #ifdef YPR0N_BACKGROUND_CHECK
     /* The check in its own thread: no feeding, a main thread which hangs
      * must be seen. It yields every time, music and menu go first. */
@@ -572,6 +575,13 @@ void sdguard_progress(void)
     }
 #endif
     wdt_feed();
+    int seconds = check_since ? (current_tick - check_since) / HZ : 0;
+    if (seconds >= 5 && seconds != shown)
+    {
+        shown = seconds;
+        lcd_putsf(0, 2, "%d seconds", seconds);
+        lcd_update();
+    }
     if (++count % 16 == 0)
         yield();
 }
@@ -589,8 +599,10 @@ bool sdguard_allowed(void)
 }
 #endif
 
+#ifdef YPR0N_FAST_START
 /* The radio and the sound chip take 0.6 s to start, nearly all of it waiting.
- * The card can be read meanwhile. */
+ * The card can be read meanwhile. Off: the first version with this froze on the
+ * player, and it is not known if this had to do with it. */
 static void sound_start_thread(void) INIT_ATTR;
 static void sound_start_thread(void)
 {
@@ -610,6 +622,7 @@ static unsigned int INIT_ATTR sound_start(void)
         sound_start_thread();
     return id;
 }
+#endif
 
 #ifdef YPR0N_BACKGROUND_CHECK
 /* what didn't work, for who looks into it. After the check: it writes. */
@@ -641,6 +654,7 @@ void sdguard_checked(void)
         return;
     done = true;
     sdguard_reclaim();
+    crash_log_checked();
     /* Not sdguard_on(): the answer is no for as long as the check is on */
     if (sdguard_on_nowait())
     {
@@ -673,8 +687,18 @@ static void INIT_ATTR allow_writes(void)
     lcd_puts(0, 1, "Checking the card...");
     lcd_update();
 
+    check_since = current_tick;
     const char *why = sdguard_start();
-    if (why)
+    check_since = 0;
+    if (why == sdguard_slow)
+    {
+        lcd_clear_display();
+        lcd_puts(0, 1, "The SD card answers slowly.");
+        lcd_puts(0, 2, "Nothing will be saved.");
+        lcd_update();
+        sleep(5*HZ);
+    }
+    else if (why)
     {
         lcd_clear_display();
         lcd_puts(0, 1, "Settings can't be saved:");
@@ -824,7 +848,7 @@ static void init(void)
     powermgmt_init();
 #endif
 
-#ifdef SAMSUNG_YPR0N
+#ifdef YPR0N_FAST_START
     unsigned int sound_id = sound_start();
 #elif CONFIG_TUNER
     radio_init();
@@ -968,17 +992,25 @@ static void init(void)
         }
     }
 
-#ifndef SAMSUNG_YPR0N
+#ifndef YPR0N_FAST_START
     pcm_init();
 #endif
     dsp_init();
 
+#if defined(YPR0N_FAST_START) && defined(YPR0N_BACKGROUND_CHECK)
+    /* Radio and sound are up before the thread of the check reads the card */
+    if (sound_id)
+        thread_wait(sound_id);
+    sound_id = 0;
+#endif
 #ifdef HAVE_GUARDED_WRITES
     allow_writes();
 #endif
-#ifdef SAMSUNG_YPR0N
+#ifdef YPR0N_FAST_START
     if (sound_id)
         thread_wait(sound_id);
+#endif
+#ifdef SAMSUNG_YPR0N
     crash_report();     /* if the last run ended in one */
 #endif
 #ifdef YPR0N_USB_HW

@@ -60,8 +60,12 @@
 /* Below this the card counts as full */
 #define MIN_FREE_KB     2048
 
-#define FAT_CHUNK       256     /* sectors read at a time, all that one
-                                   command can do */
+/* Sectors read at a time. One command can do 256, but see sound_start() */
+#ifdef YPR0N_FAST_START
+#define FAT_CHUNK       256
+#else
+#define FAT_CHUNK       64
+#endif
 #define CHAIN_CHUNK     8
 
 #define ATTR_DIR        0x10
@@ -215,6 +219,16 @@ void sdg_free_mem(bool all);
 /* sd-guard.c */
 void sdg_abandon(const char *reason);
 #endif
+
+/* Each read that stalls is done again and then goes well, so without a limit
+ * for all of it the check of a card that stalls often takes minutes */
+#define CHECK_TICKS     (20 * HZ)
+extern const char sdguard_slow[];   /* the answer after 20 s */
+extern long sdg_slow_end;
+static inline bool sdg_too_slow(void)
+{
+    return TIME_AFTER(current_tick, sdg_slow_end);
+}
 
 /* sd-guard-way.c: the test writes, and the two repairs */
 const char * sdg_find_way(uint32_t differs);

@@ -600,6 +600,59 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
     return SDMMC_STATUS_OK;
 }
 
+/*
+ * What goes wrong is in the RAM log: a stall is over after a retry and nobody
+ * else tells. Here under the host's lock, so the text needs no stack. Only the
+ * first ones, then their number, or they would push out all else.
+ */
+#define ERROR_LINES     60
+#define ERROR_COUNTS    50
+
+static void log_error(const struct sdmmc_host_command *cmd, int rc,
+                      unsigned long us)
+{
+    static char text[100];
+
+    if (esdhc.errors > ERROR_LINES)
+    {
+        if (esdhc.errors % ERROR_COUNTS)
+            return;
+        snprintf(text, sizeof(text), "sd: %u errors", esdhc.errors);
+    }
+    else
+        snprintf(text, sizeof(text), "sd: cmd%d %lx n%d error %d, %lx %lx, "
+                 "%lu ms, tick %ld", cmd->command,
+                 (unsigned long)cmd->argument,
+                 SDMMC_DATA_PRESENT(cmd->flags) ? cmd->nr_blocks : 0, rc,
+                 (unsigned long)ESDHC_IRQSTAT, (unsigned long)ESDHC_PRSSTAT,
+                 us / 1000, current_tick);
+    ramlog_puts(text);
+}
+
+/* Is a transfer that failed done again, and how does that end? */
+static void note_transfer(const struct sdmmc_host_command *cmd, int rc)
+{
+    static char text[60];
+
+    if (rc)
+    {
+        if (cmd->argument != esdhc.bad_argument)
+            esdhc.bad_tries = 0;
+        esdhc.bad_argument = cmd->argument;
+        esdhc.bad_tries++;
+    }
+    else if (esdhc.bad_tries && cmd->argument == esdhc.bad_argument)
+    {
+        if (esdhc.errors <= ERROR_LINES)
+        {
+            snprintf(text, sizeof(text), "sd: %lx good after %u",
+                     (unsigned long)cmd->argument, esdhc.bad_tries);
+            ramlog_puts(text);
+        }
+        esdhc.bad_tries = 0;
+    }
+}
+
 int esdhc_submit_command(void *controller,
                                 const struct sdmmc_host_command *cmd,
                                 struct sdmmc_host_response *resp)
@@ -632,8 +685,11 @@ int esdhc_submit_command(void *controller,
     }
 
     unsigned int refused = esdhc.refused;
+    unsigned long start = usec_timer();
     int rc = esdhc_run_command(cmd, resp);
 
+    if (SDMMC_DATA_PRESENT(cmd->flags) && refused == esdhc.refused)
+        note_transfer(cmd, rc);
     if (rc && refused == esdhc.refused)
     {
         logf("sd: cmd%d failed %d", cmd->command, rc);
@@ -642,7 +698,10 @@ int esdhc_submit_command(void *controller,
             note_trouble(cmd->command, rc);
 #endif
         if (cmd->command != SD_SEND_IF_COND)    /* unknown to old cards */
+        {
             esdhc.errors++;
+            log_error(cmd, rc, usec_timer() - start);
+        }
         esdhc.app_command = false;
 #ifdef YPR0N_SD_HIGH_SPEED
         /* Whatever it was, it does not happen at this speed twice. The layer

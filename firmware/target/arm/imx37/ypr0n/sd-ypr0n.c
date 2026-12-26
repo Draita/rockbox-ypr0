@@ -77,9 +77,9 @@
 #include "mmu-imx37.h"
 #include "sdma-imx37.h"
 #endif
+#include "ramlog.h"
 #ifdef SDMMC_HOST_CHECK_CARD
 #include "crc32.h"
-#include "ramlog.h"
 #endif
 
 #if defined(HAVE_GUARDED_WRITES) && defined(BOOTLOADER)
