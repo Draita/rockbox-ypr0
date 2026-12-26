@@ -523,10 +523,20 @@ static void init(void)
 #include "guarded_writes.h"
 #include "sd-target.h"
 
+static long check_since;        /* on the screen, 0: not there */
+
 void sdguard_progress(void)
 {
     static int count;
+    static int shown;
     wdt_feed();
+    int seconds = check_since ? (current_tick - check_since) / HZ : 0;
+    if (seconds >= 5 && seconds != shown)
+    {
+        shown = seconds;
+        lcd_putsf(0, 2, "%d seconds", seconds);
+        lcd_update();
+    }
     if (++count % 16 == 0)
         yield();
 }
@@ -576,8 +586,18 @@ static void INIT_ATTR allow_writes(void)
     lcd_puts(0, 1, "Checking the card...");
     lcd_update();
 
+    check_since = current_tick;
     const char *why = sdguard_start();
-    if (why)
+    check_since = 0;
+    if (why == sdguard_slow)
+    {
+        lcd_clear_display();
+        lcd_puts(0, 1, "The SD card answers slowly.");
+        lcd_puts(0, 2, "Nothing will be saved.");
+        lcd_update();
+        sleep(5*HZ);
+    }
+    else if (why)
     {
         lcd_clear_display();
         lcd_puts(0, 1, "Settings can't be saved:");

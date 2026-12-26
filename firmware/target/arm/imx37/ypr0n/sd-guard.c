@@ -721,6 +721,17 @@ static const char broken[] = "the file system has errors";
 static const char unclean[] = "the card was not removed safely";
 static const char other_fs[] = "the card is not plain FAT32";
 
+/* Each read that stalls is done again and then goes well, so without a limit
+ * for all of it the check of a card that stalls often takes minutes */
+#define CHECK_TICKS     (20 * HZ)
+const char sdguard_slow[] = "the card answers slowly";
+static long check_end;
+
+static bool too_slow(void)
+{
+    return TIME_AFTER(current_tick, check_end);
+}
+
 /* What the FAT says about a cluster, 0 if it can not be read */
 static uint32_t next_of(uint32_t c)
 {
@@ -728,6 +739,8 @@ static uint32_t next_of(uint32_t c)
         return letoh32(whole_fat[c]) & ENTRY_MASK;
 
     uint32_t sector = c / FAT_ENTRIES;
+    if (too_slow())
+        return 0;
     if (sector < chain_at || sector >= chain_at + CHAIN_CHUNK)
     {
         chain_at = MIN(sector, g.l.fat_sectors - CHAIN_CHUNK);
@@ -874,6 +887,8 @@ static const char * check_fats(uint32_t *differs)
                                  (void *)copy))
             return reading;
         sdguard_progress();
+        if (too_slow())
+            return sdguard_slow;
 
         for (uint32_t i = 0; i < n * FAT_ENTRIES; i += FAT_ENTRIES)
         {
@@ -1109,6 +1124,8 @@ static const char * check_folders(void)
                 set(TODO, c, false);
                 more = true;
                 sdguard_progress();
+                if (too_slow())
+                    return sdguard_slow;
                 const char *why = check_folder(c, NULL, NULL, NULL);
                 if (why)
                     return why;
@@ -1219,7 +1236,8 @@ static const char * find_way(uint32_t differs)
     const char *why = not_taken;
 
     g.checking = true;
-    for (int way = 0; way < SD_WRITE_WAYS && why == not_taken && sdguard_on();
+    for (int way = 0; way < SD_WRITE_WAYS && why == not_taken && sdguard_on() &&
+                      !too_slow();
          way++)
     {
         sd_ypr0n_set_write_way(way);
@@ -1248,6 +1266,7 @@ const char * sdguard_start(void)
     if (done && !again)
         return "it was checked before";
     done = true;
+    check_end = current_tick + CHECK_TICKS;
     if (!again)
         mutex_init(&g.lock);
 
@@ -1310,6 +1329,10 @@ const char * sdguard_start(void)
         why = check_folders();
     if (!why && (uint64_t)g.free * g.l.cluster_sectors / 2 < MIN_FREE_KB)
         why = "the card is full";
+    if (too_slow()) /* before the first write */
+        why = sdguard_slow;
+    if (why)
+        ramlog_printf("card check: %s", why);
 
     if (!why)
     {
