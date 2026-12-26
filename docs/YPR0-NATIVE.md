@@ -431,6 +431,11 @@ What happens:
    Music plays on until the PC wants the drive.
 3. Rockbox saves what waits, closes its files and lets go of the card
    (`sdguard_lend()`). Only then the PC gets its first answer.
+   In a plugin: one that knows about USB cleans up and shows the USB screen
+   itself, with its memory still taken, so `usb_storage.c` has its own 128 kB.
+   One that doesn't is ended after a second (`apps/plugin.c`), then Rockbox does.
+   If the PC wrote anything, step 5 needs memory too: in a plugin that holds all
+   of it Rockbox then can't save until a restart.
 4. The PC may write if Rockbox itself may: `/.rocknative/allow-writes` is there
    and the card was good at the start. Otherwise the drive is write protected.
    What the PC writes isn't looked at, it is the whole card.

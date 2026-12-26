@@ -258,7 +258,9 @@ static void *plugin_lc_open(const char *filename, unsigned char *buf,
  * player could not sleep, and a power off had to wait until it was forced. So
  * the calls with which a plugin asks for a button notice the request, and
  * whoever still asks for buttons a second later is made to do what
- * exit_on_usb() does. */
+ * exit_on_usb() does.
+ * The same for a USB cable: without an answer the PC never gets the card. Then
+ * Rockbox answers, once the plugin is gone with its files and its memory. */
 #define QUIT_GRACE HZ
 
 static struct
@@ -274,6 +276,8 @@ static struct
     int depth;              /* in a call that may call the plugin again */
     bool asked;
     bool to_sleep;
+    bool usb;               /* the reason is SYS_USB_CONNECTED */
+    intptr_t usb_data;      /* that came with it */
     long tick;              /* when it was asked */
 #ifdef HAVE_READONLY_STORAGE
     bool told;              /* that it can't write */
@@ -321,6 +325,31 @@ static void plugin_quit_asked(void)
     }
 }
 
+static void plugin_usb_over(void)
+{
+    if (quit.usb)
+        quit.usb = quit.asked = false;
+}
+
+/* What the plugin was given just now */
+static void plugin_button_seen(long button)
+{
+    if (thread_self() != quit.thread)
+        return;
+
+    if (button == SYS_POWEROFF || button == SYS_USB_DISCONNECTED)
+        plugin_usb_over();
+    if (button == SYS_POWEROFF)
+        plugin_quit_asked();
+    else if (button == SYS_USB_CONNECTED && !quit.asked)
+    {
+        plugin_quit_asked();
+        quit.to_sleep = false;
+        quit.usb = true;
+        quit.usb_data = button_get_data();
+    }
+}
+
 /* Doesn't return if the plugin had its chance */
 static void plugin_quit_ignored(int grace)
 {
@@ -332,6 +361,12 @@ static void plugin_quit_ignored(int grace)
     if ((quit.to_sleep && !sys_suspend_pending()) || /* it was refused */
         ((quit.detached || quit.events > 0) && !quit.cleanup))
         return;
+
+    if (quit.usb)
+    {
+        plugin_run_cleanup(NULL);
+        plugin_leave(); /* plugin_load() does the rest */
+    }
 
     if (default_event_handler_ex(SYS_POWEROFF, plugin_run_cleanup, NULL))
         plugin_leave();
@@ -348,9 +383,8 @@ static int plugin_quit_timeout(int timeout)
     do { \
         int tmo = plugin_quit_timeout(timeout); \
         button = call; \
-        if (button == SYS_POWEROFF && thread_self() == quit.thread) \
-            plugin_quit_asked(); \
-        else if (button == 0 && timeout < 0 && tmo >= 0) \
+        plugin_button_seen(button); \
+        if (button == 0 && timeout < 0 && tmo >= 0) \
             continue; \
         break; \
     } while (1)
@@ -395,6 +429,12 @@ static int plugin_get_action(int context, int timeout)
 /* Not the request to quit: a menu that comes next would never hear of it */
 static void plugin_button_clear_queue(void)
 {
+    while (!button_queue_empty())
+    {
+        long button = button_get(false);
+        if (button == SYS_USB_CONNECTED || button == SYS_USB_DISCONNECTED)
+            plugin_button_seen(button);
+    }
     button_clear_queue();
     if (sys_suspend_pending())
         button_queue_post(SYS_POWEROFF, 0);
@@ -490,10 +530,17 @@ static void plugin_mixer_set_frequency(unsigned int samplerate)
 static long plugin_event_handler_ex(long event, void (*callback)(void *),
                                     void *parameter)
 {
+    if (event == SYS_USB_CONNECTED)
+        plugin_usb_over(); /* it does answer */
     quit.callback = callback;
     long rc = default_event_handler_ex(event, callback, parameter);
     quit.callback = NULL;
     return rc;
+}
+
+static long plugin_event_handler(long event)
+{
+    return plugin_event_handler_ex(event, NULL, NULL);
 }
 
 bool plugin_owns_callback(void (*callback)(void *))
@@ -526,6 +573,7 @@ static void plugin_restore(void)
 #endif
 }
 
+#define default_event_handler   plugin_event_handler
 #define default_event_handler_ex plugin_event_handler_ex
 #define add_event               plugin_add_event
 #define remove_event            plugin_remove_event
@@ -1273,6 +1321,7 @@ static const struct plugin_api rockbox_api = {
 };
 
 #ifdef HAVE_SUSPEND
+#undef default_event_handler
 #undef default_event_handler_ex
 #undef add_event
 #undef remove_event
@@ -1592,6 +1641,15 @@ int plugin_load(const char* plugin, const void* parameter)
                  default_event_handler(SYS_POWEROFF) == SYS_USB_CONNECTED;
     if (slept)
         rc = PLUGIN_USB_CONNECTED;
+
+    /* It never answered this. The screen that comes next does, now that
+     * nothing of the plugin is left. */
+    if (quit.usb && usb_inserted())
+    {
+        button_queue_post(SYS_USB_CONNECTED, quit.usb_data);
+        rc = PLUGIN_USB_CONNECTED;
+    }
+    quit.usb = false;
 #endif
 
     if (resume_plugin && rc != PLUGIN_GOTO_PLUGIN && !pfn_tsr_exit)
