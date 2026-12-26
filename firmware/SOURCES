@@ -1345,7 +1345,10 @@ target/arm/imx37/ypr0n/pmu-list.c
 target/arm/imx37/ypr0n/power-ypr0n.c
 target/arm/imx37/ypr0n/powermgmt-ypr0n.c
 target/arm/imx37/ypr0n/ramlog.c
+target/arm/imx37/esdhc-imx37.c
+target/arm/imx37/esdhc-data-imx37.c
 target/arm/imx37/ypr0n/sd-ypr0n.c
+target/arm/imx37/ypr0n/test/test-sd.c
 #ifdef HAVE_GUARDED_WRITES
 target/arm/imx37/ypr0n/sd-guard.c
 target/arm/imx37/ypr0n/sd-guard-rules.c
