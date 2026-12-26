@@ -402,6 +402,9 @@ void usb_card_lend(void)
 
 void usb_card_back(bool mounted)
 {
+#ifdef HAVE_DRIVE_VOLUME_RANGES
+    mounted = volume_drive(0) >= 0;     /* not: the other drive is mounted */
+#endif
     ramlog_printf("usb: card back, %s", mounted ? "mounted" : "no volume");
 #ifdef HAVE_GUARDED_WRITES
     sdguard_take_back(mounted);

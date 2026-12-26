@@ -41,6 +41,7 @@
 #define NUM_DRIVES 2
 #define HAVE_NAND_PRESENT           /* drive 1 is there once the flash is open */
 #define HAVE_STORAGE_READONLY       /* drive 1 can only be read */
+#define HAVE_DRIVE_VOLUME_RANGES    /* the card is always volume 0, see disk.c */
 #ifdef YPR0N_USB
 #define HAVE_MULTI_SD_READONLY      /* sd_readonly(), for the card as drive 0 */
 #endif
