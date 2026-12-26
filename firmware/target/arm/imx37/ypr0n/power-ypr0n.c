@@ -53,6 +53,7 @@ void power_off(void)
     asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
     if ((cpsr & 0x1f) != 0x1f)
     {
+        ramlog_puts("forced off");  /* see crash_look() */
         marker_set_step(STEP_LINUX);
         system_reboot();
     }

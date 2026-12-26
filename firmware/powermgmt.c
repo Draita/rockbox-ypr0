@@ -33,6 +33,9 @@
 #include "usb.h"
 #include "powermgmt.h"
 #include "guarded_writes.h"
+#ifdef HAVE_GUARDED_WRITES
+#include "crash-ypr0n.h"
+#endif
 #ifdef SAMSUNG_YPR0N
 #include "marker-ypr0n.h"
 #endif
@@ -1052,6 +1055,9 @@ void shutdown_hw(enum shutdown_type sd_type)
 
     if (battery_level_safe()) { /* do not save on critical battery */
         font_unload_all();
+#ifdef HAVE_GUARDED_WRITES
+        crash_switch_off();
+#endif
 
 /* Commit pending writes if needed. Even though we don't do write caching,
    things like flash translation layers may need this to commit scattered

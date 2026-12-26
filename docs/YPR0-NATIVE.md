@@ -109,6 +109,11 @@ seconds. The file starts again when it is over 32 kB. A crash while saving isn't
 tried a second time. A pulled battery or a held Power button may clear the RAM,
 and then there is nothing to tell. A hang with interrupts off has no address.
 
+`/.rocknative/last-log.txt` is the whole RAM log, written over each time: at the
+next start after any end that wasn't a normal switch-off (crash, watchdog, reset
+pin, forced by Power), and at a normal switch-off if the card had errors (`sd:`
+lines). If the card can't be written then, the start after it tries again.
+
 This is against mistakes, not against somebody who wants to get around it:
 - Plugins and codecs have full rights. Code that sets TTBR0, DACR or SCTLR on
   purpose switches it off.
@@ -294,7 +299,7 @@ Neither source switches a supply or a clock for the chip, nor does this driver.
 
 Rules:
 - The chip is held in reset except while the radio is in use, and during the
-  0.4 s at start in which `si4700_init()` looks for it (`sound_start()` in `main.c`: a thread, while
+  0.4 s at start in which `si4700_init()` looks for it (with `-DYPR0N_FAST_START` in a thread, while
   the main thread reads the card). `audio_ypr0n_close()`
   puts it back, so that covers power off and sleep. Panics, exceptions, restarts
   and the lost battery measurement do it with `gpio_radio_off()`.
@@ -342,7 +347,8 @@ Four layers, each of which refuses on its own:
 4. `sd-ypr0n.c`: the command filter. CMD24 and CMD25 pass, erase, lock, CSD,
    CID and write protect commands never do.
 
-The check takes 2.7 s for a card of 64 GB in the emulator. 1.9 s of that is
+The check stops after 20 s: then nothing is written, and the screen says so.
+It takes 2.7 s for a card of 64 GB in the emulator with `-DYPR0N_FAST_START`. 1.9 s of that is
 reading both FATs, 15 MB. They have to be compared, so only a faster clock for
 the card would shorten it much. The first FAT stays in RAM until the check is
 over, to follow the chains without the card. If there is no room for it (four
