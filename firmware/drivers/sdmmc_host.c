@@ -1255,6 +1255,9 @@ static int sdmmc_host_reinit(struct sdmmc_host *host)
 static int sdmmc_host_finish_write(struct sdmmc_host *host)
 {
     long timeout = current_tick + HZ;
+#ifdef SDMMC_HOST_BUSY_POLL
+    long soon = current_tick + 2;
+#endif
     struct sdmmc_host_response resp;
     struct sdmmc_host_command cmd = {
         .command  = SD_SEND_STATUS,
@@ -1274,6 +1277,15 @@ static int sdmmc_host_finish_write(struct sdmmc_host *host)
             return SDMMC_STATUS_OK;
         if (TIME_AFTER(current_tick, timeout))
             return SDMMC_STATUS_TIMEOUT;
+#ifdef SDMMC_HOST_BUSY_POLL
+        /* most are done long before the next tick */
+        if (TIME_BEFORE(current_tick, soon))
+        {
+            udelay(100);
+            yield();
+            continue;
+        }
+#endif
         sleep(1);
     }
 }

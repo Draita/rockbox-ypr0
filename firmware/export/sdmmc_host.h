@@ -71,6 +71,8 @@
  * - SDMMC_HOST_CHECK_CARD: the controller has check_card(), called when a
  *   card is ready for its first transfer. If it fails the card is started
  *   over, at most twice, with what the controller has changed in `config`;
+ * - SDMMC_HOST_BUSY_POLL: with HAVE_GUARDED_WRITES, ask the card every 0.1 ms
+ *   for the first 10 to 20 ms if it has stored a write, not once a tick;
  * - SDMMC_HOST_WIDE_BUS: the 4-bit SD bus and the eMMC bus width switch,
  *   with bus_widths; without it the bus stays 1-bit.
  */

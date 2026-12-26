@@ -50,6 +50,10 @@
 #define SDMMC_HOST_CHECK_CARD
 #define SDMMC_HOST_RETRIES 3
 #endif
+/* Writing: the same commands, but not up to 10 ms of waiting after each */
+#ifdef YPR0N_SD_WRITE_POLL
+#define SDMMC_HOST_BUSY_POLL
+#endif
 /* The card is only read... */
 #define HAVE_READONLY_STORAGE
 /* ...unless /.rocknative/allow-writes is on it: then that folder and /Playlists
