@@ -552,6 +552,9 @@ static int write_for_pc(uint32_t start, int count, const void *buf)
 {
     int rc = -1;
 
+#ifdef YPR0N_USB_READONLY
+    return -1;      /* the PC was told so, see sd_readonly() */
+#endif
     if (thread_self() != g.lent_to)
         return -1;
 

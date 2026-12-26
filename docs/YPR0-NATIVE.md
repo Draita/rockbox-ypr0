@@ -32,7 +32,8 @@ brings back the normal system.
    (0xC0025944). Only `ccm_ipu_handshake()` writes CCDR, and it can't change
    another bit.
    One more, only in a build with `-DYPR0N_USB` (or `_PROBE`): bit 5 of PLL3's
-   control register, by `pll3_run()` in `usb-ypr0n.c`, see "USB".
+   control register, by `pll3_run()` in `usb-ypr0n.c`, and bit 26 of CSCMR1, only
+   from 1 to 0, by `phy_to_crystal()` there, see "USB".
 4. SD card: read only, unless `/.rocknative/allow-writes` is on the card at the
    start. Without it no write command is sent. The write path is not in the
    test program, and a build with `-DYPR0N_SD_READONLY` has none at all. See
@@ -435,19 +436,37 @@ Whatever goes wrong ends in `usb_drv_failed()`: as if the cable was pulled, unti
 it is plugged in again. All waits have a limit. The port's test modes, host mode
 and port power aren't there: a request for a test mode is refused.
 
-Written outside the USB block, all put back: PLL3 control 0xE3F88000 bit 5 and the
-four clock gates above. PLL3 is off when Rockbox starts, and CCGR2.CG12 runs from
-it. It is on for the first 0.1 s, as in Samsung's kernel, which also does that
-around each access to the card. Nothing can be running from a PLL that is off, so
-its going off again takes nothing away; if it is found on it is left alone. The
-card can't be hit: `esdhc_clock_init()` chose PLL2 because PLL3 was off. If the
-PHY isn't on the crystal (CSCMR1 bit 26, as MBoot leaves it), USB stays off.
-So as it is, USB only works if Rockbox was started from Linux, which sets that bit.
+Written outside the USB block, and put back: PLL3 control 0xE3F88000 bit 5 and the
+four clock gates above. CCGR2.CG12 runs from PLL3.
+- Started from Linux PLL3 is off. It is on for the first 0.1 s, as in Samsung's
+  kernel, which also does that around each access to the card. Nothing can be
+  running from a PLL that is off, so its going off again takes nothing away. The
+  card can't be hit: `esdhc_clock_init()` chose PLL2 because PLL3 was off.
+- Started without Linux it is on, for the card and the screen's SPI. Then it is
+  not written at all.
+
+Not put back: CSCMR1 bit 26, the source of the PHY's clock. MBoot leaves it at 1,
+PLL3. Samsung's kernel clears it once at its start (0xC000BAA4, by 0xC00254D8), for
+the 24 MHz crystal, after closing the gates (0xC000B8D8, 0xC000B8F4).
+`phy_to_crystal()` does the same when the first PC is plugged in: with interrupts
+off CCGR0.CG6, CCGR2.CG11 and CG12 to 0, the bit to 0, the gates back as they were.
+Every step is read back, and if one is wrong USB stays off. Started from Linux the
+bit is 0 already and nothing of this is written. In the kernel only
+`usb_phy_clk` (0xC022B7F4) uses the bit.
+
+`-DYPR0N_USB_READONLY` besides `-DYPR0N_USB`: the PC gets a write protected drive
+whatever is on the card, and `sd-guard.c` refuses its writes too, while Rockbox
+itself still saves. For the first time on a player.
+
+`/.rocknative/usb-clocks.txt`: CSCMR1, CDCDR, PLL3 and CCGR0-2 as they were when
+Rockbox started, once for each different set. The start menu ran before that and
+may have changed CSCMR1 bits 2 and 18 (`cold_clocks()`).
 
 The first thing to run on a player is a test program (`--type=b`) made with
 `make EXTRA_DEFINES="-DBOOTLOADER -ffunction-sections -fdata-sections -DYPR0N_USB_PROBE"`
 (the first three are in its Makefile already, and this replaces them): clocks on, registers +0x000, +0x124 and +0x600 to +0x60C into the
-log, clocks off. It writes nothing to the USB block. PLL3 is part of it: without it
+log, clocks off. It writes nothing to the USB block, but CSCMR1 bit 26 is cleared
+if it was 1. PLL3 is part of it: without it
 CCGR2.CG12 would have no clock, and an access could hang.
 
 Lists for the core are in uncached RAM and it gets physical addresses; the data

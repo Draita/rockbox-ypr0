@@ -125,7 +125,8 @@
 #define CURRENT_BACKLIGHT        62
 
 /* The card as a drive for a PC, see usb-ypr0n.c. Off unless Rockbox is built
- * with `make EXTRA_DEFINES=-DYPR0N_USB`. YPR0N_USB_PROBE is for the test
+ * with `make EXTRA_DEFINES=-DYPR0N_USB`. With YPR0N_USB_READONLY as well the PC
+ * can't write, Rockbox still can. YPR0N_USB_PROBE is for the test
  * program: it only looks if the USB block answers. */
 #if defined(YPR0N_USB) && !defined(BOOTLOADER)
 #define YPR0N_USB_HW

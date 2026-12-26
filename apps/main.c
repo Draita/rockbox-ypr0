@@ -856,6 +856,9 @@ static void init(void)
 #ifdef SAMSUNG_YPR0N
     crash_report();     /* if the last run ended in one */
 #endif
+#ifdef YPR0N_USB_HW
+    usb_ypr0n_save_clocks();
+#endif
 
     CHART(">settings_load");
     settings_load();

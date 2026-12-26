@@ -188,6 +188,9 @@ void system_init(void)
 #ifndef YPR0N_MENU /* that has its own limit too, see button_tick() */
     wdt_require();
 #endif
+#if defined(YPR0N_USB_HW) && !defined(BOOTLOADER)
+    usb_ypr0n_look();
+#endif
     cold_clocks();
     gpt_start();
 #ifndef BOOTLOADER

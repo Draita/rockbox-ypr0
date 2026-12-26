@@ -50,6 +50,11 @@
 #define PLL_LOCKED      (1 << 0)
 #define CCM_CSCMR1      REG32(CCM_BASE_ADDR + 0x34)
 #define PHY_FROM_PLL3   (1 << 26)   /* 0: from the 24 MHz crystal */
+#define CCM_CDCDR       REG32(CCM_BASE_ADDR + 0x54)
+#define CCM_CCGR0       REG32(CCM_BASE_ADDR + 0x88)
+#define CCM_CCGR1       REG32(CCM_BASE_ADDR + 0x8c)
+#define CCM_CCGR2       REG32(CCM_BASE_ADDR + 0x90)
+#define GATE_BITS(cg)   (3u << (cg) % 16 * 2)
 
 #define USB_REG(o)      REG32(OTG_BASE_ADDR + (o))
 #define USB_ID          USB_REG(0x000)
@@ -61,14 +66,14 @@
 
 /*
  * The one exception to "nobody writes to a PLL". The core's first clock,
- * CG_USB, comes from PLL3, which is off when Rockbox starts. Samsung's kernel
- * has it on for the first 0.1 s of USB, and also around each access to the
- * card, hundreds of times per start (0xc0023f90, 0xc0155324).
+ * CG_USB, comes from PLL3. Started from Linux it is off: Samsung's kernel has
+ * it on for the first 0.1 s of USB, and also around each access to the card,
+ * hundreds of times per start (0xc0023f90, 0xc0155324).
  *
- * Only bit 5 changes, the frequency stays as MBoot set it. If it is on already,
- * then somebody uses it: it is left alone, also afterwards. If it is off,
- * nothing can be running from it: sd-ypr0n.c has then chosen PLL2 for the card,
- * and the CPU, the buses, the sound and the screen have other sources.
+ * Only bit 5 changes, the frequency stays as MBoot set it. If it is off, nothing
+ * can be running from it (sd-ypr0n.c has then chosen PLL2 for the card), so it
+ * may go off again afterwards. Started without Linux it is on, for the card and
+ * the screen's SPI: then it is left alone, and stays on.
  */
 static bool pll3_run(bool on)
 {
@@ -104,12 +109,48 @@ static bool pll3_run(bool on)
  * the PHY. */
 static const uint8_t gates[] = { CG_USB, CG_USB_PHY, CG_TMAX1, CG_USB_AHB };
 
+/*
+ * MBoot leaves the PHY on PLL3 with all gates open. Samsung's kernel puts it on
+ * the crystal once, at its start (0xc000baa4 calls 0xc00254d8), a while after it
+ * closed the gates of the PHY, the core and the core's bus (0xc000b8d8,
+ * 0xc000b8f4). The same here, so that nothing sees the clock change. PLL3 isn't
+ * stopped, as others run from it. The bit only feeds usb_phy_clk (0xc022b7f4),
+ * and is never set again.
+ *
+ * Not by ccm_gate(): that puts a gate back as it was, and these were open.
+ */
+static bool phy_to_crystal(void)
+{
+    const uint32_t phy = GATE_BITS(CG_USB_PHY);
+    const uint32_t core = GATE_BITS(CG_USB_AHB) | GATE_BITS(CG_USB);
+    int oldlevel = disable_irq_save();
+    uint32_t sel = CCM_CSCMR1;
+    bool good = true;
+
+    if (sel & PHY_FROM_PLL3)
+    {
+        uint32_t ccgr0 = CCM_CCGR0, ccgr2 = CCM_CCGR2;
+
+        CCM_CCGR2 = ccgr2 & ~core;
+        CCM_CCGR0 = ccgr0 & ~phy;
+        good = CCM_CCGR2 == (ccgr2 & ~core) && CCM_CCGR0 == (ccgr0 & ~phy);
+        if (good)
+        {
+            CCM_CSCMR1 = sel & ~PHY_FROM_PLL3;
+            good = CCM_CSCMR1 == (sel & ~PHY_FROM_PLL3);
+        }
+        CCM_CCGR0 = ccgr0;
+        CCM_CCGR2 = ccgr2;
+        good = CCM_CCGR0 == ccgr0 && CCM_CCGR2 == ccgr2 && good;
+    }
+    restore_irq(oldlevel);
+    return good;
+}
+
 static const char *clocks_on(void)
 {
-    /* MBoot leaves the PHY on PLL3, Linux puts it on the crystal. Not started
-     * from Linux: no USB. */
-    if (CCM_CSCMR1 & PHY_FROM_PLL3)
-        return "PHY on PLL3";
+    if (!phy_to_crystal())
+        return "PHY stays on PLL3";
     if (!pll3_run(true))
         return "PLL3 does not lock";
     for (unsigned int i = 0; i < ARRAYLEN(gates); i++)
@@ -119,6 +160,9 @@ static const char *clocks_on(void)
 
 #ifndef BOOTLOADER
 
+#include <stdio.h>
+#include <string.h>
+#include "file.h"
 #include "guarded_writes.h"
 #include "i2c-imx37.h"
 #include "storage.h"
@@ -295,6 +339,51 @@ void usb_attach(void)
     /* usb_enable() has done it: only a PC that asks something brings us here */
 }
 
+/** The clocks as they were found, to compare with the emulator **/
+
+static char clocks[100];
+
+/* Before anything here changes them; the start menu did already */
+void usb_ypr0n_look(void)
+{
+    snprintf(clocks, sizeof(clocks), "CSCMR1 %08lx CDCDR %08lx PLL3 %08lx "
+             "CCGR %08lx %08lx %08lx\n",
+             (unsigned long)CCM_CSCMR1, (unsigned long)CCM_CDCDR,
+             (unsigned long)PLL3_CTL, (unsigned long)CCM_CCGR0,
+             (unsigned long)CCM_CCGR1, (unsigned long)CCM_CCGR2);
+}
+
+/* Each different line once. Only a few are possible, but it has a limit. */
+void usb_ypr0n_save_clocks(void)
+{
+#ifdef HAVE_GUARDED_WRITES
+    static const char name[] = ROCKBOX_DIR "/usb-clocks.txt";
+    char old[1000];
+    int len = 0;
+
+    ramlog_printf("usb: %s", clocks);
+    if (!sdguard_on())
+        return;
+
+    int fd = open(name, O_RDONLY);
+    if (fd >= 0)
+    {
+        len = MAX(read(fd, old, sizeof(old) - 1), 0);
+        close(fd);
+    }
+    old[len] = 0;
+    if (strstr(old, clocks) || len + sizeof(clocks) > sizeof(old))
+        return;
+
+    fd = open(name, O_WRONLY|O_CREAT|O_APPEND, 0666);
+    if (fd >= 0)
+    {
+        write(fd, clocks, strlen(clocks));
+        close(fd);
+    }
+#endif
+}
+
 /** The card **/
 
 void usb_card_lend(void)
@@ -315,11 +404,12 @@ void usb_card_back(bool mounted)
 }
 
 /* The same condition as for Rockbox's own writes: /.rocknative/allow-writes
- * was there, and the card is the one that was checked then */
+ * was there, and the card is the one that was checked then. Never with
+ * YPR0N_USB_READONLY, while Rockbox itself can still save. */
 bool sd_readonly(IF_MD_NONVOID(int drive))
 {
     IF_MD((void)drive;)
-#ifdef HAVE_GUARDED_WRITES
+#if defined(HAVE_GUARDED_WRITES) && !defined(YPR0N_USB_READONLY)
     return !sdguard_on();
 #else
     return true;
