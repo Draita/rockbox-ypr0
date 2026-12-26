@@ -89,6 +89,7 @@
 
 #define PRS_CMD_INHIBIT     (1 << 0)
 #define PRS_DATA_INHIBIT    (1 << 1)
+#define PRS_DATA_ACTIVE     (1 << 2)
 #define PRS_WRITE_READY     (1 << 10)
 #define PRS_READ_READY      (1 << 11)
 #define PRS_DAT0_HIGH       (1 << 24)
@@ -687,6 +688,14 @@ static int esdhc_write_data(const struct sdmmc_host_command *cmd)
     while (!((status = ESDHC_IRQSTAT) & (IRQ_DATA_DONE | IRQ_DATA_ERRORS)))
         if (!patience_wait(&p, true))
             return SDMMC_STATUS_TIMEOUT;
+    if (status & IRQ_DATA_ERRORS)
+        return data_error(status);
+
+    /* That can come before the controller is really done (mx_sdhci.c), and an
+     * error after it. If this takes too long the next command tells. */
+    wait_present(PRS_DATA_INHIBIT | PRS_DATA_ACTIVE, 0, LIMIT_IDLE);
+    status = ESDHC_IRQSTAT;
+
     /* DAT0 may stay low now if the card gets no clock any more. The CMD13s of
      * sdmmc_host_finish_write() give it one, and ask if it is done. */
     return (status & IRQ_DATA_ERRORS) ? data_error(status) : SDMMC_STATUS_OK;

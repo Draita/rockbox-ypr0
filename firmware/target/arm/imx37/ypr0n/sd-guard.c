@@ -514,8 +514,8 @@ static int write_locked(uint32_t start, int count, const void *buf)
 
     for (int i = 0; i < TRIES && sdguard_on(); i++)
     {
-        if (g.checking)
-            sdguard_progress();
+        /* each may take 10 s with a card that stays busy */
+        sdguard_progress();
         int rc = sd_write_guarded(start, count, buf);
         if (rc == SDGUARD_GIVE_UP)
             break;
@@ -1131,6 +1131,8 @@ static const char * find_way(uint32_t differs)
         ramlog_printf("write test, way %d: %s", way, why ? why : "good");
     }
     g.checking = false;
+    if (why)
+        sd_ypr0n_set_write_way(0);  /* reading can be fast again */
     return why;
 }
 
