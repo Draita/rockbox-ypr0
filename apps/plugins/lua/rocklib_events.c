@@ -66,6 +66,7 @@
 #include "lauxlib.h"
 #include "plugin.h"
 #include "rocklib_events.h"
+#include "lib/pluginlib_exit.h"
 
 #define EVENT_METATABLE "event metatable"
 
@@ -144,6 +145,17 @@ struct event_data {
 static void set_event_meta(lua_State *L);
 static struct event_data ev_data;
 static struct mutex rev_mtx SHAREDBSS_ATTR;
+static bool quit_asked;
+static long quit_tick;
+
+static void check_quit(long id)
+{
+    if (!quit_asked && (id == SYS_POWEROFF || id == SYS_USB_CONNECTED))
+    {
+        quit_tick = *rb->current_tick;
+        quit_asked = true;
+    }
+}
 
 static inline uint8_t event_flag(unsigned int event)
 {
@@ -205,6 +217,10 @@ static void lua_interrupt_callback(lua_State *L, lua_Debug *ar)
 
     rev_lock_mtx();
     rev_unlock_mtx(); /* must wait till event thread is done to continue */
+
+    /* the script was asked to quit and had a second for it */
+    if (quit_asked && TIME_AFTER(*rb->current_tick, quit_tick + HZ))
+        exit(PLUGIN_USB_CONNECTED);
 
     /* if callback error, pass error to the main lua state */
     if (lua_status(ev_data.NEWL) != LUA_SUCCESS)
@@ -311,6 +327,7 @@ static void event_thread(void)
             {
                 case ACTEVENT:
                     action = get_plugin_action(TIMEOUT_NOBLOCK, true);
+                    check_quit(action);
                     if (action == ACTION_UNKNOWN)
                         continue; /* check next event */
                     else if (action == ACTION_NONE)
@@ -323,6 +340,7 @@ static void event_thread(void)
                     break;
                 case BTNEVENT:
                     evt->id = rb->button_get(false);
+                    check_quit(evt->id);
                     /* only send BUTTON_NONE once */
                     if (evt->id == BUTTON_NONE)
                         continue; /* check next event */
@@ -345,7 +363,9 @@ static void event_thread(void)
 
         do
         {
-            lua_interrupt_set(ev_data.L, DISABLE_LUA_HOOK);
+            /* the hook also ends a script that doesn't quit */
+            lua_interrupt_set(ev_data.L, quit_asked ? ENABLE_LUA_HOOK
+                                                    : DISABLE_LUA_HOOK);
             rb->yield();
         } while (!has_thread_status(THREAD_QUIT) && (is_suspend(THREAD_EVENT_ALL)
                                                 || !ev_data.status.event));

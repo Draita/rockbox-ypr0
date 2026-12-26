@@ -171,15 +171,18 @@ static int loadfile_newstate(lua_State **L, const char *filename)
   return ret;
 }
 
+bool lua_exiting = false; /* by the script itself */
+
 static void lua_atexit(void)
 {
   char *filename;
   int err_n;
-  if(Ls && lua_gettop(Ls) > 1)
+  if(Ls && (lua_gettop(Ls) > 1 || !lua_exiting))
   {
-    err_n = lua_tointeger(Ls, -1); /* os.exit? */
-    if (Ls == lua_touserdata(Ls, -1)) /* signal from restart_lua */
+    err_n = lua_exiting ? lua_tointeger(Ls, -1) : 0; /* os.exit? */
+    if (lua_exiting && Ls == lua_touserdata(Ls, -1)) /* signal from restart_lua */
     {
+      lua_exiting = false;
       filename = (char *) malloc((MAX_PATH * 2) + 1);
 
       if (filename) {/* out of memory? */
@@ -200,9 +203,15 @@ static void lua_atexit(void)
       lua_close(Ls);
       _exit(err_n);  /* don't call exit handler */
     }
+    else if (!lua_exiting) /* the player made us quit, in the middle of something */
+    {
+      lua_close(Ls);
+      _exit(PLUGIN_USB_CONNECTED);
+    }
     else if (err_n != 0)
     {
 ERR_RUN:
+      lua_exiting = false;
       lu_status = LUA_ERRRUN;
       lua_pop(Ls, 1); /* put exit string on top of stack */
       plugin_start(NULL);
@@ -288,6 +297,7 @@ enum plugin_status plugin_start(const void* parameter)
             /*lua_pop(Ls, 1);*/
         }
         lua_close(Ls);
+        Ls = NULL; /* for lua_atexit() */
     }
     else
       return PLUGIN_ERROR;
