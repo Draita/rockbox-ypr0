@@ -600,7 +600,9 @@ int doom_menu()
    if( (status=Dbuild_base(names)) == 0 ) // Build up the base wad files (select last added file)
    {
       if ( fileexists(GAMEBASE"rockdoom.wad") )
-         rb->splash(HZ*4, "Put rockdoom.wad in " GAMEBASE);
+         rb->splash(HZ*6, "Doom needs rockdoom.wad and a game WAD (doom.wad, "
+                          "doomu.wad, doom2.wad, plutonia.wad or another) in "
+                          GAMEBASE);
       else
          rb->splash(HZ*4, "Missing Base WAD! Put doom.wad, doomu.wad, "
                           "doom2.wad or another in " GAMEBASE);
