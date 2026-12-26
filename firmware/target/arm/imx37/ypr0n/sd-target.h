@@ -38,6 +38,9 @@ void sd_ypr0n_allow_high_speed(bool allow);
 /* Commands which failed since the start. sdmmc_host tries again by itself. */
 unsigned int sd_ypr0n_errors(void);
 
+/* Debug screen: speed and CPU load, sd-speed-ypr0n.c */
+bool dbg_sd_speed(void);
+
 /* For sdguard_start(): with which of the ways in sd-ypr0n.c to write */
 #define SD_WRITE_WAYS   5
 void sd_ypr0n_set_write_way(int way);
