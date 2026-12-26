@@ -86,12 +86,16 @@ void audio_ypr0n_reopen(void)
 /* Pad settings for a group of pads that has no mux register */
 #define IOMUXC_GROUP_H5     REG32(IOMUXC_BASE_ADDR + 0x4ec)
 
-/* What the kernel does once, when its sound driver starts (0xc0181c50, its
- * AS3543SetPLL at 0xc0181b34). Only what isn't there yet. */
+/* What the kernel does once, when its sound driver starts (AS3543Init from
+ * 0xc0181c30, AS3543SetPLL at 0xc0181b34), in its order: supply, then clock.
+ * Only what isn't there yet: after Linux nothing. */
 static void codec_power(void)
 {
     static const struct { uint8_t reg, sub, value; } want[] =
     {
+#ifndef BOOTLOADER
+        { 0x18, 6, 0x68 }, { 0x18, 7, 0x33 },
+#endif
         { 0x1a, 5, 0x00 }, { 0x1a, 2, 0xcc }, { 0x1a, 7, 0x01 },
     };
 

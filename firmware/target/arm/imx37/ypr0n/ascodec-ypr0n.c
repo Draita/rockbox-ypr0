@@ -126,7 +126,10 @@ int pmu_read(int reg, int sub)
  * 0xc0141ad4) and MBoot 0x122cc */
 int pmu_write(int reg, int sub, int value)
 {
+    /* The codec's supply only on the chip version it was seen on. `identified`:
+     * read twice. */
     if (!identified || !address_ok(reg, sub) ||
+        (reg == 0x18 && pmu_id != 0x61) ||
         !pmu_write_allowed(reg, sub, value))
     {
         /* Not every time, a loop could push everything else out of the log */

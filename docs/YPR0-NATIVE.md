@@ -11,6 +11,11 @@ brings back the normal system.
    allowed values. Everything else is refused and logged. Never on the list:
    supply voltages (0x17, 0x18), charger (0x19) and any value Samsung or
    hosted Rockbox does not write. No other file touches I2C address 0x46.
+   One exception, for a start right after MBoot: the supply of the codec,
+   0x18.6 = 0x68 and 0x18.7 = 0x33 and nothing else, as Samsung's kernel sets
+   it at every start (AS3543Init, 0xC0181C30 to 0xC0181C4C). Only in Rockbox
+   itself, not in the menu or test program, only if register 0x20 was read
+   twice as 0x61, and written only if it is different.
 3. PLLs, CPU speed and voltage (GPIO1_9), and the memory controller (ESDCTL)
    are left as found. Clock gates may be switched on, and off only for clocks
    a driver switched on itself.
@@ -53,8 +58,8 @@ other start for the two cases: from Linux and right after MBoot.
 
 What Linux sets up once and no driver does is in `cold-ypr0n.c`: the timer's
 clock source, the button and headphone pads, the clock in the chip. The codec's
-clock is in `audio-ypr0n.c`. All of it writes only what differs, so after Linux
-nothing. To test it on a player without starting before Linux, `native_start()`
+supply and clock are in `audio-ypr0n.c`. All of it writes only what differs, so
+after Linux nothing. To test it without starting before Linux, `native_start()`
 first puts those back to MBoot's values if the menu came from Linux, and logs
 what else is different from MBoot (lines after "cold: address").
 
