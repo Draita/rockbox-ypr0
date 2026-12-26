@@ -275,7 +275,7 @@ static inline void usb_configure_drivers(int for_state)
 
 static inline void usb_slave_mode(bool on)
 {
-    int rc;
+    int rc = 0;
 
     if(on)
     {
@@ -286,11 +286,19 @@ static inline void usb_slave_mode(bool on)
     }
     else
     {
-        /* Entered exclusive mode */
+        /* Leaving exclusive mode: the card is mounted again */
+#if defined(BOOTLOADER) && defined(YPR0N_USB_HW)
+        /* The start menu mounts nothing: no file system runs there (the
+         * mount crashed it), the card is read raw. */
+        (void)rc;
+#else
         rc = disk_mount_all();
+#endif
 #ifdef YPR0N_USB_HW
+#if !(defined(BOOTLOADER))
         /* The card can be out, or formatted in a way Rockbox doesn't know */
         usb_card_back(rc > 0);
+#endif
 #else
         if(rc <= 0) /* no partition */
             panicf("mount: %d",rc);
@@ -396,9 +404,15 @@ static inline void usb_slave_mode(bool on)
             panicf("storage: %d",rc);
 
         sleep(HZ/10);
+#if defined(BOOTLOADER) && defined(YPR0N_USB_HW)
+        /* The start menu mounts nothing: it has no disk cache for it, and
+         * it reads the card raw. Mounting here crashed it. */
+        (void)rc;
+#else
         rc = disk_mount_all();
         if(rc <= 0) /* no partition */
             panicf("mount: %d",rc);
+#endif
     }
 }
 #endif /* HAVE_USBSTACK */
