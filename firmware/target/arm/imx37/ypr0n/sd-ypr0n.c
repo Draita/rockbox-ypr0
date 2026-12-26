@@ -163,6 +163,7 @@
 #define LIMIT_IDLE          500000  /* 500 ms as Samsung (c0154718) */
 #define LIMIT_COMMAND       20000
 #define LIMIT_DATA          500000  /* a card may take 100 ms */
+#define LIMIT_DATA_FIRST    200000  /* until it is tried again */
 #define LIMIT_BUSY          500000
 #define LIMIT_WRITE_BUSY    1000000 /* the standard has 250 or 500 ms */
 #define LIMIT_STORING       (10*HZ) /* before it is started over; in ticks */
@@ -872,12 +873,13 @@ static int dma_read(const struct sdmmc_host_command *cmd, int pieces)
 static int esdhc_read_data(const struct sdmmc_host_command *cmd)
 {
     uint8_t *buf = cmd->buffer;
+    const unsigned int limit = esdhc.bad_tries ? LIMIT_DATA : LIMIT_DATA_FIRST;
     struct patience p;
     uint32_t status;
 
     for (int block = 0; block < cmd->nr_blocks; block++)
     {
-        patience_start(&p, LIMIT_DATA);
+        patience_start(&p, limit);
 #ifdef YPR0N_SD_IRQ
         /* the first takes a tenth of a millisecond or more, the others less */
         p.wake = IRQ_READ_READY | IRQ_DATA_ERRORS;
@@ -901,7 +903,7 @@ static int esdhc_read_data(const struct sdmmc_host_command *cmd)
     }
 
     /* the CRC of the last block is known only now */
-    patience_start(&p, LIMIT_DATA);
+    patience_start(&p, limit);
     while (!((status = ESDHC_IRQSTAT) & (IRQ_DATA_DONE | IRQ_DATA_ERRORS)))
         if (!patience_wait(&p, true))
             return SDMMC_STATUS_TIMEOUT;
