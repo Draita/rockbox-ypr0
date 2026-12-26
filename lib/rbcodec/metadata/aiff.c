@@ -63,7 +63,8 @@ bool get_aiff_metadata(int fd, struct mp3entry* id3)
     {
         size_t size = get_long_be(&buf[4]); /* chunkSize */
         /* odd chunk sizes must be padded */
-        off_t next = lseek(fd, 0, SEEK_CUR) + size + (size & 1);
+        off_t pos = lseek(fd, 0, SEEK_CUR);
+        off_t next = pos + size + (size & 1);
         char **field = NULL;
 
         if (memcmp(&buf[0], "SSND", 4) == 0)
@@ -102,6 +103,9 @@ bool get_aiff_metadata(int fd, struct mp3entry* id3)
             id3->frequency = get_long_be(&buf[10]);
             id3->frequency >>= (16+14-buf[9]);
 
+            if (id3->frequency == 0)
+                return false;
+
             /* save format infos */
             id3->bitrate = ((buf[6]<<8)|buf[7]) * numChannels * id3->frequency;
             id3->bitrate /= 1000;
@@ -129,8 +133,9 @@ bool get_aiff_metadata(int fd, struct mp3entry* id3)
             }
         }
 
-        /* to the next chunk; a truncated last chunk ends the walk */
-        if (lseek(fd, next, SEEK_SET) != next)
+        /* to the next chunk; a truncated last chunk ends the walk, and so does a
+         * size that would go back in the file */
+        if (next < pos || lseek(fd, next, SEEK_SET) != next)
             break;
     }
 

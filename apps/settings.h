@@ -952,6 +952,11 @@ struct user_settings
     unsigned char rwrs_file[MAX_FILENAME+1];  /* last remote-wrs */
 #endif
 #endif
+#ifdef HAVE_SUSPEND
+    /* at the end for the same reason */
+    bool sleep_on_power; /* the power button suspends the player */
+    int sleep_mode; /* 0=standby, 1=mem; YP-R0 native: 0=doze, 1=wait, 2=stop */
+#endif
 };
 
 /* global settings */

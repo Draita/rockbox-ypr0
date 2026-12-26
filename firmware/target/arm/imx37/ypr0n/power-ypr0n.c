@@ -1,0 +1,73 @@
+/***************************************************************************
+ *             __________               __   ___.
+ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
+ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
+ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
+ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
+ *                     \/            \/     \/    \/            \/
+ *
+ * Copyright (C) 2026 by the Rockbox contributors
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
+ * KIND, either express or implied.
+ *
+ ****************************************************************************/
+#include "config.h"
+#include "guarded_writes.h"
+#include "system.h"
+#include "kernel.h"
+#include "power.h"
+#include "ascodec.h"
+#include "ascodec-target.h"
+#include "gpio-imx37.h"
+#include "marker-ypr0n.h"
+#include "ramlog.h"
+#ifndef BOOTLOADER
+#include "pcm-ypr0n.h"
+#include "radio-ypr0n.h"
+#endif
+
+void power_init(void)
+{
+    ascodec_init();
+#ifndef BOOTLOADER
+    battery_watch_init();
+    radio_ypr0n_init();
+#endif
+}
+
+/* As Linux's mxc_system_off (kernel 0xc00273f0) */
+void power_off(void)
+{
+    unsigned long cpsr;
+
+    ramlog_puts("power off");
+    /* button.c's last resort, when Power is held for very long, comes from an
+     * interrupt. There is no I2C there, so restart: MBoot then switches off. */
+    asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
+    if ((cpsr & 0x1f) != 0x1f)
+    {
+        marker_set_step(STEP_LINUX);
+        system_reboot();
+    }
+#ifdef HAVE_GUARDED_WRITES
+    sdguard_finish();
+#endif
+#ifndef BOOTLOADER
+    audio_ypr0n_close();        /* mutes first, so that nothing pops */
+#endif
+    marker_clear();             /* somebody wants it off, nothing failed */
+    pmu_write(0x1b, 1, 0x00);   /* backlight */
+    gpio_mute(true);
+    pmu_write(0x20, 0, 0x03);
+
+    /* Still here: a restart is the next best, to LightROM */
+    udelay(1000000);
+    marker_set_step(STEP_LINUX);
+    system_reboot();
+}

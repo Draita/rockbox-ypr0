@@ -42,6 +42,10 @@ a2lnk = $(patsubst lib%.a,-l%,$(notdir $(1)))
 ifndef APP_TYPE
 objcopy = $(OC) $(if $(filter yes, $(USE_ELF)), -S -x, -O binary) $(1) $(2)	# objcopy native
 objcopy_plugin = $(OC) $(if $(filter yes, $(PLUGIN_USE_ELF)), -S -x, -O binary) $(1) $(2)
+ifeq ($(MODELNAME),samsungypr0n)
+# the player refuses plugins, codecs and overlays without a right CRC
+objcopy_plugin = $(OC) $(if $(filter yes, $(PLUGIN_USE_ELF)), -S -x, -O binary) $(1) $(2) && perl $(TOOLSDIR)/addcrc.pl $(2)
+endif
 else ifneq (,$(findstring sdl-sim,$(APP_TYPE)))
 objcopy = cp $(1) $(1).tmp;mv -f $(1).tmp $(2)		# objcopy simulator
 objcopy_plugin = $(objcopy)

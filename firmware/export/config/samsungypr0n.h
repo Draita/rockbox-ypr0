@@ -1,0 +1,141 @@
+/***************************************************************************
+ *             __________               __   ___.
+ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
+ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
+ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
+ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
+ *                     \/            \/     \/    \/            \/
+ *
+ * Copyright (C) 2026 by the Rockbox contributors
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
+ * KIND, either express or implied.
+ *
+ ****************************************************************************/
+
+/* Samsung YP-R0 without Linux, see docs/YPR0-NATIVE.md. The build that runs
+ * under Samsung's Linux is samsungypr0.h. */
+
+#define CONFIG_PLATFORM (PLATFORM_NATIVE)
+
+/* For Rolo and boot loader */
+#define MODEL_NUMBER 134
+#define MODEL_NAME   "Samsung YP-R0 (native)"
+
+#define CONFIG_CPU IMX37
+#define CONFIG_I2C I2C_IMX37
+/* As the previous system leaves it, this is never changed */
+#define CPU_FREQ   532000000
+
+/* Everything is on the microSD card. The internal flash has no driver, on
+ * purpose. */
+#define CONFIG_STORAGE STORAGE(0, SD)
+#define NUM_DRIVES 1
+#define HAVE_HOTSWAP
+#define HAVE_MULTIVOLUME
+#define HAVE_HOTSWAP_STORAGE_AS_MAIN    /* the card is all there is */
+/* The common SD layer, above sd-ypr0n.c. Without SDMMC_HOST_CMD23: its number
+ * is also that of a write command (ACMD23) */
+#define SDMMC_HOST_NUM_SD_CONTROLLERS 1
+#define SDMMC_HOST_WIDE_BUS
+#define SDMMC_HOST_HIGH_SPEED
+/* The card is only read... */
+#define HAVE_READONLY_STORAGE
+/* ...unless /.rocknative/allow-writes is on it: then that folder and /Playlists
+ * can be written, see sd-guard.c. Otherwise the driver has no write command. */
+#if !defined(YPR0N_SD_READONLY) && !defined(BOOTLOADER)
+#define HAVE_GUARDED_WRITES
+/* The settings are saved from this thread, through the file system, the guard
+ * and the driver. By calculation that takes up to about 2400 bytes. */
+#define SD_THREAD_STACK_SIZE 0xc00
+#endif
+
+/** Screen: the same layout as under Linux **/
+#define CONFIG_LCD LCD_YPR0N
+#define HAVE_LCD_COLOR
+#define LCD_WIDTH  240
+#define LCD_HEIGHT 320
+/* sqrt(240^2 + 320^2) / 2.6 = 153.8 */
+#define LCD_DPI 154
+#define LCD_DEPTH  24
+#define LCD_PIXELFORMAT RGB888
+#define HAVE_LCD_ENABLE
+
+#define HAVE_BACKLIGHT
+#define HAVE_BACKLIGHT_BRIGHTNESS
+/* Samsung uses nothing over 15 */
+#define MIN_BRIGHTNESS_SETTING      1
+#define MAX_BRIGHTNESS_SETTING      15
+#define DEFAULT_BRIGHTNESS_SETTING  4
+#define CONFIG_BACKLIGHT_FADING     BACKLIGHT_FADING_SW_SETTING
+
+/** Features **/
+#define HAVE_ALBUMART
+#define HAVE_BMP_SCALING
+#define HAVE_JPEG
+#define HAVE_QUICKSCREEN
+#define HAVE_TAGCACHE
+#define HAVE_HOTKEY
+#define AB_REPEAT_ENABLE
+#define ACTION_WPSAB_SINGLE ACTION_WPS_HOTKEY
+
+#define CONFIG_KEYPAD SAMSUNG_YPR0_PAD
+#define HAVE_HEADPHONE_DETECTION
+
+/** AS3543: codec, power, clock **/
+#define HAVE_AS3514
+#define HAVE_AS3543
+#define HAVE_SW_TONE_CONTROLS
+#define CONFIG_RTC RTC_AS3514
+
+#define HW_SAMPR_CAPS (SAMPR_CAP_44) /* 48 kHz would be 46.9, see pcm-ypr0n.c */
+
+/** Radio: Si4709 with RDS, into the codec's line input. As under Linux. **/
+#ifndef BOOTLOADER
+#define CONFIG_TUNER SI4700
+#define HAVE_RDS_CAP
+#define CONFIG_RDS (RDS_CFG_POLL | RDS_CFG_PROCESS)
+#define CONFIG_RDS_POLL_TICKS 4
+#define HAVE_FMRADIO_IN
+#define INPUT_SRC_CAPS SRC_CAP_FMRADIO
+#endif
+
+/** Power **/
+#ifndef BOOTLOADER /* it asks for the charger, over I2C, in an interrupt */
+#define HAVE_SW_POWEROFF
+#endif
+#define BATTERY_CAPACITY_DEFAULT 600
+#define BATTERY_CAPACITY_MIN     600
+#define BATTERY_CAPACITY_MAX     600
+#define BATTERY_CAPACITY_INC     0
+#define CONFIG_BATTERY_MEASURE   VOLTAGE_MEASURE
+/* The charger stays as it is found, we only look at it */
+#define CONFIG_CHARGING          CHARGING_MONITOR
+#define HAVE_RESET_BATTERY_FILTER
+/* Can sleep instead of powering off, see suspend-ypr0n.c */
+#ifndef BOOTLOADER
+#define HAVE_SUSPEND
+#endif
+#define CURRENT_NORMAL           24 /* measured under Linux */
+#define CURRENT_BACKLIGHT        62
+
+#define USB_NONE
+
+/** Memory **/
+#define CODEC_SIZE         0x80000
+/* As under Linux, so that the same plugins fit */
+#define PLUGIN_BUFFER_SIZE 0x1000000
+
+/* A CRC32 behind every plugin and codec, checked before they run */
+#ifndef BOOTLOADER
+#define HAVE_LC_CHECKSUM
+#endif
+
+#define BOOTFILE_EXT "r0n"
+#define BOOTFILE     "rockbox." BOOTFILE_EXT
+#define BOOTDIR      "/.rockbox"

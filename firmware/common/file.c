@@ -29,6 +29,7 @@
 #include "disk_cache.h"
 #include "rb_namespace.h"
 #include "string-extra.h"
+#include "guarded_writes.h"
 
 /* Define LOGF_ENABLE to enable logf output in this file */
 //#define LOGF_ENABLE
@@ -230,6 +231,24 @@ static int ftruncate_internal(struct filestr_desc *file, file_size_t size,
     file_size_t truncsize = MIN(size, cursize);
 
     uint16_t sector_size = fat_file_sector_size(IF_MV(file->stream.fatstr.fatfilep));
+
+#ifdef HAVE_GUARDED_WRITES
+    if (truncsize == 0)
+    {
+        /* what the file had stays until there is something new, see
+         * fat_start_over() */
+        rc = fat_start_over(&file->stream.fatstr);
+        if (rc < 0)
+            FILE_ERROR(EIO, rc * 10 - 5);
+
+        fileobj_change_flags(&file->stream, 0, FO_TRUNC);
+        *file->sizep = 0;
+        handle_truncate(file, 0);
+        return 0;
+    }
+    if (write_now && fat_set_smaller(&file->stream.fatstr, truncsize) < 0)
+        FILE_ERROR(EIO, -6);
+#endif
 
     if (write_now)
     {
@@ -465,6 +484,19 @@ static int open_internal_inner1(const char *path, int oflag,
            path, oflag, callflags);
 
     int rc;
+
+#ifdef HAVE_READONLY_STORAGE
+#ifdef HAVE_GUARDED_WRITES
+    const bool wants = (oflag & (O_CREAT | O_TRUNC | O_ACCMODE)) != 0;
+    if (!wants || !path_is_writable_internal(path))
+#endif
+    {
+    if ((oflag & (O_CREAT | O_TRUNC)) || (oflag & O_ACCMODE) == O_WRONLY)
+        FILE_ERROR_RETURN(EROFS, -1);
+    /* the playlist's control file is opened for both and mostly read */
+    oflag &= ~O_ACCMODE;
+    }
+#endif
 
     struct filestr_desc *file;
     int fildes = alloc_filestr(&file);
@@ -997,8 +1029,13 @@ int rbfs_remove(const char *path)
 {
     DEBUGF("remove(path=\"%s\")\n", path);
 
+#if defined(HAVE_READONLY_STORAGE) && !defined(HAVE_GUARDED_WRITES)
+    FILE_ERROR_RETURN(EROFS, -1);
+#endif
     file_internal_lock_WRITER();
-    int rc = remove_stream_internal(path, NULL, FF_FILE);
+    int rc = CHECK_WRITABLE_PATH(path);
+    if (rc == 0)
+        rc = remove_stream_internal(path, NULL, FF_FILE);
     file_internal_unlock_WRITER();
     return rc;
 }
@@ -1008,11 +1045,19 @@ int rbfs_rename(const char *old, const char *new)
 {
     DEBUGF("rename(old=\"%s\",new=\"%s\")\n", old, new);
 
+#if defined(HAVE_READONLY_STORAGE) && !defined(HAVE_GUARDED_WRITES)
+    FILE_ERROR_RETURN(EROFS, -1);
+#endif
     int rc, open1rc = -1, open2rc = -1;
     struct filestr_base oldstr, newstr;
     struct path_component_info oldinfo, newinfo;
 
     file_internal_lock_WRITER();
+
+#ifdef HAVE_GUARDED_WRITES
+    if (CHECK_WRITABLE_PATH(old) < 0 || CHECK_WRITABLE_PATH(new) < 0)
+        FILE_ERROR(ERRNO, -11);
+#endif
 
     /* open 'old'; it must exist */
     open1rc = open_stream_internal(old, FF_ANYTYPE | FF_PARENTINFO, &oldstr,
@@ -1067,6 +1112,12 @@ int rbfs_rename(const char *old, const char *new)
         FILE_ERROR(EINVAL, -4);
     }
 
+#ifdef HAVE_GUARDED_WRITES
+    /* that takes changes in three folders, which can not be made safe */
+    if (is_move && are_dirs)
+        FILE_ERROR(EXDEV, -12);
+#endif
+
     const char * const oldname = strmemdupa(oldinfo.name, oldinfo.length);
     const char * const newname = strmemdupa(newinfo.name, newinfo.length);
     bool is_overwrite = false;
@@ -1085,6 +1136,9 @@ int rbfs_rename(const char *old, const char *new)
                 rc = test_dir_empty_internal(&newstr);
                 if (rc < 0)
                     FILE_ERROR(ERRNO, rc * 10 - 5);
+#ifdef HAVE_GUARDED_WRITES
+                FILE_ERROR(EEXIST, -13);
+#endif
             }
         }
         else if (!strcmp(newname, oldname)) /* case-only is ok */
@@ -1106,6 +1160,19 @@ int rbfs_rename(const char *old, const char *new)
        victim's data has no reference in the directory tree, that is, until
        everything else first succeeds */
     struct file_base_info old_fileinfo = *oldstr.infop;
+#ifdef HAVE_GUARDED_WRITES
+    if (is_overwrite)
+    {
+        struct file_base_info victiminfo = *newstr.infop;
+        rc = fat_rename_over(&newstr.infop->fatfile, &oldstr.infop->fatfile);
+        if (rc < 0)
+            FILE_ERROR(EIO, rc * 10 - 7);
+        fileop_onremove_internal(&newstr, &victiminfo);
+        fileop_onrename_internal(&oldstr, is_move ? &old_fileinfo : NULL,
+                                 &newinfo.parentinfo, newname);
+        FILE_ERROR(ERRNO, 0);
+    }
+#endif
     rc = fat_rename(&newinfo.parentinfo.fatfile, &oldstr.infop->fatfile,
                     newname);
     if (rc < 0)
@@ -1155,11 +1222,19 @@ int rbfs_modtime(const char *path, time_t modtime)
 {
     DEBUGF("modtime(path=\"%s\",modtime=%d)\n", path, (int) modtime);
 
+#if defined(HAVE_READONLY_STORAGE) && !defined(HAVE_GUARDED_WRITES)
+    FILE_ERROR_RETURN(EROFS, -1);
+#endif
     int rc, open1rc = -1;
     struct filestr_base pathstr;
     struct path_component_info pathinfo;
 
     file_internal_lock_WRITER();
+
+#ifdef HAVE_GUARDED_WRITES
+    if (CHECK_WRITABLE_PATH(path) < 0)
+        FILE_ERROR(ERRNO, -11);
+#endif
 
     open1rc = open_stream_internal(path, FF_ANYTYPE | FF_PARENTINFO,
                                    &pathstr, &pathinfo);

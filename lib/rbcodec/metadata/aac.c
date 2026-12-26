@@ -135,6 +135,9 @@ bool get_aac_metadata(int fd, struct mp3entry *entry)
         return get_mp4_metadata(fd, entry);
     }
 
+    if (entry->bitrate == 0 || entry->frequency == 0)
+        return false;
+
     entry->length = (unsigned long)((entry->filesize * 8LL + (entry->bitrate >> 1)) / entry->bitrate);
 
     return true;

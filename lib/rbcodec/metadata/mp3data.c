@@ -239,7 +239,7 @@ static unsigned long __find_next_frame(int fd, long *offset, long max_offset,
     do {
         /* Read 1 new byte. */
         header <<= 8;
-        if (!getfunc(fd, &tmp))
+        if (getfunc(fd, &tmp) <= 0) /* end, or an error */
             return 0;
         header |= tmp;
         pos++;

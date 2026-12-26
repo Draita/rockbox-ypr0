@@ -12,6 +12,10 @@ ipod-s5l87xx.c
 ipod.c
 #elif defined(GIGABEAT_F)
 gigabeat.c
+#elif defined(SAMSUNG_YPR0N) && defined(YPR0N_MENU)
+ypr0n-menu.c
+#elif defined(SAMSUNG_YPR0N)
+ypr0n.c
 #elif defined(GIGABEAT_S)
 gigabeat-s.c
 show_logo.c

@@ -1,0 +1,159 @@
+/***************************************************************************
+ *             __________               __   ___.
+ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
+ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
+ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
+ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
+ *                     \/            \/     \/    \/            \/
+ *
+ * Copyright (C) 2026 by the Rockbox contributors
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
+ * KIND, either express or implied.
+ *
+ ****************************************************************************/
+
+/* Sleep instead of power off, for apps/misc.c. The sleep itself is in
+ * sleep-imx37.c. There is no internal storage here, so nothing to check when
+ * waking up; everything lives in the RAM and on the card. */
+
+#include "config.h"
+#include "system.h"
+#include "kernel.h"
+#include "string.h"
+#include "ascodec.h"
+#include "ascodec-target.h"
+#include "backlight.h"
+#include "backlight-target.h"
+#include "button.h"
+#include "gpio-imx37.h"
+#include "guarded_writes.h"
+#include "marker-ypr0n.h"
+#include "pcm-ypr0n.h"
+#include "pcm_mixer.h"
+#include "power.h"
+#include "powermgmt.h"
+#include "radio-ypr0n.h"
+#include "ramlog.h"
+#include "sd-target.h"
+#include "sleep-imx37.h"
+#include "suspend.h"
+
+/* Names as in the test program. < 0: no such level */
+static int level_by_name(const char *mode)
+{
+    static const char * const names[] =
+    {
+        [SLEEP_DOZE] = "doze", [SLEEP_WAIT] = "wait", [SLEEP_STOP] = "stop"
+    };
+
+    for (int i = SLEEP_DOZE; i <= SLEEP_STOP; i++)
+        if (!strcmp(mode, names[i]))
+            return i;
+    return -1;
+}
+
+/* imx37_sleep() looks at all of this again */
+enum suspend_result suspend_check(const char *mode)
+{
+    int status = pmu_read(AS3514_IRQ_ENRD0, 0);
+
+    if (level_by_name(mode) < 0 || status < 0 || !pmu_identified())
+        return SUSPEND_FAILED;
+    return (status & CHG_STATUS) || gpio_read(1, 26) ? SUSPEND_EXT_POWER :
+                                                       SUSPEND_OK;
+}
+
+/* All buttons up for half a second, with the screen off */
+static bool wait_released(void)
+{
+    long end = current_tick + 15*HZ;
+
+    for (int up = 0; up < 10; )
+    {
+        wdt_feed();
+        /* the backlight thread can still have something in its queue */
+        backlight_hw_off();
+        sleep(HZ/20);
+        up = button_read_device() == BUTTON_NONE ? up + 1 : 0;
+        /* the battery or the sleep timer can ask for a real power off */
+        if (TIME_AFTER(current_tick, end) || !sys_suspend_pending())
+            return false;
+    }
+    return true;
+}
+
+static enum sleep_battery battery;
+
+/* About every 9 minutes, with interrupts off */
+static bool check_battery(void)
+{
+    battery = battery_in_sleep();
+    return battery == SLEEP_BATTERY_GOOD;
+}
+
+enum suspend_result system_suspend(const char *mode)
+{
+    enum suspend_result result = SUSPEND_FAILED;
+    struct imx37_sleep_info info;
+
+    mixer_reset();
+    backlight_on_ignore(true, 0);
+
+    if (!wait_released())
+        ;
+#ifdef HAVE_GUARDED_WRITES
+    else if (!sdguard_pause())
+        result = SUSPEND_CARD_BUSY;
+#endif
+    else
+    {
+        marker_clear();     /* it ran, whatever ends the sleep */
+        sd_ypr0n_suspend();
+        battery = SLEEP_BATTERY_GOOD;
+        enum imx37_wake wake = imx37_sleep(level_by_name(mode), 0,
+                                           check_battery, &info);
+
+        if (wake == WAKE_CHECK && battery == SLEEP_BATTERY_LOW)
+        {
+            ramlog_puts("sleep: battery low, switching off");
+            suspend_power_off();
+        }
+
+        /* With a check that can't be done it wakes up: from here on the watch
+         * in powermgmt-ypr0n.c is there again */
+        if (wake == SLEEP_EXTERNAL_POWER)
+            result = SUSPEND_EXT_POWER;
+        else if (wake > 0 && (wake != WAKE_UNKNOWN || info.seconds > 0))
+            result = SUSPEND_OK;
+        sd_ypr0n_resume();
+    }
+
+    backlight_hw_on();
+    return result;
+}
+
+void suspend_power_off(void)
+{
+    power_off();
+    while (1);
+}
+
+bool system_resume(void)
+{
+    radio_ypr0n_resume();
+    audio_ypr0n_reopen();
+    backlight_on_ignore(false, 0);
+    backlight_on();
+    return true;
+}
+
+bool suspend_card_busy(void)
+{
+    return sd_ypr0n_resume_busy();
+}

@@ -1,0 +1,66 @@
+/***************************************************************************
+ *             __________               __   ___.
+ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
+ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
+ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
+ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
+ *                     \/            \/     \/    \/            \/
+ *
+ * Copyright (C) 2026 by the Rockbox contributors
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
+ * KIND, either express or implied.
+ *
+ ****************************************************************************/
+#ifndef SYSTEM_TARGET_H
+#define SYSTEM_TARGET_H
+
+#include <stdbool.h>
+#include "imx37.h"
+#include "system-arm.h"
+#include "cpucache-arm.h"
+#include "mmu-imx37.h"
+
+#define CPUFREQ_DEFAULT     CPU_FREQ
+#define CPUFREQ_NORMAL      CPU_FREQ
+#define CPUFREQ_MAX         CPU_FREQ
+
+/* From gpt_start() on, which system_init() calls first */
+static inline unsigned long usec_timer(void)
+{
+    return GPTCNT;
+}
+
+/* Should the timer ever stand still, the loop count ends the wait: one read
+ * takes well over 10 ns */
+static inline void udelay(unsigned long usecs)
+{
+    unsigned long start = GPTCNT;
+    unsigned long limit = (usecs + 10) * 100;
+    while (GPTCNT - start <= usecs && --limit);
+}
+
+/* kernel-imx37.c. All interrupts of the GPT come together there. */
+void gpt_start(void);
+/* Call fn once, in interrupt context, when GPTCNT reaches `at`. fn may set the
+ * next one. NULL cancels. */
+void gpt_set_alarm(uint32_t at, void (*fn)(void));
+
+/** Watchdog. The loader starts it and nothing can stop it again. **/
+/* First of all: without it nothing would end a hang, so restart if it's off */
+void wdt_require(void);
+/* Change the time to 1 to 127 s, start it if it is off, and feed it */
+void wdt_arm(unsigned int seconds);
+/* Only for the main loop: never from an interrupt or another thread */
+void wdt_feed(void);
+
+/* Interrupts keep the core clocked and powered in WFI, as Linux's mode
+ * WAIT_CLOCKED. Linux itself idles with power off. */
+void system_wfi_is_wait(void);
+
+#endif /* SYSTEM_TARGET_H */

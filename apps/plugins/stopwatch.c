@@ -604,7 +604,10 @@ enum plugin_status plugin_start(const void* parameter)
 
             default:
                 if (rb->default_event_handler(button) == SYS_USB_CONNECTED)
+                {
                     ret = PLUGIN_USB_CONNECTED;
+                    done = true;
+                }
                 break;
         }
     }

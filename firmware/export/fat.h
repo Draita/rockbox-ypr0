@@ -109,6 +109,10 @@ struct fat_file
     int    volume;              /* file resides on which volume (first!) */
 #endif
     long   firstcluster;        /* first cluster in file */
+#ifdef HAVE_GUARDED_WRITES
+    long   oldcluster;          /* what the file still has on the card while
+                                   new contents are being written, or 0 */
+#endif
     long   dircluster;          /* first cluster of parent directory */
     struct fat_dirscan_info e;  /* entry information */
 };
@@ -142,6 +146,12 @@ enum fat_remove_op           /* what should fat_remove(), remove? */
 int fat_remove(struct fat_file *file, enum fat_remove_op what);
 int fat_rename(struct fat_file *parent, struct fat_file *file,
                const unsigned char *newname);
+#ifdef HAVE_GUARDED_WRITES
+int fat_rename_over(struct fat_file *victim, struct fat_file *file);
+int fat_start_over(struct fat_filestr *filestr);
+int fat_set_smaller(const struct fat_filestr *filestr, uint32_t size);
+bool fat_guard_started(void);
+#endif
 int fat_modtime(struct fat_file *parent, struct fat_file *file,
                 time_t modtime);
 

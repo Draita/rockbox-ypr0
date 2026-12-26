@@ -962,8 +962,7 @@ static bool edit_memo(int change, struct shown *shown)
                 return false;
 
             case MENU_ATTACHED_USB:
-                been_in_usb_mode = true;
-                break;
+                return been_in_usb_mode = true;
         }
     }
     return false;
@@ -1019,7 +1018,7 @@ static bool view_events(int selected, struct shown *shown)
 
             default:
                 if(rb->default_event_handler(button) == SYS_USB_CONNECTED)
-                    been_in_usb_mode = true;
+                    return been_in_usb_mode = true;
                 break;
         }
     }
@@ -1127,7 +1126,7 @@ enum plugin_status plugin_start(const void* parameter)
     any_events(&shown, false);
     draw_calendar(&shown);
 
-    while (!exit)
+    while (!exit && !been_in_usb_mode)
     {
         button = rb->button_get(true);
         switch (button)
@@ -1174,7 +1173,7 @@ enum plugin_status plugin_start(const void* parameter)
 
             default:
                 if(rb->default_event_handler(button) == SYS_USB_CONNECTED)
-                    been_in_usb_mode = true;
+                    been_in_usb_mode = exit = true;
                 draw_calendar(&shown);
                 break;
         }

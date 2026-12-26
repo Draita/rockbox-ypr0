@@ -99,7 +99,13 @@ static struct queue_sender_list codec_queue_sender_list SHAREDBSS_ATTR;
 #define WORKAROUND_FS13060 0
 #endif
 
-static long codec_stack[(DEFAULT_STACK_SIZE + 0x2000 + WORKAROUND_FS13060)/sizeof(long)] IBSS_ATTR;
+#ifdef SAMSUNG_YPR0N
+#define CODEC_STACK_EXTRA 0x4000    /* AAC used 7784 of 9216 bytes */
+#else
+#define CODEC_STACK_EXTRA 0x2000
+#endif
+
+static long codec_stack[(DEFAULT_STACK_SIZE + CODEC_STACK_EXTRA + WORKAROUND_FS13060)/sizeof(long)] IBSS_ATTR;
 static const char codec_thread_name[] = "codec";
 
 static void unload_codec(void);

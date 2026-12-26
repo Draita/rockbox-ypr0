@@ -174,6 +174,11 @@ static int browser(void* param)
         break;
 #ifdef HAVE_TAGCACHE
         case GO_TO_DBBROWSER:
+#ifdef HAVE_READONLY_STORAGE
+            /* It can't be built here, so don't offer to */
+            if (!tagcache_is_usable())
+                splash(HZ*2, ID2P(LANG_TAGCACHE_BUSY));
+#else
             if (!tagcache_is_usable())
             {
                 bool reinit_attempted = false;
@@ -213,6 +218,7 @@ static int browser(void* param)
                     }
                 }
             }
+#endif
             if (!tagcache_is_usable())
                 return GO_TO_PREVIOUS;
             if (tagtree_reload_if_pending(tc))
@@ -315,7 +321,11 @@ static int wpsscrn(void* param)
             ret_val = gui_wps_show();
         }
     }
+#ifdef HAVE_READONLY_STORAGE
+    else if (!playlist_control_exists())
+#else
     else if (!file_exists(PLAYLIST_CONTROL_FILE))
+#endif
         splash(HZ*2, ID2P(LANG_NOTHING_TO_RESUME));
     else if (yesno_pop(ID2P(LANG_REPLAY_FINISHED_PLAYLIST)) &&
              playlist_resume() != -1)

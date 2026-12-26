@@ -127,7 +127,7 @@ enable_mmu:
 
 /** Cache coherency **/
 
-#if CONFIG_CPU == IMX31L
+#if CONFIG_CPU == IMX31L || CONFIG_CPU == IMX37
 /* The i.MX31 has an L210 L2 cache behind the L1. It caches DRAM through
  * the cached map only, so the uncached alias never meets it. The L210
  * signals completion of each maintenance operation in its register, and
@@ -137,8 +137,43 @@ enable_mmu:
  * The line operations take a physical address. Cached DRAM is mapped at
  * VA = PA - CSD0_BASE_ADDR, so setting those bits gives the PA; for
  * anything else the address is not cached in L2 and the operation finds
- * nothing. */
+ * nothing.
+ *
+ * The i.MX37 has the same cache and maps DRAM at its physical address, there
+ * CSD0_BASE_ADDR changes nothing. On that one the waits have a limit. */
 #define HAVE_L2_CACHE
+
+/* Wait until the bits of mask are 0 in the register r0 + op. Clobbers r12. */
+.macro l2_wait op, mask
+#if CONFIG_CPU == IMX37
+    str     r1, [sp, #-4]!          @
+    ldr     r1, =l2_wait_limit      @ Some 0.03 s, the longest takes < 1 ms.
+    ldr     r1, [r1]                @ After that l2_timeout() reports it once
+                                    @ and stops: without the L2 written back,
+                                    @ DMA would work on old data. It also makes
+                                    @ all later waits end at once.
+8:
+    ldr     r12, [r0, #\op]         @
+    tst     r12, #\mask             @
+    beq     6f                      @
+    subs    r1, r1, #1              @
+    bne     8b                      @
+    stmfd   sp!, {r0-r3, lr}        @
+    bl      l2_timeout              @
+    ldmfd   sp!, {r0-r3, lr}        @
+6:
+    ldr     r1, [sp], #4            @
+#else
+8:
+    ldr     r12, [r0, #\op]         @
+.if \mask == 0xff
+    cmp     r12, #0                 @
+.else
+    tst     r12, #\mask             @
+.endif
+    bne     8b                      @
+#endif
+.endm
 
 /* Perform op on each line from first up to end (both PAs, line
  * aligned). Clobbers r0, r1, r12 and first. */
@@ -150,10 +185,7 @@ enable_mmu:
     bhs     9f                      @
     cpsid   if                      @
     str     \first, [r0, #\op]      @
-8:
-    ldr     r12, [r0, #\op]         @ Wait for the line
-    tst     r12, #1                 @
-    bne     8b                      @
+    l2_wait \op, 1                  @ Wait for the line
     msr     cpsr_c, r1              @
     add     \first, \first, #32     @
     b       7b                      @
@@ -167,10 +199,7 @@ enable_mmu:
     cpsid   if                      @
     mov     r12, #0xff              @
     str     r12, [r0, #\op]         @
-8:
-    ldr     r12, [r0, #\op]         @ Wait for every way
-    cmp     r12, #0                 @
-    bne     8b                      @
+    l2_wait \op, 0xff               @ Wait for every way
     msr     cpsr_c, r1              @
 .endm
 
@@ -181,13 +210,10 @@ enable_mmu:
     cpsid   if                      @
     mov     r12, #0                 @
     str     r12, [r0, #L2_CACHE_SYNC_REG]
-8:
-    ldr     r12, [r0, #L2_CACHE_SYNC_REG]
-    tst     r12, #1                 @
-    bne     8b                      @
+    l2_wait L2_CACHE_SYNC_REG, 1
     msr     cpsr_c, r1              @
 .endm
-#endif /* CONFIG_CPU == IMX31L */
+#endif /* CONFIG_CPU == IMX31L || CONFIG_CPU == IMX37 */
 
 /*
  * Write DCache back to RAM for the given range and remove cache lines
@@ -201,13 +227,30 @@ enable_mmu:
 
     @ MVA format: 31:5 = Modified virtual address, 4:0 = SBZ
 commit_discard_dcache_range:
+#if CONFIG_CPU == IMX37
+    stmfd   sp!, {r4, lr}           @
+    add     r4, r0, r1              @
+    add     r4, r4, #31             @
+    bic     r4, r4, #31             @ Line after the last
+#endif
     add     r1, r0, r1              @ size -> end
     cmp     r1, r0                  @ end <= start?
     subhi   r1, r1, #1              @ round it down
     movhi   r2, #0                  @
+#if CONFIG_CPU == IMX37
+    ldmlsfd sp!, {r4, pc}           @
+    mcrr    p15, 0, r1, r0, c14     @ Clean and invalidate DCache range
+    mov     r3, #0                  @
+    mcr     p15, 0, r3, c7, c10, 4  @ Data synchronization barrier
+    bic     r2, r0, #31             @
+    l2_lines L2_CACHE_CLEAN_INV_LINE_REG, r2, r4
+    l2_sync
+    ldmfd   sp!, {r4, pc}           @
+#else
     mcrrhi  p15, 0, r1, r0, c14     @ Clean and invalidate DCache range
     mcrhi   p15, 0, r2, c7, c10, 4  @ Data synchronization barrier
     bx      lr                      @
+#endif
     .size   commit_discard_dcache_range, .-commit_discard_dcache_range
 
 /*

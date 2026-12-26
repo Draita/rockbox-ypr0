@@ -169,6 +169,8 @@ static int real_read_audio_stream_info(int fd, RMContext *rmctx)
                rmctx->codec_type = CODEC_COOK;
                read_uint32be(fd, &rmctx->extradata_size);
                skipped += 4;
+               if (rmctx->extradata_size > MAX_EXTRADATA_SIZE)
+                   return -1;
                read(fd, rmctx->codec_extradata, rmctx->extradata_size);
                skipped += rmctx->extradata_size;
                break;
@@ -178,6 +180,8 @@ static int real_read_audio_stream_info(int fd, RMContext *rmctx)
                rmctx->codec_type = CODEC_AAC;
                read_uint32be(fd, &rmctx->extradata_size);
                skipped += 4;
+               if (rmctx->extradata_size > MAX_EXTRADATA_SIZE)
+                   return -1;
                read(fd, rmctx->codec_extradata, rmctx->extradata_size);
                skipped += rmctx->extradata_size;
                break;
@@ -190,6 +194,8 @@ static int real_read_audio_stream_info(int fd, RMContext *rmctx)
                rmctx->codec_type = CODEC_ATRAC;
                read_uint32be(fd, &rmctx->extradata_size);
                skipped += 4;
+               if (rmctx->extradata_size > MAX_EXTRADATA_SIZE)
+                   return -1;
                read(fd, rmctx->codec_extradata, rmctx->extradata_size);
                skipped += rmctx->extradata_size;
                break;
@@ -436,7 +442,7 @@ static inline int rm_parse_header(int fd, RMContext *rmctx, struct mp3entry *id3
                *   by constructing a partially filled unit out of the few 
                *   remaining samples at the end of decoding.
                ***/
-                if(rmctx->nb_packets % rmctx->sub_packet_h)
+                if(rmctx->sub_packet_h && rmctx->nb_packets % rmctx->sub_packet_h)
                     rmctx->nb_packets += rmctx->sub_packet_h - (rmctx->nb_packets % rmctx->sub_packet_h);
 
                 DEBUGF("    data_nb_packets = %ld\n",rmctx->nb_packets);
@@ -460,6 +466,9 @@ static inline int rm_parse_header(int fd, RMContext *rmctx, struct mp3entry *id3
                 break; 
         }
         if(header_end) break;
+        /* never back in the file: that could go on for ever */
+        if (obj.size < (uint32_t)skipped || obj.size > 0x7fffffff)
+            return -1;
         curpos = lseek(fd, obj.size - skipped, SEEK_CUR);
         res = real_read_object_header(fd, &obj);
     }

@@ -44,6 +44,12 @@ $(TOOLSDIR)/reggen: $(wildcard $(TOOLSDIR)/reggen_src/*.c)
 	$(call PRINTS,CC $(@F))
 	$(SILENT)$(HOSTCC) $(TOOLSFLAGS) -Wall -Wextra -O2 -g -o $@ $+
 
+$(TOOLSDIR)/mkr0n: $(ROOTDIR)/utils/ypr0tools/nativeboot/mkr0n.c \
+		$(ROOTDIR)/utils/ypr0tools/nativeboot/r0native.h \
+		$(ROOTDIR)/firmware/target/arm/imx37/ypr0n/loader-info.h
+	$(call PRINTS,CC $(@F))
+	$(SILENT)$(HOSTCC) $(TOOLSCFLAGS) -o $@ $<
+
 # implicit rule for simple tools
 $(TOOLSDIR)/%: $(TOOLSDIR)/%.c
 	$(call PRINTS,CC $(subst $(ROOTDIR)/,,$@))

@@ -456,4 +456,10 @@ int action_get_touchscreen_press_in_vp(short *x1, short *y1, struct viewport *vp
 */
 void action_wait_for_release(void);
 
+#ifdef HAVE_SUSPEND
+/* All buttons are up, but nobody got to see that. Forget the ones in the queue
+ * and don't wait for their release. */
+void action_buttons_released(void);
+#endif
+
 #endif /* __ACTION_H__ */

@@ -172,6 +172,22 @@ void cancel_shutdown(void);
 void shutdown_hw(enum shutdown_type sd_type);
 void sys_poweroff(void);
 void sys_reboot(void);
+#ifdef HAVE_SUSPEND
+/* Holding the power button asks for sleep instead of power off */
+void set_suspend_on_power(bool enable);
+/* The power button was held (tick context) */
+void sys_power_button(bool first);
+/* Sleep was asked for and no real power off since */
+bool sys_suspend_pending(void);
+/* The main thread takes care of it now, however long it takes */
+void sys_suspend_begin(void);
+/* Handling of the request ends. False if a real power off came in between */
+bool sys_suspend_end(void);
+/* Saving is done, stops the watchdog. False if a power off came in between */
+bool sys_suspend_ready(void);
+/* Restart the timers and the battery filter after a sleep */
+void powermgmt_resume(void);
+#endif
 /* Returns true if the system should force shutdown for some reason -
  * eg. low battery */
 bool query_force_shutdown(void);

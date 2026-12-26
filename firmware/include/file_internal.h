@@ -203,6 +203,10 @@ static inline void filestr_unlock(struct filestr_base *stream)
 /* auxilliary attributes - out of the way of regular ATTR_* bits */
 #define ATTR_SYSROOT (0x8000)
 #define ATTR_PREFIX  (0x4000)
+#ifdef HAVE_GUARDED_WRITES
+#define ATTR_WRITEROOT (0x2000) /* a folder whose contents may be changed */
+#define ATTR_WRITABLE  (0x1000) /* anything in such a folder */
+#endif
 
 /* structure to return detailed information about what you opened */
 struct path_component_info
@@ -230,6 +234,15 @@ int create_stream_internal(struct file_base_info *parentinfop,
 int remove_stream_internal(const char *path, struct filestr_base *stream,
                            unsigned int callflags);
 int test_stream_exists_internal(const char *path, unsigned int callflags);
+
+#ifdef HAVE_GUARDED_WRITES
+/* may there be a change to what this names? It need not exist. */
+bool path_is_writable_internal(const char *path);
+#define CHECK_WRITABLE_PATH(path) \
+    (path_is_writable_internal(path) ? 0 : (errno = EROFS, -1))
+#else
+#define CHECK_WRITABLE_PATH(path) 0
+#endif
 
 int open_noiso_internal(const char *path, int oflag); /* file.c */
 void force_close_writer_internal(struct filestr_base *stream); /* file.c */

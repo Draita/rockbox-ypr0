@@ -105,6 +105,8 @@ bool get_monkeys_metadata(int fd, struct mp3entry* id3)
     if (totalframes > 1)
         totalsamples += blocksperframe * (totalframes-1);
 
+    if (id3->frequency == 0)
+        return false;
     id3->length = ((int64_t) totalsamples * 1000) / id3->frequency;
     id3->bitrate = id3->length ? (id3->filesize * 8) / id3->length : 0;
 

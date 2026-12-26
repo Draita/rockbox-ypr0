@@ -124,12 +124,18 @@ static bool set_format(struct libpcm_pcm_format *format)
         return false;
     }
 
+    if (fmt->channels == 0)
+        return false;
+
     fmt->bytespersample = 1;
 
     if (fmt->blockalign == 0)
         fmt->blockalign = fmt->channels;
 
     fmt->samplesperblock = fmt->blockalign / fmt->channels;
+
+    if (fmt->samplesperblock == 0)
+        return false;
 
     /* chunksize = about 1/50[sec] data */
     fmt->chunksize = (ci->id3->frequency / (50 * fmt->samplesperblock))

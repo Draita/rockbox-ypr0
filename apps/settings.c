@@ -140,6 +140,20 @@ static void rename_temp_file(const char *tempfile,
      * if oldfile is supplied     -- Rename file to oldfile
      * if tempfile does exist     -- Rename tempfile to file
     */
+#ifdef HAVE_GUARDED_WRITES
+    /* the power went off before there was anything in it */
+    int fd = open(tempfile, O_RDONLY);
+    if (fd >= 0)
+    {
+        off_t size = ffilesize(fd);
+        close(fd);
+        if (size <= 0)
+        {
+            remove(tempfile);
+            return;
+        }
+    }
+#endif
     if (file_exists(tempfile))
     {
         if (oldfile != NULL && file_exists(file))
@@ -206,8 +220,17 @@ void settings_load(void)
     rename_temp_file(RESUMEFILE_TEMP, RESUMEFILE, RESUMEFILE".old");
     rename_temp_file(CONFIGFILE_TEMP, CONFIGFILE, CONFIGFILE".old");
 
+#ifdef HAVE_GUARDED_WRITES
+    /* still there if the card can't be written this time; an empty one
+     * changes nothing */
+    settings_load_config(CONFIGFILE, false);
+    settings_load_config(CONFIGFILE_TEMP, false);
+    settings_load_config(RESUMEFILE, false);
+    settings_load_config(RESUMEFILE_TEMP, false);
+#else
     settings_load_config(CONFIGFILE, false); /* load user_settings items */
     settings_load_config(RESUMEFILE, false); /* load system_status items */
+#endif
 
     /* fixed settings file has final say on user_settings AND system_status items */
     settings_load_config(FIXEDSETTINGSFILE, false);
@@ -994,6 +1017,9 @@ void settings_apply(bool read_disk)
     storage_spindown(global_settings.disk_spindown);
 #endif
     set_poweroff_timeout(global_settings.poweroff);
+#ifdef HAVE_SUSPEND
+    set_suspend_on_power(global_settings.sleep_on_power);
+#endif
     if (global_settings.sleeptimer_on_startup)
         set_sleeptimer_duration(global_settings.sleeptimer_duration);
     set_keypress_restarts_sleep_timer(

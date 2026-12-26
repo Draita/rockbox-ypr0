@@ -144,8 +144,11 @@ static void jackpot_display_slot_machine(struct jackpot* game, struct screen* di
                 (picture->slide_height*game->slot_state[i])/PICTURE_ROTATION_STEPS;
         int previous_state_y=game->state_y[display->screen_type][i];
         if(state_y==previous_state_y)
+        {
+            pos_x+=(picture->width+1);
             continue;/*no need to update the picture
                        as it's the same as previous displayed one*/
+        }
         changes=true;
         game->state_y[display->screen_type][i]=state_y;
         vertical_picture_draw_part(display, picture, state_y, pos_x, pos_y);

@@ -1,5 +1,18 @@
 \section{\label{ref:SystemOptions}System}
 
+\opt{suspend}{
+  \subsection{Sleep Instead of Power Off}
+  If set, holding the power button puts the \dap{} to sleep. The screen, sound
+  and radio are off and playback is stopped, as after powering off, but a short
+  press of the power button brings Rockbox back at once. Playback can then be
+  resumed where it was. The \dap{} keeps using a little battery power while it
+  sleeps, and can't sleep while a USB cable or charger is connected.
+
+  To power off completely, choose \setting{Power Off} in the \setting{System}
+  screen of the main menu. That item is only there with this setting on. The
+  sleep timer, the idle poweroff and an empty battery always power off.
+}
+
 \nopt{sansa,fuzeplus,rgnano}%will probably be there on Sansas one day -  exclude it the simple way without specific option
 {\nopt{sansaAMS}{
   \subsection{Battery}

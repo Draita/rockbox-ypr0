@@ -606,7 +606,11 @@ enum codec_status codec_run(void)
                     ci->set_elapsed((granule_pos - header->preskip) / 48);
 
                     /* Decode audio packets */
-                    ret = opus_decode(st, op.packet, op.bytes, output, MAX_FRAME_SIZE, 0);
+                    /* The size is per channel. An empty packet gives as much
+                       concealment as fits */
+                    ret = st ? opus_decode(st, op.packet, op.bytes, output,
+                                           MAX_FRAME_SIZE / 2, 0)
+                             : OPUS_INVALID_STATE;
 
                     if (ret > skip) {
                         /* part of or entire output buffer is played */

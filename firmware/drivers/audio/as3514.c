@@ -150,7 +150,7 @@ void audiohw_preinit(void)
     as3514_write(AS3514_AUDIOSET3, AUDIOSET3_HPCM_on | AUDIOSET3_HP_LONGSTART);
 
     as3514_write(AS3543_DAC_IF, AS3543_DAC_INT_PLL);
-#ifdef SAMSUNG_YPR0
+#if defined(SAMSUNG_YPR0) || defined(SAMSUNG_YPR0N)
     /* Select Line 1 for FM radio */
     as3514_clear(AS3514_LINE_IN1_R, LINE_IN_R_LINE_SELECT);
 #else

@@ -37,6 +37,7 @@
 #include "disk.h"
 /*#define LOGF_ENABLE*/
 #include "logf.h"
+#include "guarded_writes.h"
 
 #define BYTES2INT32(array, pos) \
     (((uint32_t)array[pos+0] <<  0) | \
@@ -345,15 +346,61 @@ struct fatlong_parse_state
     uint8_t chksum;
 };
 
+#ifdef HAVE_GUARDED_WRITES
+/*
+ * Power may go off after any sector. So nothing may get dirty in the cache
+ * that could not be written at once, in any order with the other dirty
+ * sectors. Where a change needs another one to be on the card before it,
+ * this comes in between.
+ */
+static void cache_barrier(struct bpb *fat_bpb)
+{
+    dc_lock_cache();
+    dc_commit_all(IF_MV(fat_bpb->volume));
+    dc_unlock_cache();
+}
+
+/* May this volume be changed now? If not, what is in the cache may not be
+ * what is on the card: forget it. */
+static bool guard_check(struct bpb *fat_bpb)
+{
+    if (sdguard_on() && IF_MV_VOL(fat_bpb->volume) == SDGUARD_VOLUME)
+        return true;
+
+    if (sdguard_stop_reason())
+    {
+        dc_lock_cache();
+        dc_discard_all(IF_MV(fat_bpb->volume));
+        dc_unlock_cache();
+    }
+    return false;
+}
+
+#define GUARD_CHECK(bpb) \
+    ({ if (!guard_check(bpb)) return -1; })
+/* what must never happen does not stop the player here, only the writing */
+#define FAT_PANIC(rc, fmt, args...) \
+    ({ sdguard_stop("there was a mistake in a folder"); FAT_ERROR(rc); })
+#else
+#define GUARD_CHECK(bpb)        ({ })
+#define FAT_PANIC(rc, args...)  panicf(args)
+#endif /* HAVE_GUARDED_WRITES */
+
 static void cache_commit(struct bpb *fat_bpb)
 {
     dc_lock_cache();
+#ifdef HAVE_GUARDED_WRITES
+    dc_commit_all(IF_MV(fat_bpb->volume));
+#endif
 #ifdef HAVE_FAT16SUPPORT
     if (!fat_bpb->is_fat16)
 #endif
         update_fsinfo32(fat_bpb);
     dc_commit_all(IF_MV(fat_bpb->volume));
     dc_unlock_cache();
+#ifdef HAVE_GUARDED_WRITES
+    guard_check(fat_bpb);
+#endif
 }
 
 static void cache_discard(IF_MV_NONVOID(struct bpb *fat_bpb))
@@ -491,6 +538,13 @@ void dc_writeback_callback(IF_MV(int volume,) sector_t sector, void *buf)
 
     sector += fat_bpb->startsector;
 
+#ifdef HAVE_GUARDED_WRITES
+    /* The first FAT last: it is the one that is read */
+    for (sector += (copies - 1) * fat_bpb->fatsize; copies--;
+         sector -= fat_bpb->fatsize)
+        if (storage_write_sectors(IF_MD(fat_bpb->drive,) sector, 1, buf) < 0)
+            return;     /* writing is off now, see guard_check() */
+#else
     while (1)
     {
         int rc = storage_write_sectors(IF_MD(fat_bpb->drive,) sector, 1, buf);
@@ -506,6 +560,7 @@ void dc_writeback_callback(IF_MV(int volume,) sector_t sector, void *buf)
         /* Update next FAT */
         sector += fat_bpb->fatsize;
     }
+#endif /* HAVE_GUARDED_WRITES */
 }
 
 static void raw_dirent_set_fstclus(union raw_dirent *ent, long fstclus)
@@ -1100,6 +1155,15 @@ static void fat_recalc_free_internal16(struct bpb *fat_bpb)
 
 static void update_fsinfo32(struct bpb *fat_bpb)
 {
+#ifdef HAVE_GUARDED_WRITES
+    if (!sdguard_on() || IF_MV_VOL(fat_bpb->volume) != SDGUARD_VOLUME)
+        return;
+#elif defined(HAVE_READONLY_STORAGE)
+    /* The only sector that changes without a file being written. With this
+     * none ever gets dirty, so none has to be written back. */
+    (void)fat_bpb;
+    return;
+#endif
     uint8_t *fsinfo = cache_sector(fat_bpb, fat_bpb->bpb_fsinfo);
     if (!fsinfo)
     {
@@ -1111,6 +1175,12 @@ static void update_fsinfo32(struct bpb *fat_bpb)
     if (BYTES2INT32(fsinfo, FSINFO_SIGNATURE_H) != FSINFO_SIGNATURE_H_VAL ||
         BYTES2INT32(fsinfo, FSINFO_SIGNATURE_T) != FSINFO_SIGNATURE_T_VAL)
         return;
+
+#ifdef HAVE_GUARDED_WRITES
+    if (BYTES2INT32(fsinfo, FSINFO_FREECOUNT) == fat_bpb->fsinfo.freecount &&
+        BYTES2INT32(fsinfo, FSINFO_NEXTFREE) == fat_bpb->fsinfo.nextfree)
+        return;
+#endif
 
     /* Update FSINFO */
     INT322BYTES(fsinfo, FSINFO_FREECOUNT, fat_bpb->fsinfo.freecount);
@@ -1522,6 +1592,21 @@ static long next_write_cluster(struct bpb *fat_bpb, long oldcluster)
 
         cluster = find_free_cluster(fat_bpb, findstart);
 
+#ifdef HAVE_GUARDED_WRITES
+        /* the end of the chain is there before anything leads to it */
+        if (cluster && update_fat_entry(fat_bpb, cluster, FAT_EOF_MARK) < 0)
+            cluster = 0;
+        else if (cluster && oldcluster)
+        {
+            if (cluster / CLUSTERS_PER_FAT_SECTOR !=
+                oldcluster / CLUSTERS_PER_FAT_SECTOR)
+                cache_barrier(fat_bpb);
+            if (update_fat_entry(fat_bpb, oldcluster, cluster) < 0)
+                cluster = 0;
+        }
+        if (!cluster)
+            sdguard_stop("the card is full");
+#else
         if (cluster)
         {
             /* create the cluster chain */
@@ -1539,6 +1624,7 @@ static long next_write_cluster(struct bpb *fat_bpb, long oldcluster)
         #endif
             DEBUGF("Disk full!\n");
         }
+#endif /* HAVE_GUARDED_WRITES */
 
         dc_unlock_cache();
     }
@@ -1555,7 +1641,12 @@ static int fat_extend_dir(struct bpb *fat_bpb, struct fat_filestr *dirstr)
     int rc;
 
     long cluster    = dirstr->lastcluster;
+#ifdef HAVE_GUARDED_WRITES
+    /* linked to the others once it is empty */
+    long newcluster = next_write_cluster(fat_bpb, 0);
+#else
     long newcluster = next_write_cluster(fat_bpb, cluster);
+#endif
 
     if (!newcluster)
     {
@@ -1589,6 +1680,15 @@ static int fat_extend_dir(struct bpb *fat_bpb, struct fat_filestr *dirstr)
         dc_unlock_cache();
     }
 
+#ifdef HAVE_GUARDED_WRITES
+    if (cluster)
+    {
+        cache_barrier(fat_bpb);
+        if (update_fat_entry(fat_bpb, cluster, newcluster) < 0)
+            FAT_ERROR(-3);
+    }
+#endif
+
     if (!dirstr->fatfilep->firstcluster)
         dirstr->fatfilep->firstcluster = newcluster;
 
@@ -1610,6 +1710,9 @@ static void fat_open_internal(IF_MV(int volume,) long startcluster,
     file->volume       = volume;
 #endif
     file->firstcluster = startcluster;
+#ifdef HAVE_GUARDED_WRITES
+    file->oldcluster   = 0;
+#endif
     file->dircluster   = 0;
     file->e.entry      = 0;
     file->e.entries    = 0;
@@ -1777,6 +1880,11 @@ static int write_longname(struct bpb *fat_bpb, struct fat_filestr *parentstr,
         }
     }
 
+#ifdef HAVE_GUARDED_WRITES
+    /* what the new entry leads to */
+    cache_barrier(fat_bpb);
+#endif
+
     dc_lock_cache();
 
     const unsigned int longentries = file->e.entries - 1;
@@ -1785,6 +1893,11 @@ static int write_longname(struct bpb *fat_bpb, struct fat_filestr *parentstr,
     /* longame entries */
     for (unsigned int i = 0; i < longentries; i++)
     {
+#ifdef HAVE_GUARDED_WRITES
+        /* nothing may be there behind the end of the folder */
+        if (i && (firstentry + i) % DIR_ENTRIES_PER_SECTOR == 0)
+            cache_barrier(fat_bpb);
+#endif
         ent = cache_direntry(fat_bpb, parentstr, firstentry + i);
         if (!ent)
             FAT_ERROR(-2);
@@ -1792,7 +1905,7 @@ static int write_longname(struct bpb *fat_bpb, struct fat_filestr *parentstr,
         /* verify this entry is free */
         if (ent->name[0] && ent->name[0] != 0xe5)
         {
-            panicf("Dir entry %d in sector %x is not free! "
+            FAT_PANIC(-3, "Dir entry %d in sector %x is not free! "
                    "%02x %02x %02x %02x",
                    i + firstentry, (unsigned)parentstr->lastsector,
                    (unsigned)ent->data[0], (unsigned)ent->data[1],
@@ -1825,6 +1938,17 @@ static int write_longname(struct bpb *fat_bpb, struct fat_filestr *parentstr,
     ent = cache_direntry(fat_bpb, parentstr, file->e.entry);
     if (!ent)
         FAT_ERROR(-2);
+
+#ifdef HAVE_GUARDED_WRITES
+    if (file->e.entry / DIR_ENTRIES_PER_SECTOR !=
+        firstentry / DIR_ENTRIES_PER_SECTOR)
+    {
+        /* a long name without a short one is nothing yet */
+        cache_barrier(fat_bpb);
+    }
+    if (ent->name[0] && ent->name[0] != 0xe5)
+        FAT_PANIC(-3, "Dir entry is not free");
+#endif
 
     if (srcent && (flags & DIRENT_TEMPL))
     {
@@ -2066,12 +2190,17 @@ static int update_short_entry(struct bpb *fat_bpb, struct fat_file *file,
 
     dc_lock_cache();
 
+#ifdef HAVE_GUARDED_WRITES
+    /* the FAT first: the clusters the entry is going to lead to */
+    cache_barrier(fat_bpb);
+#endif
+
     union raw_dirent *ent = cache_direntry(fat_bpb, &parentstr, file->e.entry);
     if (!ent)
         FAT_ERROR(-1);
 
     if (!ent->name[0] || ent->name[0] == 0xe5)
-        panicf("Updating size on empty dir entry %d\n", file->e.entry);
+        FAT_PANIC(-2, "Updating size on empty dir entry %d\n", file->e.entry);
 
     /* basic file data */
     raw_dirent_set_fstclus(ent, file->firstcluster);
@@ -2104,6 +2233,25 @@ static int free_direntries(struct bpb *fat_bpb, struct fat_file *file)
 
     struct fat_filestr parentstr;
     fat_filestr_init(&parentstr, &parent);
+
+#ifdef HAVE_GUARDED_WRITES
+    /* The short entry is the file, so that goes first. What is left of the
+     * long name if the power goes off then means nothing. */
+    dc_lock_cache();
+    union raw_dirent *shortent = cache_direntry(fat_bpb, &parentstr,
+                                                file->e.entry);
+    if (shortent)
+    {
+        shortent->data[0] = 0xe5;
+        dc_dirty_buf(shortent);
+        if (file->e.entry / DIR_ENTRIES_PER_SECTOR !=
+            (file->e.entry - file->e.entries + 1) / DIR_ENTRIES_PER_SECTOR)
+            cache_barrier(fat_bpb);
+    }
+    dc_unlock_cache();
+    if (!shortent)
+        return -1;
+#endif
 
     for (unsigned int entries = file->e.entries,
                       entry = file->e.entry - entries + 1;
@@ -2144,9 +2292,21 @@ static int free_direntries(struct bpb *fat_bpb, struct fat_file *file)
 
 static int free_cluster_chain(struct bpb *fat_bpb, long startcluster)
 {
+#ifdef HAVE_GUARDED_WRITES
+    /* nothing on the card leads to it any more. From the start to the end,
+     * so that nothing in it leads to a free cluster either. */
+    long before = -1;
+#endif
     for (long last = startcluster, next; last; last = next)
     {
         next = get_next_cluster(fat_bpb, last);
+#ifdef HAVE_GUARDED_WRITES
+        if (last / CLUSTERS_PER_FAT_SECTOR != before)
+            cache_barrier(fat_bpb);
+        before = last / CLUSTERS_PER_FAT_SECTOR;
+        if (next < 0 || last < 2 || !sdguard_on())
+            return startcluster ? -1 : 0;
+#endif
         int rc = update_fat_entry(fat_bpb, last, 0);
         if (LIKELY(rc >= 0 && !startcluster))
             continue;
@@ -2183,6 +2343,7 @@ int fat_create_file(struct fat_file *parent, const char *name,
 
     int rc;
 
+    GUARD_CHECK(fat_bpb);
     fat_open_internal(IF_MV(parent->volume,) 0, file);
 
     struct fat_filestr parentstr;
@@ -2293,6 +2454,9 @@ int fat_open(const struct fat_file *parent, long startcluster,
     file->volume       = parent->volume;
 #endif
     file->firstcluster = startcluster;
+#ifdef HAVE_GUARDED_WRITES
+    file->oldcluster   = 0;
+#endif
     file->dircluster   = parent->firstcluster;
 
     return 0;
@@ -2316,6 +2480,7 @@ int fat_remove(struct fat_file *file, enum fat_remove_op what)
 
     int rc;
 
+    GUARD_CHECK(fat_bpb);
     if (file->firstcluster == fat_bpb->bpb_rootclus)
     {
         DEBUGF("Trying to remove root of volume %d\n",
@@ -2331,6 +2496,14 @@ int fat_remove(struct fat_file *file, enum fat_remove_op what)
         if (rc <= 0)
             FAT_ERROR(rc * 10 - 3);
     }
+
+#ifdef HAVE_GUARDED_WRITES
+    if (file->oldcluster && (what & FAT_RM_DATA))
+    {
+        free_cluster_chain(fat_bpb, file->oldcluster);
+        file->oldcluster = 0;
+    }
+#endif
 
     if (file->firstcluster && (what & FAT_RM_DATA))
     {
@@ -2359,6 +2532,8 @@ int fat_rename(struct fat_file *parent, struct fat_file *file,
     struct bpb * const fat_bpb = FAT_BPB(parent->volume);
     if (!fat_bpb)
         return -1;
+
+    GUARD_CHECK(fat_bpb);
 
     int rc;
     /* save old file; don't change it unless everything succeeds */
@@ -2406,6 +2581,13 @@ int fat_rename(struct fat_file *parent, struct fat_file *file,
     }
 
     union raw_dirent rawent = *ent;
+#ifdef HAVE_GUARDED_WRITES
+    const sector_t oldsector = dirstr.lastsector;
+    /* what is on the card for a file which is being written: it is not
+     * complete until it is closed */
+    newfile.firstcluster = letoh16(rawent.fstcluslo) |
+                           ((long)letoh16(rawent.fstclushi) << 16);
+#endif
 
     dc_unlock_cache();
 
@@ -2417,6 +2599,16 @@ int fat_rename(struct fat_file *parent, struct fat_file *file,
         FAT_ERROR(RC);
     else if (rc < 0)
         FAT_ERROR(rc * 10 - 6);
+
+#ifdef HAVE_GUARDED_WRITES
+    /* In one sector the old name goes when the new one comes. Otherwise there
+     * are two for a moment; sdguard_start() knows what that means. */
+    newfile.firstcluster = file->firstcluster;
+    if (dirstr.lastsector != oldsector)
+        cache_barrier(fat_bpb);
+    if (!sdguard_on())
+        FAT_ERROR(-10);
+#endif
 
     /* if renaming a directory and it was a move, update the '..' entry to
        keep it pointing to its parent directory */
@@ -2471,6 +2663,181 @@ fat_error:
     return rc;
 }
 
+#ifdef HAVE_GUARDED_WRITES
+/* Rename to the name of another file, which goes: 'victim' keeps its data but
+ * has no name any more, as after fat_remove(FAT_RM_DIRENTRIES). The entry of
+ * the victim gets to lead to 'file', so there is one under that name at all
+ * times. */
+int fat_rename_over(struct fat_file *victim, struct fat_file *file)
+{
+    struct bpb * const fat_bpb = FAT_BPB(file->volume);
+    if (!fat_bpb)
+        return -1;
+
+    GUARD_CHECK(fat_bpb);
+    if (!file->dircluster || !victim->dircluster ||
+        IF_MV_VOL(file->volume) != IF_MV_VOL(victim->volume) ||
+        fat_file_is_same(file, victim))
+        return -2;
+
+    int rc;
+    struct fat_file dir;
+    struct fat_filestr dirstr;
+
+    dc_lock_cache();
+    cache_barrier(fat_bpb);
+
+    fat_open_internal(IF_MV(file->volume,) file->dircluster, &dir);
+    fat_filestr_init(&dirstr, &dir);
+    union raw_dirent *ent = cache_direntry(fat_bpb, &dirstr, file->e.entry);
+    if (!ent)
+        FAT_ERROR(-3);
+    const union raw_dirent rawent = *ent;
+    const sector_t oldsector = dirstr.lastsector;
+
+    struct fat_file vdir;
+    struct fat_filestr vdirstr;
+    fat_open_internal(IF_MV(file->volume,) victim->dircluster, &vdir);
+    fat_filestr_init(&vdirstr, &vdir);
+    ent = cache_direntry(fat_bpb, &vdirstr, victim->e.entry);
+    if (!ent)
+        FAT_ERROR(-4);
+
+    if (vdirstr.lastsector != oldsector)
+    {
+        /* If the power goes off after this, the old one is still there and
+         * the new one is lost. */
+        ent = cache_direntry(fat_bpb, &dirstr, file->e.entry);
+        if (!ent)
+            FAT_ERROR(-5);
+        ent->data[0] = 0xe5;
+        dc_dirty_buf(ent);
+        cache_barrier(fat_bpb);
+        ent = cache_direntry(fat_bpb, &vdirstr, victim->e.entry);
+        if (!ent || !sdguard_on())
+            FAT_ERROR(-6);
+    }
+
+    unsigned char name[11];
+    uint8_t ntres = ent->ntres;
+    memcpy(name, ent->name, 11);
+    *ent = rawent;
+    memcpy(ent->name, name, 11);
+    ent->ntres = ntres;
+    dc_dirty_buf(ent);
+    if (vdirstr.lastsector == oldsector)
+    {
+        ent = cache_direntry(fat_bpb, &dirstr, file->e.entry); /* same buffer */
+        if (ent)
+        {
+            ent->data[0] = 0xe5;
+            dc_dirty_buf(ent);
+        }
+    }
+
+    /* the rest of the old name, not before the entry it belongs to */
+    if (file->e.entry / DIR_ENTRIES_PER_SECTOR !=
+        (file->e.entry - file->e.entries + 1) / DIR_ENTRIES_PER_SECTOR)
+        cache_barrier(fat_bpb);
+    for (unsigned int i = 1; i < file->e.entries; i++)
+    {
+        ent = cache_direntry(fat_bpb, &dirstr, file->e.entry - i);
+        if (!ent)
+            break;
+        ent->data[0] = 0xe5;
+        dc_dirty_buf(ent);
+    }
+
+    file->dircluster   = victim->dircluster;
+    file->e            = victim->e;
+    victim->dircluster = 0;
+    victim->e.entry    = FAT_DIRSCAN_RW_VAL;
+    victim->e.entries  = 0;
+
+    rc = 0;
+fat_error:
+    dc_unlock_cache();
+    cache_commit(fat_bpb);
+    return rc < 0 ? rc : sdguard_on() ? 0 : -7;
+}
+
+/* Empty the file. What it had stays on the card, and stays what the file has
+ * there, until fat_closewrite() has the new contents complete. */
+int fat_start_over(struct fat_filestr *filestr)
+{
+    struct fat_file * const file = filestr->fatfilep;
+    struct bpb * const fat_bpb = FAT_BPB(file->volume);
+    if (!fat_bpb)
+        return -1;
+
+    GUARD_CHECK(fat_bpb);
+    if (!file->oldcluster)
+        file->oldcluster = file->firstcluster;
+    else if (file->firstcluster)
+        free_cluster_chain(fat_bpb, file->firstcluster);
+    file->firstcluster = 0;
+    fat_rewind(filestr);
+    return 0;
+}
+
+/* Before a file is cut off: say so in its entry, which must not promise more
+ * than there is */
+int fat_set_smaller(const struct fat_filestr *filestr, uint32_t size)
+{
+    struct fat_file * const file = filestr->fatfilep;
+    struct bpb * const fat_bpb = FAT_BPB(file->volume);
+    if (!fat_bpb)
+        return -1;
+
+    GUARD_CHECK(fat_bpb);
+    if (!file->dircluster || file->oldcluster)
+        return 0;
+
+    int rc = 0;
+    struct fat_file dir;
+    struct fat_filestr dirstr;
+    fat_open_internal(IF_MV(file->volume,) file->dircluster, &dir);
+    fat_filestr_init(&dirstr, &dir);
+
+    dc_lock_cache();
+    union raw_dirent *ent = cache_direntry(fat_bpb, &dirstr, file->e.entry);
+    if (!ent)
+        rc = -2;
+    else if (letoh32(ent->filesize) > size)
+    {
+        ent->filesize = htole32(size);
+        dc_dirty_buf(ent);
+        cache_barrier(fat_bpb);
+    }
+    dc_unlock_cache();
+    return rc;
+}
+
+/* The check at the start has just finished: is it about the same file system,
+ * and how much is free? */
+bool fat_guard_started(void)
+{
+    struct bpb * const fat_bpb = FAT_BPB(SDGUARD_VOLUME);
+    const struct sdguard_layout *l = sdguard_get_layout();
+
+    if (!fat_bpb || fat_bpb->startsector != l->start ||
+        fat_bpb->fatrgnstart != l->fat || fat_bpb->bpb_fsinfo != l->fsinfo ||
+        fat_bpb->firstdatasector != l->data || fat_bpb->bpb_numfats != 2 ||
+        fat_bpb->fatsize != l->fat_sectors ||
+        fat_bpb->bpb_secperclus != l->cluster_sectors ||
+        fat_bpb->dataclusters != l->clusters ||
+        (uint32_t)fat_bpb->bpb_rootclus != l->root)
+        return false;
+
+    cache_discard(IF_MV(fat_bpb));
+    fat_bpb->fsinfo.freecount = sdguard_free_clusters();
+    if (fat_bpb->fsinfo.nextfree < 2 ||
+        fat_bpb->fsinfo.nextfree > fat_bpb->dataclusters + 1)
+        fat_bpb->fsinfo.nextfree = 2;
+    return true;
+}
+#endif /* HAVE_GUARDED_WRITES */
+
 int fat_modtime(struct fat_file *parent, struct fat_file *file,
                 time_t modtime)
 {
@@ -2480,6 +2847,8 @@ int fat_modtime(struct fat_file *parent, struct fat_file *file,
         return -1;
 
     int rc;
+
+    GUARD_CHECK(fat_bpb);
 
     struct fat_filestr parentstr;
     fat_filestr_init(&parentstr, parent);
@@ -2520,6 +2889,18 @@ int fat_closewrite(struct fat_filestr *filestr, uint32_t size,
 
     int rc;
 
+    GUARD_CHECK(fat_bpb);
+#ifdef HAVE_GUARDED_WRITES
+    /* The clusters which go do so when the entry does not lead to them any
+     * more. */
+    long drop[2] = { file->oldcluster, 0 };
+    if (!size && file->firstcluster)
+    {
+        drop[1] = file->firstcluster;
+        file->firstcluster = 0;
+        fat_rewind(filestr);
+    }
+#else
     if (!size && file->firstcluster)
     {
         /* empty file */
@@ -2530,6 +2911,7 @@ int fat_closewrite(struct fat_filestr *filestr, uint32_t size,
         file->firstcluster = 0;
         fat_rewind(filestr);
     }
+#endif /* HAVE_GUARDED_WRITES */
 
     if (file->dircluster)
     {
@@ -2541,6 +2923,15 @@ int fat_closewrite(struct fat_filestr *filestr, uint32_t size,
     {
         fat_empty_fat_direntry(fatentp);
     }
+
+#ifdef HAVE_GUARDED_WRITES
+    for (int i = 0; i < 2; i++)
+        if (drop[i] && sdguard_on())
+            free_cluster_chain(fat_bpb, drop[i]);
+    file->oldcluster = 0;
+    if (!sdguard_on())
+        FAT_ERROR(-4);
+#endif
 
 #ifdef TEST_FAT
     if (file->firstcluster)
@@ -2756,12 +3147,13 @@ static long transfer(struct bpb *fat_bpb, sector_t start, long count,
             firstallowed = fat_bpb->firstdatasector;
 
         if (start < firstallowed)
-            panicf("Write %llu before data\n", (uint64_t)(firstallowed - start));
+            FAT_PANIC(-1, "Write %llu before data\n",
+                      (uint64_t)(firstallowed - start));
 
         if (start + count > fat_bpb->totalsectors)
         {
-            panicf("Write %llu after data\n",
-                   (uint64_t)(start + count - fat_bpb->totalsectors));
+            FAT_PANIC(-1, "Write %llu after data\n",
+                      (uint64_t)(start + count - fat_bpb->totalsectors));
         }
     }
 
@@ -2824,6 +3216,14 @@ static long transfer(struct bpb *fat_bpb, sector_t start, long count,
         return rc;
     }
 
+#ifdef HAVE_GUARDED_WRITES
+    if (0)
+    {
+fat_error:
+        return rc;
+    }
+#endif
+
 #ifdef HAVE_DC_READAHEAD
     if (pool_ra && write)
         transfer_pool_write(fat_bpb, first_sector, total_count, first_buf);
@@ -2844,6 +3244,9 @@ long fat_readwrite(struct fat_filestr *filestr, unsigned long sectorcount,
 
     if ((eof && !write) || !sectorcount)
         return 0;
+
+    if (write)
+        GUARD_CHECK(fat_bpb);
 
     long rc;
 
@@ -3066,6 +3469,8 @@ int fat_truncate(const struct fat_filestr *filestr)
 
     int rc = 1;
 
+    GUARD_CHECK(fat_bpb);
+
     long last = filestr->lastcluster;
     long next = 0;
 
@@ -3073,6 +3478,12 @@ int fat_truncate(const struct fat_filestr *filestr)
     if (last)
     {
         next = get_next_cluster(fat_bpb, last);
+#ifdef HAVE_GUARDED_WRITES
+        if (next < 0)
+            FAT_ERROR(-3);
+        if (next == 0)
+            return 1;   /* there is nothing after it */
+#endif
         int rc2 = update_fat_entry(fat_bpb, last, FAT_EOF_MARK);
         if (rc2 < 0)
             FAT_ERROR(rc2 * 10 - 2);
@@ -3084,6 +3495,11 @@ int fat_truncate(const struct fat_filestr *filestr)
         DEBUGF("Failed freeing cluster chain\n");
         rc = 0; /* still partial success */
     }
+
+#ifdef HAVE_GUARDED_WRITES
+    /* before any of it is used again */
+    cache_barrier(fat_bpb);
+#endif
 
 fat_error:
     return rc;
@@ -3184,6 +3600,13 @@ int fat_readdir(struct fat_filestr *dirstr, struct fat_dirscan_info *scan,
                 }
 
                 dc_unlock_cache();
+
+#ifdef HAVE_GUARDED_WRITES
+                /* The stream is somewhere else now. Going on as if it were
+                 * not reads a sector twice, and the entries after that get
+                 * a wrong number: a change would be made to another file. */
+                cachep->sector = INVALID_SECNUM - 1;
+#endif
 
                 /* retry it once from the new position */
                 scan->entries = 0;

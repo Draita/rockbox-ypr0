@@ -109,6 +109,9 @@ enum plugin_status plugin_start(const void* parameter) {
                 break;
             case DICE_QUIT:
                 return PLUGIN_OK;
+            default:
+                exit_on_usb(action);
+                break;
         }
     }
 }

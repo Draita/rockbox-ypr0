@@ -193,6 +193,9 @@ static void NORETURN_ATTR storage_thread(void)
                 }
                 storage_event_send(trig, Q_STORAGE_SLEEPNOW, 0);
             }
+#if defined(HAVE_GUARDED_WRITES) && defined(USING_STORAGE_CALLBACK)
+            storage_idle_check();
+#endif
             break;
 
 #ifdef HAVE_HOTSWAP_IN_THREAD

@@ -722,12 +722,12 @@ void lcd_vline(int x, int y1, int y2)
         return;
 
     dst = FBADDR(x, y1);
-    dst_end = dst + (y2 - y1) * LCD_WIDTH;
+    dst_end = dst + (y2 - y1) * ROW_INC;
 
     do
     {
         pfunc(dst);
-        dst += LCD_WIDTH;
+        dst += ROW_INC;
     }
     while (dst <= dst_end);
 }
@@ -750,7 +750,7 @@ void ICODE_ATTR lcd_bitmap_part(const fb_data *src, int src_x, int src_y,
     {
         memcpy(dst, src, width * sizeof(fb_data));
         src += stride;
-        dst += LCD_WIDTH;
+        dst += ROW_INC;
     }
     while (--height > 0);
 }
@@ -792,7 +792,7 @@ void ICODE_ATTR lcd_bitmap_transparent_part(const fb_data *src, int src_x,
         }
         while (++dst_row < row_end);
         src += stride;
-        dst += LCD_WIDTH;
+        dst += ROW_INC;
     }
     while (--height > 0);
 }

@@ -26,6 +26,7 @@
 #include "debug.h"
 #include "panic.h"
 #include "logf.h"
+#include "guarded_writes.h"
 #include <string.h>
 #if CONFIG_STORAGE_HAS(MMC)
 #include "mmc.h"
@@ -72,6 +73,11 @@ static void sdmmc_host_release_bus(struct sdmmc_host *host)
 static struct sdmmc_host *sdmmc_sd_hosts[SDMMC_HOST_NUM_SD_CONTROLLERS];
 DECLARE_FIRST_DRIVE(int sdmmc_sd_first_drive);
 static volatile long sdmmc_sd_last_activity;
+#endif
+
+#ifdef HAVE_GUARDED_WRITES
+/* the card sdguard_start() has checked */
+static uint32_t sdmmc_guarded_cid[4];
 #endif
 
 #if CONFIG_STORAGE_HAS(MMC)
@@ -295,6 +301,10 @@ static void sdmmc_host_hotswap_event(struct sdmmc_host *host, bool is_present)
     /* Handle sudden medium removal */
     if (!is_present)
     {
+#ifdef HAVE_GUARDED_WRITES
+        /* also when it comes back: it may have been changed elsewhere */
+        sdguard_stop("the card was removed");
+#endif
         if (host->ops->abort_command)
             host->ops->abort_command(host->controller);
 
@@ -1191,10 +1201,46 @@ static int sdmmc_host_reinit(struct sdmmc_host *host)
 {
     bool quirk = host->quirk_rdwrsingleblock_delay;
 
+#ifdef HAVE_GUARDED_WRITES
+    if (!sdmmc_host_can_restart())
+        return SDMMC_STATUS_TIMEOUT;
+#endif
     sdmmc_host_bus_reset(host);
     int rc = sdmmc_host_device_init(host);
     host->quirk_rdwrsingleblock_delay = quirk;
     return rc;
+}
+#endif
+
+#ifdef HAVE_GUARDED_WRITES
+/*
+ * The transfer of a write is over: wait until the card has stored it, and
+ * hear if it could.
+ */
+static int sdmmc_host_finish_write(struct sdmmc_host *host)
+{
+    long timeout = current_tick + HZ;
+    struct sdmmc_host_response resp;
+    struct sdmmc_host_command cmd = {
+        .command  = SD_SEND_STATUS,
+        .argument = host->cardinfo.rca,
+        .flags    = SDMMC_RESP_SHORT,
+    };
+
+    for (;;)
+    {
+        int rc = sdmmc_host_submit_cmd(host, &cmd, &resp);
+        if (rc)
+            return rc;
+        if (resp.data[0] & SD_R1_CARD_ERROR)
+            return SDMMC_STATUS_ERROR;
+        if (SD_R1_CURRENT_STATE(resp.data[0]) == SD_TRAN &&
+            (resp.data[0] & SD_R1_READY_FOR_DATA))
+            return SDMMC_STATUS_OK;
+        if (TIME_AFTER(current_tick, timeout))
+            return SDMMC_STATUS_TIMEOUT;
+        sleep(1);
+    }
 }
 #endif
 
@@ -1213,6 +1259,11 @@ static int sdmmc_host_transfer(struct sdmmc_host *host,
     if (!sdmmc_host_medium_present(host))
         goto out;
 
+#ifdef HAVE_GUARDED_WRITES
+    if ((host->need_reset || !host->initialized) && !sdmmc_host_can_restart())
+        goto out;
+#endif
+
     if (host->need_reset)
     {
         /* Automatically clears need_reset flag */
@@ -1227,6 +1278,16 @@ static int sdmmc_host_transfer(struct sdmmc_host *host,
         if (rc)
             goto out;
     }
+
+#ifdef HAVE_GUARDED_WRITES
+    /* is it still the card which was checked? */
+    if (data_dir == SDMMC_DATA_WRITE &&
+        memcmp(host->cardinfo.cid, sdmmc_guarded_cid, sizeof(sdmmc_guarded_cid)))
+    {
+        rc = SDGUARD_GIVE_UP;
+        goto out;
+    }
+#endif
 
     if (count < 1)
         goto out;
@@ -1313,12 +1374,23 @@ static int sdmmc_host_transfer(struct sdmmc_host *host,
         rc = sdmmc_host_submit_cmd_r1(host, &cmd, 0);
 
         if (rc == SDMMC_STATUS_TIMEOUT &&
+#ifdef HAVE_GUARDED_WRITES
+            data_dir == SDMMC_DATA_READ &&
+#endif
             !host->quirk_rdwrsingleblock_delay &&
             (cmd.command == SD_WRITE_BLOCK ||
              cmd.command == SD_READ_SINGLE_BLOCK))
         {
             logf("sdmmc_host: enabling quirk_rdwrsingleblock_delay");
 
+#ifdef HAVE_GUARDED_WRITES
+            if (!sdmmc_host_can_restart())
+            {
+                sdmmc_host_release_bus(host);
+                host->need_reset = true;
+                goto out;
+            }
+#endif
             sdmmc_host_bus_reset(host);
             rc = sdmmc_host_device_init(host);
             sdmmc_host_release_bus(host);
@@ -1381,6 +1453,15 @@ static int sdmmc_host_transfer(struct sdmmc_host *host,
                 goto fail;
         }
 
+#ifdef HAVE_GUARDED_WRITES
+        if (data_dir == SDMMC_DATA_WRITE)
+        {
+            rc = sdmmc_host_finish_write(host);
+            if (rc)
+                goto fail;
+        }
+#endif
+
 #ifdef SDMMC_HOST_POLL_BUSY
         /* the card may still be programming the blocks */
         if (data_dir == SDMMC_DATA_WRITE)
@@ -1408,7 +1489,12 @@ static int sdmmc_host_transfer(struct sdmmc_host *host,
     fail:
 #if SDMMC_HOST_RETRIES > 0
         /* start the card over and try this chunk again */
-        if (retries++ < SDMMC_HOST_RETRIES)
+        if (retries++ < SDMMC_HOST_RETRIES
+#ifdef HAVE_GUARDED_WRITES
+            /* sdguard_write() counts the tries of a write */
+            && data_dir == SDMMC_DATA_READ
+#endif
+           )
         {
             logf("sdmmc_host: transfer failed (%d), retrying", rc);
             int irc = sdmmc_host_reinit(host);
@@ -1538,12 +1624,59 @@ int sd_read_sectors(IF_MD(int drive,) sector_t start, int count, void* buf)
 
 int sd_write_sectors(IF_MD(int drive,) sector_t start, int count, const void* buf)
 {
+#ifdef HAVE_READONLY_STORAGE
+    IF_MD((void)drive;)
+#ifdef HAVE_GUARDED_WRITES
+    return sdguard_write(start, count, buf);
+#endif
+    (void)start; (void)count; (void)buf;
+    return -1;
+#else
     struct sdmmc_host *host = sdmmc_sd_hosts[IF_MD_DRV(drive)];
 
     sdmmc_sd_last_activity = current_tick;
 
     return sdmmc_host_transfer(host, start, count, (void *)buf, SDMMC_DATA_WRITE);
+#endif
 }
+
+#ifdef HAVE_GUARDED_WRITES
+bool sd_write_possible(void)
+{
+    uint8_t *buf = dc_get_buffer();
+    if (!buf)
+        return false;
+
+    /* have the card started, if it was not yet */
+    struct sdmmc_host *host = sdmmc_sd_hosts[0];
+    int rc = sd_read_sectors(IF_MD(0,) 0, 1, buf);
+    dc_release_buffer(buf);
+    if (rc)
+        return false;
+
+    memcpy(sdmmc_guarded_cid, host->cardinfo.cid, sizeof(sdmmc_guarded_cid));
+    /* CSD: TMP_WRITE_PROTECT and PERM_WRITE_PROTECT, bits 12 and 13 */
+    return !(host->cardinfo.csd[3] & 0x3000);
+}
+
+int sd_write_guarded(uint32_t start, int count, const void *buf)
+{
+    struct sdmmc_host *host = sdmmc_sd_hosts[0];
+
+    sdmmc_sd_last_activity = current_tick;
+
+    sdmmc_host_write_pass(start, count, host->cardinfo.sd2plus);
+    int rc = sdmmc_host_transfer(host, start, count, (void *)buf,
+                                 SDMMC_DATA_WRITE);
+    sdmmc_host_write_pass(0, 0, false);
+
+    /* A card which stays busy may still be storing it. Starting it over now
+     * could damage more than this write. */
+    if (rc && !sdmmc_host_write_settled())
+        rc = SDGUARD_GIVE_UP;
+    return rc;
+}
+#endif /* HAVE_GUARDED_WRITES */
 
 #ifdef HAVE_HOTSWAP
 bool sd_removable(IF_MD_NONVOID(int drive))

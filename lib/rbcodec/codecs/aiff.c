@@ -48,7 +48,8 @@ static const struct pcm_entry pcm_codecs[] = {
 
 #define PCM_SAMPLE_SIZE (1024*2)
 
-static int32_t samples[PCM_SAMPLE_SIZE] IBSS_ATTR;
+/* some more, as the size of an ADPCM block is counted with its header */
+static int32_t samples[PCM_SAMPLE_SIZE + 16] IBSS_ATTR;
 
 static const struct pcm_codec *get_codec(uint32_t formattag)
 {
@@ -264,6 +265,22 @@ enum codec_status codec_run(void)
     if ((format.chunksize / format.blockalign) * format.samplesperblock * format.channels
            > PCM_SAMPLE_SIZE)
         format.chunksize = (PCM_SAMPLE_SIZE / format.blockalign) * format.blockalign;
+    /* An ADPCM byte holds several samples, so a block can decode to more than
+     * the buffer holds, whatever samplesperblock says */
+    if (format.bitspersample < 8 &&
+        (uint64_t)format.chunksize * 8 / MAX(format.bitspersample, 1)
+            > PCM_SAMPLE_SIZE + 16)
+    {
+        DEBUGF("CODEC_ERROR: ADPCM block too large\n");
+        return CODEC_ERROR;
+    }
+    /* the same for PCM if blockalign is no whole number of samples */
+    if (format.bitspersample >= 8 &&
+        format.chunksize / (format.bitspersample >> 3) > PCM_SAMPLE_SIZE)
+    {
+        DEBUGF("CODEC_ERROR: PCM block too large\n");
+        return CODEC_ERROR;
+    }
     if (format.chunksize == 0)
     {
         DEBUGF("CODEC_ERROR: chunksize is 0\n");

@@ -1365,7 +1365,10 @@ reopen_datfile:
     }
 
     if (fd_dat < 0)
-        exit = true;
+    {
+        rb->splash(HZ * 2, "could not open " OPEN_PLUGIN_DAT);
+        return PLUGIN_ERROR;
+    }
 
     items = rb->lseek(fd_dat, 0, SEEK_END) / op_entry_sz;
 

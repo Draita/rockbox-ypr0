@@ -116,6 +116,9 @@
 /* Sleep through several ticks when idle with the screen off (kernel-unix.c) */
 #define HAVE_LAZY_TICK
 
+/* Can sleep (suspend to RAM) instead of powering off, see suspend-ypr0.c */
+#define HAVE_SUSPEND
+
 #define REC_SAMPR_CAPS HW_SAMPR_CAPS /* Same as playback */
 #define HAVE_RECORDING
 

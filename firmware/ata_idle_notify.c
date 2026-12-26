@@ -34,9 +34,35 @@ static void wrapper(unsigned short id, void *ev_data, void *user_data)
 }
 #endif
 
+#if defined(USING_STORAGE_CALLBACK) && defined(HAVE_GUARDED_WRITES)
+/* The power can go at any time and there is no disk to spin up: what waits
+   to be saved goes out within seconds, also when nothing is being read */
+#define SAVE_WITHIN (5*HZ)
+static volatile bool waiting;
+static volatile long waiting_since;
+
+void storage_idle_check(void)
+{
+    if (waiting && TIME_AFTER(current_tick, waiting_since + SAVE_WITHIN))
+        call_storage_idle_notifys(true);
+}
+
+void storage_idle_soon(void)
+{
+    waiting_since = current_tick - SAVE_WITHIN - 1;
+}
+#endif
+
 void register_storage_idle_func(void (*function)(void))
 {
 #if defined(USING_STORAGE_CALLBACK)
+#ifdef HAVE_GUARDED_WRITES
+    if (!waiting)
+    {
+        waiting_since = current_tick;
+        waiting = true;
+    }
+#endif
     add_event_ex(DISK_EVENT_SPINUP, true, wrapper, function);
 #else
     function(); /* just call the function now */
@@ -66,6 +92,9 @@ bool call_storage_idle_notifys(bool force)
     }
     lock_until = current_tick + 30*HZ;
 
+#ifdef HAVE_GUARDED_WRITES
+    waiting = false; /* before the calls: one of them may register again */
+#endif
     send_event(DISK_EVENT_SPINUP, NULL);
 
     return true;

@@ -81,6 +81,10 @@ static bool set_format(struct libpcm_pcm_format *format)
 {
     fmt = format;
 
+    /* chunksize would be 0 */
+    if (ci->id3->frequency < 64)
+        return false;
+
     if (fmt->channels == 0)
     {
         DEBUGF("CODEC_ERROR: channels is 0\n");

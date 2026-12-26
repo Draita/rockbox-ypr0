@@ -54,6 +54,10 @@
 #include "kernel.h"
 #include "power.h"
 #include "powermgmt.h"
+#include "suspend.h"
+#ifdef HAVE_SUSPEND
+#include "plugin.h"
+#endif
 #include "backlight.h"
 #include "font.h"
 #include "splash.h"
@@ -356,6 +360,50 @@ static void system_restore(void)
     tree_restore();
 }
 
+/* The steps before the screen, playback and files are gone. They are the same
+ * for a shutdown and for sleep. */
+static void shutdown_clear_screens(void)
+{
+    FOR_NB_SCREENS(i)
+        viewportmanager_theme_enable(i, true, NULL);
+    clear_screen_buffer(false);
+    FOR_NB_SCREENS(i)
+    {
+        screens[i].update();
+        screens[i].scroll_stop();
+    }
+}
+
+static void shutdown_save(void (*callback)(void *), void *parameter)
+{
+#if defined(HAVE_RECORDING)
+    if (audio_status() & AUDIO_STATUS_RECORD)
+    {
+        rec_command(RECORDING_CMD_STOP);
+        /* wait for stop to complete */
+        while (audio_status() & AUDIO_STATUS_RECORD)
+            sleep(1);
+    }
+#endif
+    bookmark_autobookmark(false);
+
+    /* audio_stop_recording == audio_stop for HWCODEC */
+    audio_stop();
+
+    if (callback != NULL)
+        callback(parameter);
+
+#if defined(HAVE_RECORDING)
+    audio_close_recording();
+#endif
+
+#ifdef IPOD_ACCESSORY_PROTOCOL
+    /* the settings saved above are only written by system_flush() */
+    iap_prepare_shutdown(true);
+#endif
+    system_flush();
+}
+
 static bool clean_shutdown(enum shutdown_type sd_type,
                            void (*callback)(void *), void *parameter)
 {
@@ -371,18 +419,8 @@ static bool clean_shutdown(enum shutdown_type sd_type,
 #endif
     {
         bool batt_safe = battery_level_safe();
-#if defined(HAVE_RECORDING)
-        int audio_stat = audio_status();
-#endif
 
-        FOR_NB_SCREENS(i)
-            viewportmanager_theme_enable(i, true, NULL);
-        clear_screen_buffer(false);
-        FOR_NB_SCREENS(i)
-        {
-            screens[i].update();
-            screens[i].scroll_stop();
-        }
+        shutdown_clear_screens();
 
         if (batt_safe)
         {
@@ -421,32 +459,7 @@ static bool clean_shutdown(enum shutdown_type sd_type,
         if (batt_safe) /* do not save on critical battery */
 #endif
         {
-#if defined(HAVE_RECORDING)
-            if (audio_stat & AUDIO_STATUS_RECORD)
-            {
-                rec_command(RECORDING_CMD_STOP);
-                /* wait for stop to complete */
-                while (audio_status() & AUDIO_STATUS_RECORD)
-                    sleep(1);
-            }
-#endif
-            bookmark_autobookmark(false);
-
-            /* audio_stop_recording == audio_stop for HWCODEC */
-            audio_stop();
-
-            if (callback != NULL)
-                callback(parameter);
-
-#if defined(HAVE_RECORDING)
-            audio_close_recording();
-#endif
-
-#ifdef IPOD_ACCESSORY_PROTOCOL
-            /* the settings saved above are only written by system_flush() */
-            iap_prepare_shutdown(true);
-#endif
-            system_flush();
+            shutdown_save(callback, parameter);
 #ifdef HAVE_EEPROM_SETTINGS
             if (firmware_settings.initialized)
             {
@@ -485,6 +498,192 @@ static bool clean_shutdown(enum shutdown_type sd_type,
     }
     return false;
 }
+
+#ifdef HAVE_SUSPEND
+#if (CONFIG_PLATFORM & PLATFORM_HOSTED)
+/* Without the storage no font, text or setting is safe to touch */
+static void wait_for_storage(void)
+{
+    static const char * const lines[2][5] = {
+        { "Internal storage", "does not answer.", "", "Hold the power key",
+          "or use the reset hole." },
+        { "Internal storage", "gives wrong data.", "", "Nothing was written.",
+          "Switching off." }
+    };
+    enum storage_state state = suspend_storage_state(3000);
+
+    while (state != STORAGE_OK)
+    {
+        lcd_set_viewport(NULL);
+        lcd_setfont(FONT_SYSFIXED);
+        lcd_set_backdrop(NULL);
+        lcd_clear_display();
+        for (unsigned i = 0; i < ARRAYLEN(lines[0]); i++)
+            lcd_puts(2, i + 5, lines[state == STORAGE_BAD][i]);
+        lcd_update();
+
+        if (state == STORAGE_BAD)
+        {
+            /* no sleep(): other threads must not run */
+            for (long end = current_tick + 5*HZ;
+                 TIME_BEFORE(current_tick, end); usleep(10000));
+            suspend_power_off();
+        }
+        do
+            state = suspend_storage_state(1000);
+        while (state == STORAGE_WAIT);
+    }
+}
+#else
+#define wait_for_storage() /* the RAM and the card are all there is */
+#endif
+
+/* Returns SYS_USB_CONNECTED once the screens that led here have to end, as
+ * they do after USB: everything they had open was closed. */
+static long sleep_player(void (*callback)(void *), void *parameter)
+{
+#ifdef SAMSUNG_YPR0N
+    static const char * const modes[] = { "doze", "wait", "stop" };
+#else
+    static const char * const modes[] = { "standby", "mem" };
+#endif
+    static bool busy = false;
+    const char *mode = modes[
+        (unsigned)global_settings.sleep_mode < ARRAYLEN(modes) ?
+        global_settings.sleep_mode : 0];
+    long msg_id = -1;
+
+    /* Asked again while still at it */
+    if (busy)
+    {
+        sys_suspend_end();
+        return 0;
+    }
+
+    /* don't sleep into an empty battery */
+    if (!battery_level_safe())
+    {
+        sys_poweroff();
+        return 0;
+    }
+
+    enum suspend_result result = suspend_check(mode);
+    if (result == SUSPEND_OK && plugin_is_running())
+    {
+        /* Only the plugin can close its files, and plugin_load() comes back
+         * to this. With a callback it is ready to be powered off, without it
+         * quits as for USB. */
+
+        /* A list of the plugin may wait for this to be drawn again. Now it
+         * still exists. */
+        send_event(GUI_EVENT_NEED_UI_UPDATE, NULL);
+
+        if (callback != NULL)
+        {
+            callback(parameter);
+            plugin_leave();
+        }
+        return SYS_USB_CONNECTED;
+    }
+
+    bool started = result == SUSPEND_OK;
+    bool writable = true;
+    busy = true;
+    sys_suspend_begin();
+#ifdef HAVE_TAGCACHE
+    /* The lock is ours if a playlist is being filled from the database */
+    if (started && !tagcache_prepare_suspend(3*HZ))
+    {
+        result = SUSPEND_FAILED;
+        started = false;
+    }
+#endif
+    if (started)
+    {
+        status_save(true);
+        shutdown_clear_screens();
+        splash(0, ID2P(LANG_GOING_TO_SLEEP));
+#if CONFIG_TUNER
+        if (get_radio_status() != FMRADIO_OFF)
+        {
+            radio_stop();
+            audio_set_input_source(AUDIO_SRC_PLAYBACK, SRCF_PLAYBACK);
+        }
+#endif
+        shutdown_save(callback, parameter);
+        if (global_settings.talk_menu)
+        {
+            talk_id(LANG_GOING_TO_SLEEP, false);
+            voice_wait();
+        }
+        talk_shutup();
+
+        if (sys_suspend_ready())
+        {
+            result = system_suspend(mode);
+            wait_for_storage();
+            /* the text from before is still there */
+            clear_screen_buffer(true);
+            writable = system_resume();
+            powermgmt_resume();
+            if (global_settings.sleeptimer_on_startup)
+                set_sleeptimer_duration(global_settings.sleeptimer_duration);
+            sound_settings_apply();
+
+            /* A resume without the card would skip to the end of the list */
+            for (int i = 0; suspend_card_busy() && i < 3*HZ; i += HZ/20)
+            {
+                if (i == HZ/2)
+                    splash(0, ID2P(LANG_WAIT));
+                sleep(HZ/20);
+            }
+        }
+    }
+
+    switch (result)
+    {
+        case SUSPEND_OK:
+            break;
+        case SUSPEND_EXT_POWER:
+            msg_id = LANG_SLEEP_UNPLUG;
+            break;
+        case SUSPEND_CARD_BUSY:
+            msg_id = LANG_SLEEP_CARD_BUSY;
+            break;
+        case SUSPEND_FAILED:
+            msg_id = LANG_SLEEP_FAILED;
+            break;
+    }
+
+    if (!writable)
+        msg_id = LANG_SLEEP_READ_ONLY;
+
+    if (sys_suspend_end())
+    {
+        if (started)
+            action_buttons_released();
+        else
+            button_clear_queue();
+    }
+    else if (writable)
+        msg_id = -1; /* a real power off came in between, it is in the queue */
+
+    if (started)
+    {
+        /* the control file was closed, and is only opened for writing */
+        if (writable)
+            playlist_resume();
+        system_restore();
+        FOR_NB_SCREENS(i)
+            viewportmanager_theme_undo(i, true);
+    }
+    if (msg_id >= 0)
+        splash(writable ? HZ*2 : HZ*5, ID2P(msg_id));
+
+    busy = false;
+    return started ? SYS_USB_CONNECTED : 0;
+}
+#endif /* HAVE_SUSPEND */
 
 bool list_stop_handler(void)
 {
@@ -700,6 +899,10 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
         case SYS_REBOOT:
         {
             enum shutdown_type sd_type;
+#ifdef HAVE_SUSPEND
+            if (event == SYS_POWEROFF && sys_suspend_pending())
+                return sleep_player(callback, parameter);
+#endif
             if (event == SYS_POWEROFF)
                 sd_type = SHUTDOWN_POWER_OFF;
             else
@@ -722,6 +925,17 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
         case SYS_CAR_ADAPTER_RESUME:
             unpause_action(true);
             return SYS_CAR_ADAPTER_RESUME;
+#endif
+#ifdef HAVE_LC_CHECKSUM
+        case SYS_CODEC_REFUSED:
+            splash(HZ*3, (const char *)button_get_data());
+            return SYS_CODEC_REFUSED;
+#endif
+#ifdef HAVE_GUARDED_WRITES
+        case SYS_WRITES_OFF:
+            splashf(HZ*4, "Nothing is saved any more: %s",
+                    (const char *)button_get_data());
+            return SYS_WRITES_OFF;
 #endif
 #ifdef IPOD_ACCESSORY_PROTOCOL
         case SYS_IAP_LOAD_PLAYLIST:

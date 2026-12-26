@@ -435,6 +435,16 @@ void fileobj_mgr_unmount(IF_MV_NONVOID(int volume))
     }
 }
 
+#ifdef HAVE_GUARDED_WRITES
+bool fileobj_mgr_writers(IF_MV_NONVOID(int volume))
+{
+    FOR_EACH_BINDING(volume, fobp)
+        if (fobp->writers)
+            return true;
+    return false;
+}
+#endif
+
 /* one-time init at startup */
 void fileobj_mgr_init(void)
 {

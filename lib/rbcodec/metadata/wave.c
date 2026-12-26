@@ -328,6 +328,10 @@ static bool read_header(int fd, struct mp3entry* id3, const unsigned char *chunk
     {
         offset += len;
 
+        /* a chunk smaller than its own header would be read forever */
+        if (is_64 && get_uint64_le(buf + namelen) < len)
+            return false;
+
         /* get chunk size (when the header is wave64, chunksize includes GUID and data length) */
         chunksize = (is_64) ? get_uint64_le(buf + namelen) - len :
                               get_long_le(buf + namelen);
@@ -379,9 +383,11 @@ static bool read_header(int fd, struct mp3entry* id3, const unsigned char *chunk
         /* padded to next chunk */
         chunksize += ((is_64)? ((1 + ~chunksize) & 0x07) : (chunksize & 1));
 
-        offset += chunksize;
-        if (offset >= id3->filesize)
+        /* compared like this as a damaged size can be so large that the sum
+         * starts at 0 again: that went back in the file, for ever */
+        if (offset >= id3->filesize || chunksize >= id3->filesize - offset)
             break;
+        offset += chunksize;
 
         lseek(fd, chunksize - read_data, SEEK_CUR);
     }

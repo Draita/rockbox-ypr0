@@ -626,6 +626,7 @@ bool get_asf_metadata(int fd, struct mp3entry* id3)
     asf_object_t obj;
     asf_waveformatex_t wfx;
 
+    memset(&wfx, 0, sizeof(wfx));
     wfx.audiostream = -1;
 
     res = asf_parse_header(fd, id3, &wfx);
@@ -639,6 +640,10 @@ bool get_asf_metadata(int fd, struct mp3entry* id3)
         DEBUGF("ASF: No WMA streams found\n");
         return false;
     }
+
+    /* the codecs divide by packet_size and by rate / 100 */
+    if (wfx.packet_size == 0 || wfx.rate < 100)
+        return false;
 
     asf_read_object_header(&obj, fd);
 

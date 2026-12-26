@@ -53,6 +53,10 @@ struct filestr_base * fileobj_get_next_stream(const struct filestr_base *stream,
 void fileobj_change_flags(struct filestr_base *stream,
                           unsigned int flags, unsigned int mask);
 void fileobj_mgr_unmount(IF_MV_NONVOID(int volume));
+#ifdef HAVE_GUARDED_WRITES
+/* Is a file open for writing? */
+bool fileobj_mgr_writers(IF_MV_NONVOID(int volume));
+#endif
 
 void fileobj_mgr_init(void) INIT_ATTR;
 

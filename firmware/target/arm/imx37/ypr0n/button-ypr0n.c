@@ -1,0 +1,60 @@
+/***************************************************************************
+ *             __________               __   ___.
+ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
+ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
+ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
+ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
+ *                     \/            \/     \/    \/            \/
+ *
+ * Copyright (C) 2026 by the Rockbox contributors
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
+ * KIND, either express or implied.
+ *
+ ****************************************************************************/
+#include "config.h"
+#include "system.h"
+#include "button.h"
+#include "gpio-imx37.h"
+#include "imx37.h"
+
+/* Pins as in gpio-ypr.h. Linux or cold_board() has set up the pads. */
+static const struct { uint8_t port, pin; uint16_t button; } keys[] =
+{   /* pressed = low */
+    { 3,  9, BUTTON_UP },
+    { 3,  8, BUTTON_DOWN },
+    { 3,  5, BUTTON_SELECT },
+    { 2, 28, BUTTON_LEFT },
+    { 3,  7, BUTTON_RIGHT },
+    { 2, 29, BUTTON_BACK },
+    { 2, 30, BUTTON_USER },
+    { 2, 31, BUTTON_MENU },
+};
+
+void button_init_device(void)
+{
+}
+
+int button_read_device(void)
+{
+    int buttons = BUTTON_NONE;
+
+    for (unsigned int i = 0; i < ARRAYLEN(keys); i++)
+        if (!gpio_read(keys[i].port, keys[i].pin))
+            buttons |= keys[i].button;
+
+    if (gpio_read(2, 16)) /* this one is high */
+        buttons |= BUTTON_POWER;
+
+    return buttons;
+}
+
+bool headphones_inserted(void)
+{
+    return !gpio_read(1, 5);
+}

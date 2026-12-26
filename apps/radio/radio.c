@@ -94,7 +94,9 @@
 #define FM_MODE
 #define FM_PREV_PRESET
 #define FM_NEXT_PRESET
+#ifdef HAVE_RECORDING
 #define FM_RECORD
+#endif
 
 #endif
 
@@ -629,7 +631,12 @@ void radio_screen(void)
                 break;
 
             default:
-                default_event_handler(button);
+                if (default_event_handler(button) == SYS_USB_CONNECTED)
+                {
+                    screen_freeze = true; /* was asleep, the radio is off */
+                    done = true;
+                    break;
+                }
                 if (!tuner_get(RADIO_PRESENT))
                 {
                     keep_playing = false;

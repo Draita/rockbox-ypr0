@@ -1190,6 +1190,8 @@ bool get_mp4_metadata(int fd, struct mp3entry* id3)
             return false;
         }
 
+        if (id3->frequency == 0)
+            return false;
         id3->length = ((int64_t) id3->samples * 1000) / id3->frequency;
 
         id3->vbr = true; /* ALAC is native VBR, AAC very unlikely is CBR. */

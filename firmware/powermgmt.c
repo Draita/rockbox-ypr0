@@ -32,6 +32,7 @@
 #include "audio.h"
 #include "usb.h"
 #include "powermgmt.h"
+#include "guarded_writes.h"
 #include "backlight.h"
 #include "lcd.h"
 #include "rtc.h"
@@ -105,6 +106,13 @@ enum charge_state_type charge_state = DISCHARGING;
 #endif /* CONFIG_CHARGING */
 
 static int shutdown_timeout = 0;
+#ifdef HAVE_SUSPEND
+/* For the main thread to stop what it is doing, and then for power off */
+#define SUSPEND_REQUEST_TIMEOUT (HZ*10)
+static bool suspend_on_power = false;
+static volatile bool suspend_pending = false;
+static volatile bool suspend_begun = false;
+#endif
 
 void handle_auto_poweroff(void);
 static int poweroff_timeout = 0;
@@ -119,7 +127,8 @@ static int battery_capacity = BATTERY_CAPACITY_DEFAULT;
 /* Power history: power_history[0] is the newest sample */
 unsigned short power_history[POWER_HISTORY_LEN] = {0};
 
-#if defined(CPU_MIPS) || (CONFIG_PLATFORM & PLATFORM_HOSTED)
+#if defined(CPU_MIPS) || (CONFIG_PLATFORM & PLATFORM_HOSTED) || \
+    defined(SAMSUNG_YPR0N) /* used 504 of 512 bytes */
 static long power_stack[DEFAULT_STACK_SIZE/sizeof(long)];
 #else
 static long power_stack[DEFAULT_STACK_SIZE/2/sizeof(long)];
@@ -724,6 +733,13 @@ static inline void power_thread_step(void)
     if (shutdown_timeout) {
         shutdown_timeout -= POWER_THREAD_STEP_TICKS;
 
+#ifdef HAVE_SUSPEND
+        if (shutdown_timeout <= 0 && suspend_pending && !suspend_begun) {
+            /* Nobody reacted. Ask for a normal power off before forcing it */
+            shutdown_timeout = SUSPEND_REQUEST_TIMEOUT;
+            sys_poweroff();
+        }
+#endif
         if (shutdown_timeout <= 0)
             power_off();
     }
@@ -836,7 +852,9 @@ static void power_thread(void)
     }
 } /* power_thread */
 
-#if (BATTERY_CAPACITY_DEFAULT > 0) && !defined(BOOTLOADER)
+/* Not from a file on the YP-R0: a wrong one would let the battery run empty */
+#if (BATTERY_CAPACITY_DEFAULT > 0) && !defined(BOOTLOADER) && \
+    !defined(SAMSUNG_YPR0N)
 static bool battery_table_readln(int fd, char * buf, size_t bufsz,
                         const char *name, char **value, int* linect) INIT_ATTR;
 static bool battery_table_readln(int fd, char * buf, size_t bufsz,
@@ -884,7 +902,8 @@ static bool battery_table_readln(int fd, char * buf, size_t bufsz,
 
 void init_battery_tables(void)
 {
-#if (BATTERY_CAPACITY_DEFAULT > 0) && !defined(BOOTLOADER)
+#if (BATTERY_CAPACITY_DEFAULT > 0) && !defined(BOOTLOADER) && \
+    !defined(SAMSUNG_YPR0N)
     /* parse and load user battery levels file */
 #define PWRELEMS (ARRAYLEN(percent_to_volt_discharge))
 
@@ -1042,6 +1061,10 @@ void shutdown_hw(enum shutdown_type sd_type)
             storage_spindown(1);
     }
 
+#ifdef HAVE_GUARDED_WRITES
+    sdguard_pause();
+#endif
+
     audiohw_close();
 
     /* If HD is still active we try to wait for spindown, otherwise the
@@ -1115,6 +1138,9 @@ void sys_poweroff(void)
 {
 #ifndef BOOTLOADER
     logf("sys_poweroff()");
+#ifdef HAVE_SUSPEND
+    suspend_pending = false; /* power off always wins */
+#endif
     sys_shutdown_common();
     queue_broadcast(SYS_POWEROFF, 0);
 #endif
@@ -1130,9 +1156,79 @@ void sys_reboot(void)
 #endif
 }
 
+#if defined(HAVE_SUSPEND) && !defined(BOOTLOADER)
+void set_suspend_on_power(bool enable)
+{
+    suspend_on_power = enable;
+}
+
+/* Only the main thread gets to know about a sleep request. Others, like the
+ * backlight thread, take SYS_POWEROFF as final. */
+void sys_power_button(bool first)
+{
+    if (!suspend_on_power)
+        sys_poweroff();
+    else {
+        if (first && shutdown_timeout == 0 && !suspend_pending) {
+            suspend_begun = false;
+            suspend_pending = true;
+            shutdown_timeout = SUSPEND_REQUEST_TIMEOUT;
+        }
+        /* again with every repeat until sys_suspend_begin(), as for a power
+         * off. Some plugins throw away what is in the queue. */
+        if (suspend_pending && !suspend_begun)
+            button_queue_post(SYS_POWEROFF, 0);
+    }
+}
+
+bool sys_suspend_pending(void)
+{
+    return suspend_pending;
+}
+
+void sys_suspend_begin(void)
+{
+    if (suspend_pending) {
+        /* saving gets as much time as for a power off */
+        suspend_begun = true;
+        shutdown_timeout = 0;
+        sys_shutdown_common();
+    }
+}
+
+bool sys_suspend_ready(void)
+{
+    if (!suspend_pending)
+        return false;
+
+    shutdown_timeout = 0;
+    return true;
+}
+
+bool sys_suspend_end(void)
+{
+    if (!suspend_pending)
+        return false;
+
+    cancel_shutdown();
+    return true;
+}
+
+void powermgmt_resume(void)
+{
+    set_sleep_timer(0);
+    reset_poweroff_timer();
+    reset_battery_filter(_battery_voltage());
+}
+#endif /* HAVE_SUSPEND */
+
 void cancel_shutdown(void)
 {
     logf("cancel_shutdown()");
+
+#ifdef HAVE_SUSPEND
+    suspend_pending = false;
+#endif
 
 #if (defined(IAUDIO_X5) || defined(IAUDIO_M5) || defined(COWON_D2)) && !defined(SIMULATOR)
     /* TODO: Move some things to target/ tree */

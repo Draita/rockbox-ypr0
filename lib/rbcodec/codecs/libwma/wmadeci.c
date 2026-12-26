@@ -192,6 +192,11 @@ int wma_decode_init(WMADecodeContext* s, asf_waveformatex_t *wfx)
     s->channel_coded[1]=0;
     s->ms_stereo=0;
 
+    /* every buffer is for MAX_CHANNELS; the rest divides by these */
+    if (wfx->channels < 1 || wfx->channels > MAX_CHANNELS ||
+        wfx->rate == 0 || wfx->bitrate == 0 || wfx->blockalign == 0)
+        return -1;
+
     s->sample_rate = wfx->rate;
     s->nb_channels = wfx->channels;
     s->bit_rate = wfx->bitrate;

@@ -51,6 +51,10 @@
 #define MAX_BOOKMARKS 10
 #define MAX_BOOKMARK_SIZE  350
 #define RECENT_BOOKMARK_FILE ROCKBOX_DIR "/most-recent.bmark"
+#ifdef HAVE_GUARDED_WRITES
+#include "crc32.h"
+#define BOOKMARK_DIR ROCKBOX_DIR "/bookmarks"
+#endif
 #define BOOKMARK_IGNORE "/bookmark.ignore"
 #define BOOKMARK_UNIGNORE "/bookmark.unignore"
 
@@ -304,6 +308,11 @@ static bool add_bookmark(const char* bookmark_file_name,
     if (!bookmark)
         return false; /* no bookmark */
 
+#ifdef HAVE_GUARDED_WRITES
+    if (!most_recent && !dir_exists(BOOKMARK_DIR))
+        mkdir(BOOKMARK_DIR);
+#endif
+
     /* Opening up a temp bookmark file */
     temp_bookmark_file = open_temp_bookmark(fnamebuf,
                                             sizeof(fnamebuf),
@@ -374,8 +383,13 @@ static bool add_bookmark(const char* bookmark_file_name,
     }
     close(temp_bookmark_file);
 
+#ifndef HAVE_GUARDED_WRITES /* there, the old one goes when the new one comes */
     remove(bookmark_file_name);
     rename(fnamebuf, bookmark_file_name);
+#else
+    if (rename(fnamebuf, bookmark_file_name) < 0)
+        return false;
+#endif
 
     return true;
 }
@@ -388,6 +402,43 @@ static bool add_bookmark(const char* bookmark_file_name,
 /* could be placed.                                                        */
 /* Returns true if the file name is generated, false if it was too long    */
 /* ----------------------------------------------------------------------- */
+#ifdef HAVE_GUARDED_WRITES
+/* Next to the music nothing can be made. So all are in one folder, with the
+ * last part of the name, to recognise it, and a checksum of all of it. */
+static bool generate_bookmark_file_name(char *filenamebuf,
+                                        size_t filenamebufsz,
+                                        const char *bmarknamein,
+                                        size_t bmarknamelen)
+{
+    size_t len = MIN(strlen(bmarknamein), bmarknamelen);
+    while (len && bmarknamein[len - 1] == '/')
+        len--;
+
+    size_t base = len;
+    while (base && bmarknamein[base - 1] != '/')
+        base--;
+
+    /* too long, or the name of the card itself: only the checksum */
+    int show = len - base;
+    if (show > 100 || base <= 1)
+        show = 0;
+
+    size_t n = snprintf(filenamebuf, filenamebufsz,
+                        BOOKMARK_DIR "/%.*s%s%08lx.bmark", show,
+                        bmarknamein + base, show ? " " : "",
+                        (unsigned long)crc_32(bmarknamein, len, 0xffffffff));
+    return n < filenamebufsz;
+}
+
+/* The bookmarks of a playlist which is replaced by another one */
+void bookmark_forget(const char *name)
+{
+    char file[MAX_PATH];
+    if (generate_bookmark_file_name(file, sizeof(file), name, -1) &&
+        file_exists(file))
+        remove(file);
+}
+#else
 static bool generate_bookmark_file_name(char *filenamebuf,
                                         size_t filenamebufsz,
                                         const char *bmarknamein,
@@ -433,6 +484,7 @@ static bool generate_bookmark_file_name(char *filenamebuf,
           filenamebuf, (int)bmarknamelen, bmarknamein);
     return true;
 }
+#endif /* HAVE_GUARDED_WRITES */
 
 /* GCC 7 and up complain about the snprintf in create_bookmark() when
    compiled with -D_FORTIFY_SOURCE or -Wformat-truncation
@@ -954,7 +1006,9 @@ static bool delete_bookmark(const char* bookmark_file_name, int bookmark_id)
                        O_PATH,
                        bookmark_file_name));
 
+#ifndef HAVE_GUARDED_WRITES /* there, the old one goes when the new one comes */
     remove(bookmark_file_name);
+#endif
     rename(global_temp_buffer, bookmark_file_name);
 
     return true;

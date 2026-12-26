@@ -117,6 +117,18 @@ static inline void button_queue_wait(struct queue_event *evp, int timeout)
             sleep(remaining < HZ/60 ? remaining : HZ/60);
         }
     }
+#elif defined(SAMSUNG_YPR0N) && !defined(BOOTLOADER)
+    /* This is where the main loop waits, so the watchdog is fed here, and a
+     * long wait is cut up for it */
+    do
+    {
+        int ticks = timeout < 0 ? HZ*30 : MIN(timeout, HZ*30);
+        wdt_feed();
+        queue_wait_w_tmo(&button_queue, evp, ticks);
+        if (timeout > 0)
+            timeout -= ticks;
+    }
+    while (evp->id == SYS_TIMEOUT && timeout != 0);
 #else
     queue_wait_w_tmo(&button_queue, evp, timeout);
 #if defined(HAVE_SDL) && (SDL_MAJOR_VERSION > 1)
