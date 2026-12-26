@@ -504,7 +504,8 @@ game's picture in it, only what is around it. No register of the IPU is touched,
 so nothing has to be put back at the end.
 
 New code from gpSP's translator is only cleaned from L1 (`gpsp_cache_sync()`):
-L2 is behind both L1 caches, so it can stay. The IPU could fetch RGB565 itself,
+L2 is behind both L1 caches, so it can stay; Samsung's kernel does the same in
+`v6_coherent_kern_range`. The IPU could fetch RGB565 itself,
 but that would only save about 3 % of the time of a frame.
 
 ## The offline map (`aarhusmap.rock`)
