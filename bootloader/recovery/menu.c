@@ -66,6 +66,9 @@ int wait_button(int ticks)
 void NORETURN_ATTR switch_off(void)
 {
     show_page("Switch off", "Switching off...");
+#ifdef YPR0N_USB_HW
+    usb_drive_stop();
+#endif
     set_marker(STEP_NONE);
     power_off();
     while (1);
@@ -74,13 +77,18 @@ void NORETURN_ATTR switch_off(void)
 /** Menu **/
 
 const char * const items[] =
-    { "Rockbox, no Linux", "What went wrong", "LightROM", "Switch off" };
+    { "Rockbox, no Linux",
+#ifdef YPR0N_USB_HW
+      "USB Drive",
+#endif
+      "What went wrong", "LightROM", "Switch off" };
 
 const char *why_menu;
+const char *open_why;
 
-#define ITEM_Y(i)       (52 + (i) * 40)
-#define ITEM_HEIGHT     34
-#define COUNT_Y         212
+#define ITEM_Y(i)       (56 + (i) * 32)
+#define ITEM_HEIGHT     28
+#define COUNT_Y         218
 
 static void draw_item(int i, int selected)
 {
@@ -128,12 +136,24 @@ int menu(void)
             draw_pins();
         }
 
+#ifdef YPR0N_USB_HW
+        /* A PC plugged in while we wait: the USB Drive opens by itself */
+        if (usb_drive_pc_here())
+        {
+            open_why = "A PC was connected";
+            return ITEM_USB;
+        }
+#endif
+
         int keys = wait_button(HZ/10);
         if (!keys)
             continue;
         last = current_tick;
         if (keys & (BUTTON_SELECT | BUTTON_POWER))
+        {
+            open_why = "You chose it";
             return selected;
+        }
         if (keys & (BUTTON_UP | BUTTON_DOWN))
         {
             int old = selected, n = ARRAYLEN(items);

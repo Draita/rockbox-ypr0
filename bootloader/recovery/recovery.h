@@ -67,8 +67,15 @@ extern bool from_linux;
 #define LINE        20              /* pixels, for text of twice the size */
 #define COLUMNS     19
 
-enum { ITEM_ROCKBOX, ITEM_WHY, ITEM_LIGHTROM, ITEM_OFF };
+enum { ITEM_ROCKBOX,
+#ifdef YPR0N_USB_HW
+    ITEM_USB,
+#endif
+    ITEM_WHY, ITEM_LIGHTROM, ITEM_OFF };
 extern const char * const items[];
+
+/* Why the USB Drive opened: set by menu() before it returns that item */
+extern const char *open_why;
 
 /* Why the menu is up: the reason text, first line shown. Set in main.c and
  * start.c. */
@@ -98,6 +105,8 @@ enum usb_drive { USB_NO_CABLE, USB_CHARGER, USB_WAITING, USB_CONNECTED, USB_EJEC
 void usb_drive_start(void);
 enum usb_drive usb_drive_state(void);
 void usb_drive_stop(void);
+bool usb_drive_pc_here(void);
+void usb_drive_run(const char *why);
 #endif
 
 #endif

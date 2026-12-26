@@ -24,6 +24,9 @@ static bool external_power(void)
 
 void NORETURN_ATTR start_lightrom(void)
 {
+#ifdef YPR0N_USB_HW
+    usb_drive_stop();  /* at once: the controller writes by itself */
+#endif
     if (!external_power())
     {
         show_page("LightROM", "Now hold the\nPOWER button, until\n"
@@ -62,7 +65,12 @@ void start_rockbox(void)
         bad = "The battery is too\nlow. Charge it\nfirst.";
     ramlog_printf("menu: battery %d mV", mv);
     if (!bad)
+    {
+#ifdef YPR0N_USB_HW
+        usb_drive_stop();   /* the controller writes to memory by itself */
+#endif
         bad = native_start();
+    }
     set_marker(STEP_MENU);
     why_menu = bad;
 

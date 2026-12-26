@@ -70,6 +70,14 @@ int main(void)
         int choice = menu();
 
         ramlog_printf("menu: %s", items[choice]);
+#ifdef YPR0N_USB_HW
+        if (choice == ITEM_USB)
+        {
+            usb_drive_run(open_why);
+            i--;            /* not a try at a start */
+            continue;
+        }
+#endif
         if (choice == ITEM_LIGHTROM)
             break;
         if (choice == ITEM_OFF)
