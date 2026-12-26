@@ -35,6 +35,14 @@
  * without DMA there is no cache to maintain and no alignment to respect,
  * and the controller stops the card's clock while its buffer is full.
  *
+ * Three ways to read faster or with less work, each a define of its own and
+ * none of them for writing, which always goes at 25 MHz or less by the CPU:
+ * YPR0N_SD_IRQ         sleep while the card is looking for the data
+ * YPR0N_SD_DMA         the SDMA moves it, as under Linux; includes the first
+ * YPR0N_SD_HIGH_SPEED  up to 50 MHz
+ * The last two have to pass check_card() each time a card is started, and are
+ * off until the next start of Rockbox after the first thing that goes wrong.
+ *
  * Nothing here switches the card's supply. Samsung's kernel has no
  * regulator for the slot either (power_mmc is 0, platform data c022ea4c).
  */
@@ -57,6 +65,22 @@
 #endif
 
 #include "guarded_writes.h"
+
+#if defined(YPR0N_SD_DMA) && !defined(YPR0N_SD_IRQ)
+#define YPR0N_SD_IRQ
+#endif
+#ifdef YPR0N_SD_IRQ
+#include "semaphore.h"
+#include "tzic-imx37.h"
+#endif
+#ifdef YPR0N_SD_DMA
+#include "mmu-imx37.h"
+#include "sdma-imx37.h"
+#endif
+#ifdef SDMMC_HOST_CHECK_CARD
+#include "crc32.h"
+#include "ramlog.h"
+#endif
 
 #if defined(HAVE_GUARDED_WRITES) && defined(BOOTLOADER)
 #error "The test program does not write"
@@ -108,6 +132,7 @@
 #define IRQ_CMD_DONE        0x00000001
 #define IRQ_DATA_DONE       0x00000002
 #define IRQ_WRITE_READY     0x00000010
+#define IRQ_READ_READY      0x00000020
 #define IRQ_CMD_TIMEOUT     0x00010000
 #define IRQ_CMD_BAD         0x000e0000  /* CRC, end bit, index */
 #define IRQ_CMD_ERRORS      (IRQ_CMD_TIMEOUT | IRQ_CMD_BAD)
@@ -116,6 +141,9 @@
 #define IRQ_DATA_ERRORS     (IRQ_DATA_TIMEOUT | IRQ_DATA_BAD)
 /* As Samsung's kernel (c015463c) */
 #define IRQ_WATCHED         0x107f003b
+/* Ready for reading, for writing, and the controller's own DMA. Off while the
+ * SDMA works, as Samsung's kernel (0x38 at c0155388). */
+#define IRQ_FIFO            0x00000038
 
 /* Clock control module and PLLs, only the fields of eSDHC1 are changed */
 #define CCM_CSCMR1          REG32(CCM_BASE_ADDR + 0x34)
@@ -156,6 +184,14 @@ static struct
     uint32_t bus_clock;
     unsigned int refused;   /* commands the read-only guard stopped */
     unsigned int errors;    /* commands which failed */
+#ifdef YPR0N_SD_HIGH_SPEED
+    bool fast;              /* the card is in high speed mode */
+    bool slow;              /* but goes slower, it was written to */
+    long slow_until;
+#endif
+#ifdef YPR0N_SD_DMA
+    bool dma;               /* the SDMA works */
+#endif
 #ifdef HAVE_GUARDED_WRITES
     bool storing;           /* there was a write, and the card has not told
                                that it is done with it */
@@ -210,13 +246,39 @@ struct patience
 {
     unsigned int waited, limit;
     long end;
+#ifdef YPR0N_SD_IRQ
+    uint32_t wake;          /* bits of IRQSTAT that end the wait, or 0 */
+#endif
 };
+
+#ifdef YPR0N_SD_IRQ
+static struct semaphore wakeup;
+
+static void esdhc_isr(void)
+{
+    ESDHC_IRQSIGEN = 0;
+    semaphore_release(&wakeup);
+}
+
+/* Until one of the bits is set in IRQSTAT, or a while. If it is already the
+ * interrupt comes at once. */
+static void sleep_until(uint32_t bits)
+{
+    semaphore_wait(&wakeup, TIMEOUT_NOBLOCK);   /* one that came too late */
+    ESDHC_IRQSIGEN = bits;
+    semaphore_wait(&wakeup, HZ/20);
+    ESDHC_IRQSIGEN = 0;
+}
+#endif
 
 static void patience_start(struct patience *p, unsigned int limit_us)
 {
     p->waited = 0;
     p->limit = limit_us;
     p->end = current_tick + limit_us / (1000000 / HZ) + 2;
+#ifdef YPR0N_SD_IRQ
+    p->wake = 0;
+#endif
 }
 
 static bool patience_wait(struct patience *p, bool may_yield)
@@ -228,6 +290,13 @@ static bool patience_wait(struct patience *p, bool may_yield)
     {
         if (!sd_ypr0n_inserted() || TIME_AFTER(current_tick, p->end))
             return false;
+#ifdef YPR0N_SD_IRQ
+        if (p->wake && irq_enabled())
+        {
+            sleep_until(p->wake);
+            return !esdhc.abort;
+        }
+#endif
         yield();
     }
 
@@ -319,14 +388,17 @@ static void set_base_clock(int sel, uint32_t max)
     read_base_clock();
 }
 
-static void esdhc_set_bus_clock(void *controller, uint32_t freq)
+static void set_clock(uint32_t freq)
 {
-    (void)controller;
     if (!esdhc.usable)
         return;
 
 #ifdef HAVE_GUARDED_WRITES
-    freq = MIN(freq, ways[esdhc.way].max_clock);
+    /* More than 25 MHz is for reading only, and not on a card or slot that
+     * needed a slower way to write */
+    if (freq <= SDMMC_BUS_CLOCK_DEFAULT ||
+        ways[esdhc.way].max_clock < SDMMC_BUS_CLOCK_DEFAULT)
+        freq = MIN(freq, ways[esdhc.way].max_clock);
 #endif
 
     /*
@@ -352,6 +424,15 @@ static void esdhc_set_bus_clock(void *controller, uint32_t freq)
     ESDHC_SYSCTL |= ((prescaler / 2) << 8) | ((divider - 1) << 4);
     esdhc.bus_clock = esdhc.base_clock / prescaler / divider;
     udelay(10000);      /* as Samsung (c0155018) */
+}
+
+static void esdhc_set_bus_clock(void *controller, uint32_t freq)
+{
+    (void)controller;
+#ifdef YPR0N_SD_HIGH_SPEED
+    esdhc.fast = esdhc.slow = false;    /* not before it was checked */
+#endif
+    set_clock(freq);
 }
 
 static void esdhc_set_bus_width(void *controller, uint32_t width)
@@ -608,6 +689,174 @@ static int data_error(uint32_t status)
                                    : SDMMC_STATUS_TIMEOUT;
 }
 
+#ifdef YPR0N_SD_DMA
+/*
+ * Reading with the SDMA, with the values of Samsung's kernel: 512 bytes for
+ * each request (table at c022df4c), 128 words in WML (c0156538), no more than
+ * 32 kB in a descriptor (c0156074), the script of the ROM.
+ *
+ * Only whole cache lines which belong to the buffer are given to it. In one
+ * that does not start on a line everything but the last block is put up to 31
+ * bytes too far, and moved back. The last block then goes by way of dma_last.
+ */
+#define DMA_CHANNEL         30
+#define DMA_MIN_BLOCKS      8       /* less is faster without */
+#define DMA_PIECE           (64 * SD_BLOCK_SIZE)
+#define DMA_PIECES          (MAX_BLOCKS / 64 + 1)
+#define LIMIT_DMA           2000000 /* for a whole command */
+#define LIMIT_DMA_LAST      1000    /* what it still does after the card */
+
+static struct buffer_descriptor_extd dma_bd[DMA_PIECES] NOCACHEBSS_ATTR;
+static uint8_t dma_last[SD_BLOCK_SIZE] NOCACHEBSS_ATTR
+    __attribute__((aligned(CACHEALIGN_SIZE)));
+static struct channel_descriptor dma_cd =
+{
+    .bd_count  = 0,         /* dma_stop() ends them, these are longer */
+    .shp_addr  = SDHC1_BASE_ADDR + 0x20,
+    .wml       = SD_BLOCK_SIZE,
+    .per_type  = SDMA_PER_SDHC,
+    .tran_type = SDMA_TRAN_PER_2_EMI,
+    .event_id1 = SDMA_REQ_SDHC1,
+};
+
+/* mxc_board_init() of the BSP: spba_take_ownership(SPBA_SDHC1, A | C) */
+#define SPBA_SDHC1          REG32(SPBA_CTRL_BASE_ADDR + 0x04)
+#define SPBA_CPU_AND_SDMA   5
+
+static void dma_init(void)
+{
+    if ((SPBA_SDHC1 & 7) != SPBA_CPU_AND_SDMA)
+        SPBA_SDHC1 = SPBA_CPU_AND_SDMA;
+
+    esdhc.dma = (SPBA_SDHC1 & 7) == SPBA_CPU_AND_SDMA && sdma_init() &&
+                sdma_channel_init(DMA_CHANNEL, &dma_cd, &dma_bd[0].bd);
+}
+
+static bool dma_can_read(const struct sdmmc_host_command *cmd)
+{
+    const uint32_t buf = (uint32_t)cmd->buffer;
+
+    return esdhc.dma && SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_READ &&
+           cmd->nr_blocks >= DMA_MIN_BLOCKS && cmd->nr_blocks <= MAX_BLOCKS &&
+           cmd->block_len == SD_BLOCK_SIZE && irq_enabled() &&
+           buf >= DRAM_BASE && buf < DRAM_BASE + DRAM_SIZE &&
+           cmd->nr_blocks * SD_BLOCK_SIZE <= DRAM_BASE + DRAM_SIZE - buf;
+}
+
+static void dma_piece(int i, uint32_t addr, uint32_t len, bool last)
+{
+    dma_bd[i].bd.buf_addr = addr;
+    dma_bd[i].buf_addr_ext = 0;
+    dma_bd[i].bd.mode = (struct mode_count)
+        { .count = len, .command = TRANSFER_32BIT,
+          .status = BD_DONE | BD_EXTD | (last ? BD_WRAP : BD_CONT) };
+}
+
+/* Before the command. Returns the number of descriptors. */
+static int dma_prepare(const struct sdmmc_host_command *cmd)
+{
+    uint32_t addr = CACHEALIGN_UP((uint32_t)cmd->buffer);
+    uint32_t left = cmd->nr_blocks * SD_BLOCK_SIZE;
+    const bool moved = addr != (uint32_t)cmd->buffer;
+    int n = 0;
+
+    if (moved)
+        left -= SD_BLOCK_SIZE;
+    /* the lines are ours alone, nothing in them is worth keeping */
+    discard_dcache_range((void *)addr, left);
+
+    while (left)
+    {
+        uint32_t len = MIN(left, DMA_PIECE);
+        left -= len;
+        dma_piece(n++, addr, len, !left && !moved);
+        addr += len;
+    }
+    if (moved)
+        dma_piece(n++, addr_virt_to_phys((uintptr_t)dma_last), SD_BLOCK_SIZE,
+                  true);
+
+    /* out of the write buffer before the SDMA is started */
+    asm volatile ("mcr p15, 0, %0, c7, c10, 4" : : "r"(0));
+    ESDHC_IRQSTATEN = IRQ_WATCHED & ~IRQ_FIFO;
+    return n;
+}
+
+/* After this it writes nowhere any more. A script that runs isn't stopped, it
+ * ends its 512 bytes first; a millisecond is Freescale's own advice. */
+static void dma_stop(bool for_ever)
+{
+    ESDHC_IRQSTATEN = IRQ_WATCHED;      /* no more requests */
+    for (int i = 0; i < DMA_PIECES; i++)
+        dma_bd[i].bd.mode.status &= ~BD_DONE;
+    if (!sdma_channel_stop(DMA_CHANNEL))
+        for_ever = true;
+    udelay(1000);
+
+    if (!for_ever && sdma_channel_reset(DMA_CHANNEL))
+        return;
+    sdma_channel_close(DMA_CHANNEL);
+    esdhc.dma = false;
+    ramlog_puts("sd: no DMA any more");
+}
+
+/* The command was accepted */
+static int dma_read(const struct sdmmc_host_command *cmd, int pieces)
+{
+    struct patience p;
+    uint32_t status;
+    int rc = SDMMC_STATUS_OK;
+
+    patience_start(&p, LIMIT_DMA);
+    p.waited = PATIENCE;
+    p.wake = IRQ_DATA_DONE | IRQ_DATA_ERRORS;
+    sdma_channel_run(DMA_CHANNEL);
+
+    while (!((status = ESDHC_IRQSTAT) & (IRQ_DATA_DONE | IRQ_DATA_ERRORS)))
+        if (!patience_wait(&p, true))
+        {
+            rc = SDMMC_STATUS_TIMEOUT;
+            break;
+        }
+    if (status & IRQ_DATA_ERRORS)
+        rc = data_error(status);
+
+    /* The card is done, and what it sent was right. Is it all in RAM? */
+    for (int i = 0, us = 0; i < pieces && !rc; )
+    {
+        if (!(dma_bd[i].bd.mode.status & (BD_DONE | BD_RROR)))
+            i++;
+        else if ((dma_bd[i].bd.mode.status & BD_RROR) || us++ >= LIMIT_DMA_LAST)
+            rc = SDMMC_STATUS_ERROR;
+        else
+            udelay(1);
+    }
+
+    if (rc)
+    {
+        /* Data that nobody takes is not the card's fault */
+        dma_stop(rc == SDMMC_STATUS_ERROR ||
+                 (rc == SDMMC_STATUS_TIMEOUT && sd_ypr0n_inserted() &&
+                  (ESDHC_PRSSTAT & PRS_READ_READY)));
+        return rc;
+    }
+    ESDHC_IRQSTATEN = IRQ_WATCHED;
+
+    uint8_t *buf = cmd->buffer, *at = (void *)CACHEALIGN_UP((uintptr_t)buf);
+    size_t size = cmd->nr_blocks * SD_BLOCK_SIZE;
+    if (at == buf)
+        discard_dcache_range(at, size);
+    else
+    {
+        size -= SD_BLOCK_SIZE;
+        discard_dcache_range(at, size);
+        memmove(buf, at, size);
+        memcpy(buf + size, dma_last, SD_BLOCK_SIZE);
+    }
+    return SDMMC_STATUS_OK;
+}
+#endif /* YPR0N_SD_DMA */
+
 static int esdhc_read_data(const struct sdmmc_host_command *cmd)
 {
     uint8_t *buf = cmd->buffer;
@@ -617,6 +866,14 @@ static int esdhc_read_data(const struct sdmmc_host_command *cmd)
     for (int block = 0; block < cmd->nr_blocks; block++)
     {
         patience_start(&p, LIMIT_DATA);
+#ifdef YPR0N_SD_IRQ
+        /* the first takes a tenth of a millisecond or more, the others less */
+        p.wake = IRQ_READ_READY | IRQ_DATA_ERRORS;
+        if (block == 0)
+            p.waited = PATIENCE;
+        else
+            ESDHC_IRQSTAT = IRQ_READ_READY;     /* of the block before */
+#endif
         while (!(ESDHC_PRSSTAT & PRS_READ_READY))
         {
             status = ESDHC_IRQSTAT;
@@ -711,6 +968,30 @@ bool sdmmc_host_write_settled(void)
 }
 #endif /* HAVE_GUARDED_WRITES */
 
+#ifdef YPR0N_SD_HIGH_SPEED
+/*
+ * Before a command with data, when the card is idle. Writes go at the speed
+ * they were tried at, and what is read soon after them too: that is mostly to
+ * see if they are right. Samsung's kernel does it like this always: the card in
+ * high speed mode, the clock at 18 MHz.
+ */
+static void choose_clock(bool write)
+{
+    if (!esdhc.fast)
+        return;
+    if (write)
+        esdhc.slow_until = current_tick + 2*HZ;
+
+    bool slow = write || (esdhc.slow &&
+                          TIME_BEFORE(current_tick, esdhc.slow_until));
+    if (slow != esdhc.slow)
+    {
+        esdhc.slow = slow;
+        set_clock(slow ? SDMMC_BUS_CLOCK_DEFAULT : SDMMC_BUS_CLOCK_HS);
+    }
+}
+#endif
+
 static int esdhc_run_command(const struct sdmmc_host_command *cmd,
                              struct sdmmc_host_response *resp)
 {
@@ -722,6 +1003,11 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
         inhibit |= PRS_DATA_INHIBIT;
     if (!wait_present(inhibit, 0, LIMIT_IDLE))
         return SDMMC_STATUS_ERROR;
+
+#ifdef YPR0N_SD_HIGH_SPEED
+    if (data)
+        choose_clock(SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_WRITE);
+#endif
 
     ESDHC_IRQSTAT = 0xffffffff;
 
@@ -739,8 +1025,17 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
         ESDHC_BLKATTR = (cmd->nr_blocks << 16) | 0xe000 | cmd->block_len;
     }
 
+#ifdef YPR0N_SD_DMA
+    /* Until dma_read() the SDMA does not look at its descriptors. If the
+     * command fails the reset after it puts IRQSTATEN right. */
+    const int pieces = data && dma_can_read(cmd) ? dma_prepare(cmd) : 0;
+#endif
+
     if (!esdhc_issue(cmd))
+    {
+        ESDHC_IRQSTATEN = IRQ_WATCHED;
         return SDMMC_STATUS_ERROR;
+    }
 
     struct patience p;
     uint32_t status;
@@ -784,6 +1079,10 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
 #ifdef HAVE_GUARDED_WRITES
     if (data && SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_WRITE)
         return esdhc_write_data(cmd);
+#endif
+#ifdef YPR0N_SD_DMA
+    if (pieces)
+        return dma_read(cmd, pieces);
 #endif
     if (data)
         return esdhc_read_data(cmd);
@@ -846,6 +1145,18 @@ static int esdhc_submit_command(void *controller,
         if (cmd->command != SD_SEND_IF_COND)    /* unknown to old cards */
             esdhc.errors++;
         esdhc.app_command = false;
+#ifdef YPR0N_SD_HIGH_SPEED
+        /* Whatever it was, it does not happen at this speed twice. The layer
+         * above starts the card over, slower, and tries again. */
+        if (esdhc.bus_clock > SDMMC_BUS_CLOCK_DEFAULT &&
+            (rc == SDMMC_STATUS_TIMEOUT || rc == SDMMC_STATUS_INVALID_CRC) &&
+            sd_ypr0n_inserted())
+        {
+            sd_host.config.bus_clock_hs = 0;
+            ramlog_printf("sd: no high speed any more, cmd%d %d", cmd->command,
+                          rc);
+        }
+#endif
         /* one after the other, as Samsung (c01552a0) */
         esdhc_reset(SYSCTL_RESET_CMD);
         esdhc_reset(SYSCTL_RESET_DATA);
@@ -895,10 +1206,135 @@ bool sdmmc_host_can_restart(void)
 }
 #endif /* HAVE_GUARDED_WRITES */
 
+#ifdef SDMMC_HOST_CHECK_CARD
+/** The check of the fast ways **/
+
+/* The first 128 kB of the card: on one with a FAT32 also the start of the FAT,
+ * which is not just zeroes. In pieces, not to need that much memory. */
+#define CHECK_PIECES        32
+#define CHECK_BLOCKS        8
+#define CHECK_GUARD         CACHEALIGN_SIZE
+
+static uint8_t check_buf[CHECK_GUARD + CHECK_BLOCKS * SD_BLOCK_SIZE +
+                         CHECK_GUARD] CACHEALIGN_ATTR;
+
+/* Reads it, and says if that is what was there before. Each block has its own
+ * CRC on the bus as well. Every other piece goes to an odd address. */
+static bool check_read(uint32_t *crc, bool first)
+{
+    uint32_t value = 0xffffffff;
+    struct sdmmc_host_response resp;
+
+    for (int i = 0; i < CHECK_PIECES; i++)
+    {
+        uint8_t *buf = check_buf + CHECK_GUARD - (i & 1);
+        const size_t size = CHECK_BLOCKS * SD_BLOCK_SIZE;
+        struct sdmmc_host_command cmd =
+        {
+            .command   = SD_READ_MULTIPLE_BLOCK,
+            .argument  = i * CHECK_BLOCKS *
+                         (sd_host.cardinfo.sd2plus ? 1 : SD_BLOCK_SIZE),
+            .flags     = SDMMC_RESP_SHORT | SDMMC_DATA_READ,
+            .nr_blocks = CHECK_BLOCKS,
+            .block_len = SD_BLOCK_SIZE,
+            .buffer    = buf,
+        };
+        const struct sdmmc_host_command stop =
+        {
+            .command = SD_STOP_TRANSMISSION,
+            .flags   = SDMMC_RESP_SHORT | SDMMC_RESP_BUSY,
+        };
+
+        memset(check_buf, 0xa5, sizeof(check_buf));
+        commit_discard_dcache_range(check_buf, sizeof(check_buf));
+        if (esdhc_submit_command(NULL, &cmd, &resp) ||
+            (resp.data[0] & SD_R1_CARD_ERROR) ||
+            esdhc_submit_command(NULL, &stop, &resp) ||
+            (resp.data[0] & SD_R1_CARD_ERROR))
+            return false;
+
+        for (const uint8_t *p = check_buf; p < check_buf + sizeof(check_buf); p++)
+            if ((p < buf || p >= buf + size) && *p != 0xa5)
+                return false;
+        value = crc_32r(buf, size, value);
+    }
+
+    if (first)
+        *crc = value;
+    return value == *crc;
+}
+
+/* A new card, or one that was started over. First as always, then with the
+ * SDMA, then faster. Not good starts it over once more, without. */
+static int esdhc_check_card(void *controller)
+{
+    (void)controller;
+    uint32_t crc = 0;
+    int rc = SDMMC_STATUS_OK;
+#ifdef YPR0N_SD_HIGH_SPEED
+    const bool fast = esdhc.bus_clock > SDMMC_BUS_CLOCK_DEFAULT;
+    if (fast)
+        set_clock(SDMMC_BUS_CLOCK_DEFAULT);
+#endif
+#ifdef YPR0N_SD_DMA
+    const bool dma = esdhc.dma;
+    esdhc.dma = false;
+#endif
+
+    if (!sd_host.is_hcs_card)
+    {
+        const struct sdmmc_host_command cmd =
+        {
+            .command  = SD_SET_BLOCKLEN,
+            .argument = SD_BLOCK_SIZE,
+            .flags    = SDMMC_RESP_SHORT,
+        };
+        rc = esdhc_submit_command(NULL, &cmd, NULL);
+    }
+    if (!rc && !check_read(&crc, true))
+        rc = SDMMC_STATUS_ERROR;
+#ifdef YPR0N_SD_DMA
+    esdhc.dma = dma;
+    if (!rc && dma && !check_read(&crc, false))
+    {
+        rc = SDMMC_STATUS_ERROR;
+        if (sd_ypr0n_inserted() && esdhc.dma)
+            dma_stop(true);
+    }
+#endif
+#ifdef YPR0N_SD_HIGH_SPEED
+    if (!rc && fast)
+    {
+        set_clock(SDMMC_BUS_CLOCK_HS);
+        esdhc.fast = true;
+        if (!check_read(&crc, false))
+        {
+            rc = SDMMC_STATUS_ERROR;
+            if (sd_ypr0n_inserted() && sd_host.config.bus_clock_hs)
+            {
+                sd_host.config.bus_clock_hs = 0;
+                ramlog_puts("sd: wrong data at high speed");
+            }
+        }
+    }
+#endif
+    if (!rc)
+        ramlog_printf("sd: %lu kHz%s", (unsigned long)esdhc.bus_clock / 1000,
+#ifdef YPR0N_SD_DMA
+                      esdhc.dma ? ", DMA" :
+#endif
+                      "");
+    return rc;
+}
+#endif /* SDMMC_HOST_CHECK_CARD */
+
 /** Rockbox **/
 
 static const struct sdmmc_controller_ops esdhc_ops =
 {
+#ifdef SDMMC_HOST_CHECK_CARD
+    .check_card         = esdhc_check_card,
+#endif
     .set_power_enabled  = esdhc_set_power_enabled,
     .set_bus_width      = esdhc_set_bus_width,
     .set_bus_clock      = esdhc_set_bus_clock,
@@ -907,8 +1343,9 @@ static const struct sdmmc_controller_ops esdhc_ops =
 };
 
 /*
- * High speed is off until stage_sd() has shown on the player that the
- * board can do it: Samsung's system never drove the slot above 18 MHz.
+ * Samsung's system never drove the slot above 18 MHz, though its driver would
+ * have gone up to 52 (platform data c022ea58) had the clock before it been
+ * faster. On the player stage_sd() read 8 MB at 47.5 MHz without an error.
  */
 #ifdef YPR0N_SD_HIGH_SPEED
 #define HIGH_SPEED_CLOCK    SDMMC_BUS_CLOCK_HS
@@ -980,6 +1417,15 @@ void sdmmc_host_target_init(void)
     esdhc.usable = esdhc_clock_init();
     if (esdhc.usable)
         esdhc_reset(SYSCTL_RESET_ALL);
+#ifdef YPR0N_SD_IRQ
+    semaphore_init(&wakeup, 1, 0);
+    if (esdhc.usable)
+        tzic_enable_int(INT_SDHC1, INT_PRIO_DEFAULT, esdhc_isr);
+#endif
+#ifdef YPR0N_SD_DMA
+    if (esdhc.usable)
+        dma_init();
+#endif
 
     sdmmc_host_init(&sd_host, &sd_config, &esdhc_ops, NULL);
     sdmmc_host_init_medium_present(&sd_host, sd_ypr0n_inserted());

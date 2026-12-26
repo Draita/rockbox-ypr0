@@ -87,6 +87,7 @@
 #include "playback.h"
 #ifdef SAMSUNG_YPR0N
 #include "ccm-imx37.h"
+#include "sd-target.h"
 #undef FREQ
 #define FREQ ((int)ccm_get_arm()) /* it is as Linux left it */
 #endif
@@ -3133,6 +3134,9 @@ static const struct {
         { "Skin Engine RAM usage", dbg_skin_engine },
 #if ((CONFIG_PLATFORM & PLATFORM_NATIVE) || defined(SONY_NWZ_LINUX) || defined(HIBY_LINUX)) && !defined(SIMULATOR)
         { "View HW info", dbg_hw_info },
+#ifdef SAMSUNG_YPR0N
+        { "SD card speed", dbg_sd_speed },
+#endif
 #endif
 #if (CONFIG_PLATFORM & PLATFORM_NATIVE) && defined(CONFIG_NAND) \
     && (CONFIG_NAND == NAND_RK27XX) \

@@ -116,7 +116,7 @@ This is against mistakes, not against somebody who wants to get around it:
   address: the IPU's IDMAC (screen) and the DMA in eSDHC1 (not used, the card
   goes through the data port; eSDHC2 and 3 are in the same megabyte, without a
   clock). In a build with `-DYPR0N_USB` the USB core is a third. They reach all of RAM, page tables and code included. The SDMA too, but
-  it is only mapped in a build with `-DPCM_YPR0N_SDMA`.
+  it is only mapped in a build with `-DPCM_YPR0N_SDMA` or `-DYPR0N_SD_DMA`.
 - The registers that must be writable can still get wrong values. The list of
   the power chip can't be changed, but code that drives I2C2 itself passes it by.
 - Before `crt0.S` switches the MMU on nothing is protected.
@@ -415,6 +415,46 @@ it again, also without being asked. Ratings and play counts in it are then gone.
 After two builds that were cut off (`database_tries.tcd` has a byte for each) it
 says so once and leaves it to the user. A press leaves the screen that counts the
 files, also at the start. The build then goes on in the background.
+
+## Speed of the card
+Debug menu, "SD card speed": reading in pieces of 128 and 32 kB and small ones
+anywhere on the card, each with the share of the CPU that nobody else could have.
+Select then writes a file of 8 MB in `/.rocknative` like any other, compares it and
+removes it. The results are in the RAM log too.
+
+Four options, all off, for `make EXTRA_DEFINES="-D... -D..."`. The first three are
+for reading only; writing always goes at 25 MHz or less, by the CPU.
+
+| Option | What | Falls back when |
+|---|---|---|
+| `YPR0N_SD_IRQ` | sleeps until the card has the first block, instead of looking all the time | never |
+| `YPR0N_SD_DMA` | the SDMA moves 8 blocks or more, the CPU sleeps; includes the first | wrong data in the check, a request that isn't served, a descriptor that isn't done |
+| `YPR0N_SD_HIGH_SPEED` | up to 50 MHz (47.5 after Linux) | the card says it can't, wrong data in the check, any CRC error or time-out at that speed |
+| `YPR0N_SD_WRITE_POLL` | asks every 0.1 ms, not every tick, if a write is stored, for the first 10 to 20 ms | - |
+
+What falls back stays off until the next start of Rockbox, and the read that failed
+is done again. Each time a card is started `esdhc_check_card()` reads its first
+128 kB at 25 MHz by the CPU, then by DMA, then faster, half of it to odd
+addresses, and compares CRC-32 and the bytes around the buffer.
+
+- Clock: Samsung's driver may go to 52 MHz (platform data 0xC022EA58) and puts the
+  card in high speed mode (CMD6), but the clock before the controller is 18 MHz,
+  so nobody ran the slot faster before `stage_sd()` did, 8 MB at 47.5 MHz. The
+  pads are Samsung's and the same for every speed.
+- A write lowers the clock to 25 MHz first and it stays there until 2 s after the
+  last one, so what is read back is read slowly. The card stays in high speed mode:
+  under Linux it is written to like that too.
+- DMA as in Samsung's kernel: script 892 of the ROM, request 20, 512 bytes each
+  (0xC022DF4C), WML 128 words (0xC0156538), 32 kB in a descriptor, and in IRQSTATEN
+  the bits 0x38 off meanwhile (0xC0155388). The controller's own DMA is not used.
+- New accesses: SDMA registers 0xC3FB4000 (mapped only then), SPBA 0xC003C004 = 5
+  if it isn't (BSP, `spba_take_ownership(SPBA_SDHC1)`), IRQSIGEN of eSDHC1 and
+  interrupt 1.
+- After an error the channel is stopped and 1 ms waited before the buffer is given
+  back: a script that runs ends its 512 bytes.
+- Not done on purpose: DMA for writing, ACMD23 (what isn't written yet would be
+  undefined after a power cut), a watermark below a block (an early "ready" would be
+  wrong data without a CRC error).
 
 ## USB
 **Not tried on a player yet**, only in an emulator with a simulated PC. Off unless built with

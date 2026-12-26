@@ -729,9 +729,24 @@ static int sdmmc_host_cmd_switch_freq(struct sdmmc_host *host, bool hs)
     };
 
     uint32_t function = hs ? 1 : 0;
+    int rc;
+
+#ifdef SDMMC_HOST_CHECK_CARD
+    /* Ask first: bits 415:400 are the access modes that it has */
+    if (hs)
+    {
+        cmd.argument = 0x00fffff0 | function;
+        rc = sdmmc_host_submit_cmd_r1(host, &cmd, 0);
+        if (rc)
+            return rc;
+        if (!(((const uint8_t *)cmd.buffer)[13] & 0x02))
+            return SDMMC_SWITCH_REFUSED;
+    }
+#endif
+
     cmd.argument = 0x80fffff0 | function;
 
-    int rc = sdmmc_host_submit_cmd(host, &cmd, NULL);
+    rc = sdmmc_host_submit_cmd(host, &cmd, NULL);
     if (rc)
         return rc;
 
@@ -1082,6 +1097,9 @@ static int sdmmc_host_sd_device_init(struct sdmmc_host *host)
         else if (rc)
         {
             logf("sdmmc_host_cmd_switch_freq: %d", rc);
+#ifdef SDMMC_HOST_CHECK_CARD
+            host->config.bus_clock_hs = 0;
+#endif
             return rc;
         }
         else
@@ -1135,6 +1153,11 @@ static int sdmmc_host_sd_device_init(struct sdmmc_host *host)
 static int sdmmc_host_device_init(struct sdmmc_host *host)
 {
     int rc;
+#ifdef SDMMC_HOST_CHECK_CARD
+    int tries = 0;
+
+again:
+#endif
 
     /* Initialize bus, common to SD and MMC */
     sdmmc_host_set_controller_bus_width(host, SDMMC_BUS_WIDTH_1BIT);
@@ -1157,6 +1180,18 @@ static int sdmmc_host_device_init(struct sdmmc_host *host)
     else
 #endif
         rc = sdmmc_host_sd_device_init(host);
+
+#ifdef SDMMC_HOST_CHECK_CARD
+    if (!rc)
+        rc = host->ops->check_card(host->controller);
+    if (rc && tries++ < 2 && sdmmc_host_medium_present(host))
+    {
+        /* the host has switched off what did not work */
+        sdmmc_host_release_dc_buffer(host);
+        sdmmc_host_bus_reset(host);
+        goto again;
+    }
+#endif
 
 out:
     if (rc)
@@ -1220,6 +1255,9 @@ static int sdmmc_host_reinit(struct sdmmc_host *host)
 static int sdmmc_host_finish_write(struct sdmmc_host *host)
 {
     long timeout = current_tick + HZ;
+#ifdef SDMMC_HOST_BUSY_POLL
+    long soon = current_tick + 2;
+#endif
     struct sdmmc_host_response resp;
     struct sdmmc_host_command cmd = {
         .command  = SD_SEND_STATUS,
@@ -1239,6 +1277,15 @@ static int sdmmc_host_finish_write(struct sdmmc_host *host)
             return SDMMC_STATUS_OK;
         if (TIME_AFTER(current_tick, timeout))
             return SDMMC_STATUS_TIMEOUT;
+#ifdef SDMMC_HOST_BUSY_POLL
+        /* most are done long before the next tick */
+        if (TIME_BEFORE(current_tick, soon))
+        {
+            udelay(100);
+            yield();
+            continue;
+        }
+#endif
         sleep(1);
     }
 }
