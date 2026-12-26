@@ -97,6 +97,17 @@ bool usb_drv_ep_allocate(struct usb_drv_ep_alloc_ctx* ctx, int ep, int type, int
 void usb_drv_ep_init(const struct usb_drv_ep_alloc_ctx* ctx, int ep);
 void usb_drv_ep_deinit(const struct usb_drv_ep_alloc_ctx* ctx, int ep);
 
+#ifdef USB_FAIL_SOFT
+/* Something that should not happen, `why` is a constant. The target ends USB as
+ * if the cable was pulled. From any context, also more than once. */
+void usb_drv_failed(const char *why);
+/* The PC is done with the drive: the target ends USB soon */
+void usb_ejected_by_host(void);
+#define usb_panicf(fmt, ...) usb_drv_failed(fmt)
+#else
+#define usb_panicf panicf
+#endif
+
 /* one-time initialisation of the USB driver */
 void usb_drv_startup(void);
 void usb_drv_int_enable(bool enable); /* Target implemented */
