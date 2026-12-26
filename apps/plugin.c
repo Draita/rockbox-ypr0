@@ -257,6 +257,8 @@ static struct
 {
     unsigned int thread;    /* that runs the plugin */
     void (*cleanup)(void);  /* its atexit() function */
+    void (*callback)(void *);   /* that it gave to default_event_handler_ex() */
+    int themes[NB_SCREENS]; /* viewportmanager_theme_depth() at its start */
     bool detached;          /* it has a thread or timer, which would go on */
     int events;             /* that would still be sent to it */
     unsigned int channels;  /* of the mixer that ask it for sound */
@@ -477,6 +479,21 @@ static void plugin_mixer_set_frequency(unsigned int samplerate)
     mixer_set_frequency(samplerate);
 }
 
+static long plugin_event_handler_ex(long event, void (*callback)(void *),
+                                    void *parameter)
+{
+    quit.callback = callback;
+    long rc = default_event_handler_ex(event, callback, parameter);
+    quit.callback = NULL;
+    return rc;
+}
+
+bool plugin_owns_callback(void (*callback)(void *))
+{
+    return callback != NULL && callback == quit.callback &&
+           thread_self() == quit.thread;
+}
+
 /* What a plugin made to quit did not put back. Harmless if it did. */
 static void plugin_restore(void)
 {
@@ -487,6 +504,11 @@ static void plugin_restore(void)
     }
     if (quit.frequency)
         mixer_set_frequency(HW_SAMPR_DEFAULT);
+    FOR_NB_SCREENS(i)
+    {
+        while (viewportmanager_theme_depth(i) > quit.themes[i])
+            viewportmanager_theme_undo(i, false);
+    }
 #ifdef HAVE_BACKLIGHT
     /* many games switch this off, and on again in their last lines */
     backlight_set_timeout(global_settings.backlight_timeout);
@@ -496,6 +518,7 @@ static void plugin_restore(void)
 #endif
 }
 
+#define default_event_handler_ex plugin_event_handler_ex
 #define add_event               plugin_add_event
 #define remove_event            plugin_remove_event
 #define mixer_channel_play_data plugin_mixer_play_data
@@ -1239,6 +1262,7 @@ static const struct plugin_api rockbox_api = {
 };
 
 #ifdef HAVE_SUSPEND
+#undef default_event_handler_ex
 #undef add_event
 #undef remove_event
 #undef mixer_channel_play_data
@@ -1317,6 +1341,8 @@ static int NO_INLINE plugin_run(struct plugin_header *hdr,
 
     memset(&quit, 0, sizeof(quit));
     quit.thread = thread_self();
+    FOR_NB_SCREENS(i)
+        quit.themes[i] = viewportmanager_theme_depth(i);
     plugin_running = true;
     if (setjmp(plugin_exit_env) == 0)
         rc = hdr->entry_point(parameter);

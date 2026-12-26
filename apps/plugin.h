@@ -1115,6 +1115,7 @@ int plugin_load(const char* plugin, const void* parameter);
 #ifdef HAVE_SUSPEND
 bool plugin_is_running(void);
 void plugin_ask_to_quit(void);
+bool plugin_owns_callback(void (*callback)(void *));
 void plugin_leave(void) NORETURN_ATTR;
 #endif
 

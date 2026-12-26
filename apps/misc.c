@@ -579,10 +579,12 @@ static long sleep_player(void (*callback)(void *), void *parameter)
         send_event(GUI_EVENT_NEED_UI_UPDATE, NULL);
 
         if (callback != NULL)
-        {
             callback(parameter);
+        /* Not from inside a screen of ours that the plugin has opened, like
+         * the quick screen in its menu: that has to end first. Nor from
+         * another thread of the plugin. */
+        if (plugin_owns_callback(callback))
             plugin_leave();
-        }
         plugin_ask_to_quit();
         return SYS_USB_CONNECTED;
     }
