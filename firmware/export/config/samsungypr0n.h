@@ -44,6 +44,12 @@
 #define SDMMC_HOST_NUM_SD_CONTROLLERS 1
 #define SDMMC_HOST_WIDE_BUS
 #define SDMMC_HOST_HIGH_SPEED
+/* The faster ways to read, see sd-ypr0n.c: what doesn't work is switched off,
+ * and may then not cost the read. Off unless built with EXTRA_DEFINES. */
+#if defined(YPR0N_SD_HIGH_SPEED) || defined(YPR0N_SD_DMA)
+#define SDMMC_HOST_CHECK_CARD
+#define SDMMC_HOST_RETRIES 3
+#endif
 /* The card is only read... */
 #define HAVE_READONLY_STORAGE
 /* ...unless /.rocknative/allow-writes is on it: then that folder and /Playlists

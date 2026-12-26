@@ -103,7 +103,7 @@ static const struct block
     { GPT1_BASE_ADDR,   4, true },
     { SRTC_BASE_ADDR,   4, true },
     { IOMUXC_BASE_ADDR, 4, true },
-#ifdef PCM_YPR0N_SDMA
+#if defined(PCM_YPR0N_SDMA) || defined(YPR0N_SD_DMA)
     { SDMA_BASE_ADDR,   4, true },
 #endif
 
