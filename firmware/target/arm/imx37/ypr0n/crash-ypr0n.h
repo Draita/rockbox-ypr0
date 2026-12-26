@@ -1,0 +1,43 @@
+/***************************************************************************
+ *             __________               __   ___.
+ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
+ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
+ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
+ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
+ *                     \/            \/     \/    \/            \/
+ *
+ * Copyright (C) 2026 by the Rockbox contributors
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
+ * KIND, either express or implied.
+ *
+ ****************************************************************************/
+#include <stdarg.h>
+#ifndef CRASH_YPR0N_H
+#define CRASH_YPR0N_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/** For the RAM log, while it happens. From anywhere, interrupts off. **/
+
+void crash_thread(uint32_t psr);
+void crash_trace(uint32_t sp);
+void crash_hang(unsigned int main_thread);
+
+/** At a start **/
+
+/* Before ramlog_init(): how did the last one end? watchdog: that is what
+ * restarted the player */
+void crash_look(bool watchdog);
+/* After it. The line by which the next start finds this one. */
+void crash_log_start(void);
+/* With the card up: add it to crash.txt if that may be written, or say it */
+void crash_report(void);
+
+#endif /* CRASH_YPR0N_H */

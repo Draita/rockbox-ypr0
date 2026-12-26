@@ -96,6 +96,16 @@ A refused access ends on the crash screen with address and reason ("protected"
 or "not mapped"), and then in a restart: Power, or by itself after half a
 minute. If the report crashes too the restart comes at once.
 
+The next start of Rockbox looks at the RAM log (`crash-ypr0n.c`). If the last
+run ended in a panic, an exception, the restart by `battery_tick()` or the
+watchdog, it adds the reason and the end of that log to `/.rocknative/crash.txt`:
+version, address, thread, what is on the stack that looks like a return address.
+`arm-linux-gnueabi-addr2line -fe rockbox.elf <addresses>` of the same build
+gives the lines. Without `allow-writes` the reason is only shown, for two
+seconds. The file starts again when it is over 32 kB. A crash while saving isn't
+tried a second time. A pulled battery or a held Power button may clear the RAM,
+and then there is nothing to tell. A hang with interrupts off has no address.
+
 This is against mistakes, not against somebody who wants to get around it:
 - Plugins and codecs have full rights. Code that sets TTBR0, DACR or SCTLR on
   purpose switches it off.

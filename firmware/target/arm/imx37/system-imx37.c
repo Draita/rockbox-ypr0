@@ -30,6 +30,9 @@
 #include "console-ypr0n.h"
 #include "ramlog.h"
 #include "cold-ypr0n.h"
+#ifndef BOOTLOADER
+#include "crash-ypr0n.h"
+#endif
 #ifdef YPR0N_MENU
 #include "lcd-target.h"
 #endif
@@ -38,12 +41,20 @@
 #define WDOG_WCR        REG16(WDOG1_BASE_ADDR + 0)
 #define WDOG_WSR        REG16(WDOG1_BASE_ADDR + 2)
 #define WDOG_WRSR       REG16(WDOG1_BASE_ADDR + 4)
+#define WDOG_WRSR_TOUT  (1 << 1)
 #define WDOG_WCR_WDE    (1 << 2)
 #define WDOG_WCR_SRS    (1 << 4)
 #define WDOG_WCR_WDA    (1 << 5)
 
+#ifndef BOOTLOADER
+static long wdt_fed;
+#endif
+
 void wdt_feed(void)
 {
+#ifndef BOOTLOADER
+    wdt_fed = current_tick;
+#endif
     /* Both halves have to come together */
     int oldlevel = disable_irq_save();
     WDOG_WSR = 0x5555;
@@ -58,6 +69,19 @@ static long main_waited;
 void wdt_set_main(void)
 {
     main_thread = thread_self();
+}
+
+void wdt_log_hang(void)
+{
+    crash_hang(main_thread);
+}
+
+/* From battery_tick(): a few seconds before the watchdog restarts the player,
+ * say where it hangs */
+void wdt_tick(void)
+{
+    if (current_tick - wdt_fed == HZ * 120)
+        wdt_log_hang();
 }
 
 void wdt_main_waits(void)
@@ -100,6 +124,9 @@ void system_reboot(void)
     sdguard_finish();
 #endif
     disable_interrupt(IRQ_FIQ_STATUS);
+#ifndef BOOTLOADER
+    ramlog_puts("restart"); /* so it was not the watchdog, see crash_look() */
+#endif
     /* The RAM log must be in the RAM itself. It is written uncached, this is
      * for the write buffer. */
     asm volatile ("mcr p15, 0, %0, c7, c10, 4" : : "r"(0));
@@ -157,10 +184,16 @@ void system_init(void)
 #endif
     cold_clocks();
     gpt_start();
+#ifndef BOOTLOADER
+    crash_look(WDOG_WRSR & WDOG_WRSR_TOUT);
+#endif
     ramlog_init();
     con_init(NULL, 0, 0);
     ramlog_printf("native start, reset reason %x, watchdog %x",
                   WDOG_WRSR, WDOG_WCR);
+#ifndef BOOTLOADER
+    crash_log_start();
+#endif
     /* One of the IPU's possible clocks. Until Linux first changes its bus
      * speed this has a reset value that nobody has seen. */
     ramlog_printf("CBCDR3 %lx", (unsigned long)CCM_CBCDR3);
@@ -242,6 +275,10 @@ void NORETURN_ATTR USED_ATTR exception_handler(unsigned int num,
     for (int i = 0; i < 13; i++)
         con_printf("r%d %08lx%c", i, (unsigned long)regs->r[i],
                    i % 3 == 2 || i == 12 ? '\n' : ' ');
+#ifndef BOOTLOADER
+    crash_thread(psr);
+    crash_trace(regs->sp);
+#endif
 
 #ifdef BOOTLOADER
     system_exception_wait();

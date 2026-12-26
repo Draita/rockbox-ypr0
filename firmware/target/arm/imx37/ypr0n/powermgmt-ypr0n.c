@@ -127,6 +127,8 @@ static void battery_tick(void)
 {
     static bool good;
 
+    wdt_tick();
+
     /* Half a minute with the battery measured: this start did not fail */
     if (!good && TIME_AFTER(current_tick, HZ * 30) && last_measured > HZ)
     {
@@ -164,6 +166,7 @@ static void battery_tick(void)
     gpio_mute(true);
     gpio_radio_off();
     ramlog_puts("battery: no measurement for 60 s, restart");
+    wdt_log_hang(); /* more often a thread that hangs than the battery */
 
     lcd_set_viewport(NULL);
     lcd_set_backdrop(NULL);

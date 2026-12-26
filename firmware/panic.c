@@ -35,6 +35,9 @@
 #ifdef SAMSUNG_YPR0N
 #include "console-ypr0n.h"
 #include "gpio-imx37.h"
+#ifndef BOOTLOADER
+#include "crash-ypr0n.h"
+#endif
 #endif
 
 #ifdef HAVE_RB_BACKTRACE
@@ -114,6 +117,11 @@ void panicf( const char *fmt, ...)
 #ifdef BOOTLOADER
     system_exception_wait();
     system_reboot();
+#else
+    unsigned long cpsr;
+    asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
+    crash_thread(cpsr);
+    crash_trace((uintptr_t)__builtin_frame_address(0));
 #endif
 #endif
 
