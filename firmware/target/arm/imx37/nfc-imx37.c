@@ -330,4 +330,70 @@ unsigned int nfc_read_page(int bank, uint32_t page, void *data,
     return result;
 }
 
+#ifdef YPR0N_FLASH_PROBE
+
+/** One step at a time, for the test program. Only chip 0. **/
+
+void nfc_probe_look(uint32_t settings[7])
+{
+    mmu_flash_open(true);
+    for (int i = 0; i < 7; i++)
+        settings[i] = REG32(NFC_IP_MAP_ADDR + 4 * i);
+    mmu_flash_open(false);
+}
+
+const char *nfc_probe_lock(uint32_t *shown)
+{
+    bank_count = 0;
+    failed = false;
+    if (!ccm_gate_is_on(CG_EMI_SLOW))
+        return "its clock is off";
+
+    mmu_flash_open(true);
+    const char *why = NFC_CONFIG2 != CONFIG2_MBOOT ?
+                        "not set up as by MBoot" :
+                      !select_chip(0) ? "not locked" : NULL;
+    *shown = NFC_WRPROT;
+    mmu_flash_open(false);
+    if (why)
+        failed = true;
+    return why;
+}
+
+const char *nfc_probe_id(uint8_t raw[8])
+{
+    uint8_t id[3];
+
+    if (failed)
+        return "not locked";
+    mmu_flash_open(true);
+    const char *why = read_id(0, id) ? NULL : "no answer";
+    uint32_t w[2] = { NFC_BUF[0], NFC_BUF[1] };
+    mmu_flash_open(false);
+    for (int i = 0; i < 8; i++)
+        raw[i] = w[i / 4] >> i % 4 * 8;
+    if (why)
+        return why;
+
+    for (unsigned int i = 0; i < ARRAYLEN(types); i++)
+        if (id[0] == 0xec && types[i].id[0] == id[1] && types[i].id[1] == id[2])
+        {
+            banks_per_chip = types[i].banks;
+            bank_count = 1;
+            return NULL;
+        }
+    failed = true;
+    return "unknown chip";
+}
+
+uint32_t nfc_probe_ecc(void)
+{
+    mmu_flash_open(true);
+    uint32_t status = NFC_ECC_STATUS;
+    mmu_flash_open(false);
+    return status;
+}
+
+#endif /* YPR0N_FLASH_PROBE */
+
 #endif /* YPR0N_FLASH_READ */

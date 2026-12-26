@@ -91,6 +91,25 @@ The card's drive waits for that, 5 s at most: then the flash is "too slow" and t
 a page that the model assumes it takes 0.4 s with 2 GB (1700 pages), 0.8 s with 4, 1.6 s with 8 and 3.1 s with 16 GB.
 Nothing is cached. This too was only tried in the emulator, with a simulated PC.
 
+## The first run on a player
+A test program (`--type=b`) made with `make EXTRA_DEFINES="-DBOOTLOADER -ffunction-sections -fdata-sections
+-DYPR0N_FLASH_READ -DYPR0N_FLASH_PROBE"`, put on the card as `ypr0n-test.r0n` and started from LightROM's test menu as
+stage 1. It shows this instead of the stage. Not with a cable in or a battery below 40%. One step per start, chosen with
+up, down and the middle button. Nothing remembers which one passed, so each step does those before it again and stops
+at the first surprise:
+1. read CCGR5 and 0xe3fdb000 to +0x18. Nothing is written.
+2. lock chip 0 and read that back
+3. read its ID
+4. read page 127 of block 0: "W122"
+
+Is that safe for what Linux has written? In `wmr.ko` a write is finished on the chip, or in its last page, before the
+next one starts. It keeps no data for later and has no thread or timer. `nativeboot` syncs, makes all internal
+partitions read only and waits a second before it leaves Linux. Nothing calls Samsung's FTL_Close(), but not at a normal
+shutdown either: MBoot sorts that out at every start. Chips written by Samsung's code without a closing step were opened
+by our driver too, 48 of 48 in the model. So the test menu is as safe as switching LightROM off. What the controller's
+settings are after Linux is what step 1 shows. A start without Linux can show others, so step 1 has to be done there too
+before Rockbox uses the flash that way.
+
 ## Not known, only the player can tell
 - If the lock register reads back as written. If not, the driver refuses, without having sent a command.
 - If a chip can be read while it is locked. It should, a lock is about programming and erasing.

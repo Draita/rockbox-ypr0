@@ -53,4 +53,12 @@ const char *nfc_open(int *banks);
 unsigned int nfc_read_page(int bank, uint32_t page, void *data,
                            struct nfc_spare *spare);
 
+#ifdef YPR0N_FLASH_PROBE
+/* For flash-probe.c, in this order. NULL, or why not to go on. */
+void nfc_probe_look(uint32_t settings[7]);      /* 0xe3fdb000 to +0x18 */
+const char *nfc_probe_lock(uint32_t *shown);    /* what the register shows */
+const char *nfc_probe_id(uint8_t raw[8]);       /* then nfc_read_page() works */
+uint32_t nfc_probe_ecc(void);                   /* 4 bits a sector, last page */
+#endif
+
 #endif /* NFC_IMX37_H */

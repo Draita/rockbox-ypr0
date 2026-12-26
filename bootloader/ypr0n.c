@@ -398,6 +398,9 @@ int main(void)
     /* This build is only for that, whatever the loader asked for */
     con_printf("USB probe instead\n");
     int rc = stage_usb();
+#elif defined(YPR0N_FLASH_PROBE)
+    con_printf("Flash probe instead\n");
+    int rc = stage_flash();
 #else
     int rc = stages[stage].run();
 #endif
