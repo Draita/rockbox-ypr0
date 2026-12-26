@@ -45,7 +45,7 @@
 #define POWER_TIME      20          /* to hold Power for the restart */
 #define PAGE_TIME       20
 #define HANG_TIME       45          /* less than the loader's watchdog, 60 */
-#define DEBOUNCE        3           /* ticks */
+#define DEBOUNCE        (HZ/20)     /* ticks, as no_press_tick() in Rockbox */
 #define MIN_BATTERY     3623        /* mV, as nativeboot */
 
 /* Our loader leaves hand-over data. MBoot has its page table there. */
@@ -76,26 +76,29 @@ static void set_marker(uint32_t step)
 
 /** Buttons **/
 
-static volatile int pressed;        /* went down since the last look */
+static volatile int pressed;        /* since the last look */
 static volatile int unfed;          /* ticks */
 
-/* Each button by itself, so that a stuck one doesn't block the others. One
- * that is held from the start counts only after it was let go. */
+/* Each button by itself, so that a stuck one doesn't block the others. A press
+ * is: up, down, up again, each for 50 ms, so it counts when it is let go. That
+ * leaves out most of what a floating pin does. */
 static void button_tick(void)
 {
-    static int state = BUTTON_MAIN;
-    static unsigned char changed[9];
+    static struct { unsigned char down, ticks, step; } keys[9];
     int now = button_read_device();
 
-    for (unsigned int i = 0; i < ARRAYLEN(changed); i++)
+    for (unsigned int i = 0; i < ARRAYLEN(keys); i++)
     {
-        if (!((now ^ state) >> i & 1))
-            changed[i] = 0;
-        else if (++changed[i] >= DEBOUNCE)
+        if (keys[i].down != (now >> i & 1))
         {
-            changed[i] = 0;
-            state ^= 1 << i;
-            pressed |= state & 1 << i;
+            keys[i].down ^= 1;
+            keys[i].ticks = 0;
+        }
+        else if (++keys[i].ticks == DEBOUNCE &&
+                 keys[i].down == (keys[i].step & 1) && ++keys[i].step == 3)
+        {
+            keys[i].step = 1;       /* it is up */
+            pressed |= 1 << i;
         }
     }
 
@@ -114,7 +117,7 @@ static void feed(void)
         wdt_feed();
 }
 
-/* The buttons that went down, 0 after `ticks` */
+/* The buttons that were pressed, 0 after `ticks` */
 static int wait_button(int ticks)
 {
     long end = current_tick + ticks;

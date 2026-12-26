@@ -88,8 +88,8 @@ void audio_ypr0n_reopen(void)
 
 /* What the kernel does once, when its sound driver starts (AS3543Init from
  * 0xc0181c30, AS3543SetPLL at 0xc0181b34), in its order: supply, then clock.
- * Only what isn't there yet: after Linux nothing. The second supply register
- * only once the first one reads back right. */
+ * Only what isn't there yet: after Linux nothing. Each supply register has to
+ * read back right before anything after it is written. */
 static void codec_power(void)
 {
     static const struct { uint8_t reg, sub, value; } want[] =
@@ -106,7 +106,7 @@ static void codec_power(void)
     {
         const int reg = want[i].reg, sub = want[i].sub, value = want[i].value;
 
-        if (reg == 0x18 && !supply)
+        if (!supply)
         {
             ramlog_printf("codec: %02x.%d not written", reg, sub);
             continue;

@@ -202,6 +202,10 @@ static void no_press_tick(void)
         {
             ramlog_printf("button %x pressed, stays on", 1 << i);
             pressed = true;
+#ifdef HAVE_GUARDED_WRITES
+            if (current_tick >= HZ * 180)
+                sdguard_hold(false);    /* held below, but it stays on */
+#endif
             return;
         }
     }
@@ -209,7 +213,14 @@ static void no_press_tick(void)
         return;
 
     if (current_tick >= HZ * 180)
+    {
+#ifdef HAVE_GUARDED_WRITES
+        /* a write which is under way gets some time, as in battery_tick() */
+        if (sdguard_hold(true) && current_tick < HZ * 185)
+            return;
+#endif
         power_off();        /* from an interrupt: restarts to LightROM */
+    }
     /* Again, because a busy database cancels it */
     if (current_tick % (HZ * 10) == 0)
     {
