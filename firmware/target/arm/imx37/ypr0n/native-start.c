@@ -60,7 +60,8 @@ static const char *check_power(void)
     return NULL;
 }
 
-/* All up for half a second: Rockbox would take them for its own */
+/* All up for half a second: Rockbox would take them for its own. After 5 s
+ * only Power still counts: another one may be stuck. */
 static bool wait_released(void)
 {
     for (int i = 0, up = 0; i < 100; i++)
@@ -71,7 +72,7 @@ static bool wait_released(void)
             return true;
         sleep(HZ / 20);
     }
-    return false;
+    return !(button_read_device() & BUTTON_POWER);
 }
 
 /* The whole file, header, size and checksum. *image_size is without the 8
@@ -157,7 +158,7 @@ static const char *prepare(uint8_t *buf, size_t *image_size,
     if (bad)
         return bad;
     if (!wait_released())
-        return "Let go of all\nbuttons first.";
+        return "Let go of Power\nfirst.";
     bad = check_power();                /* that took a while */
     if (bad)
         return bad;

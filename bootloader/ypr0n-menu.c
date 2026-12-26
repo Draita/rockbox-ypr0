@@ -253,8 +253,9 @@ static void start_rockbox(void)
 
 /** Menu **/
 
+enum { ITEM_ROCKBOX, ITEM_LIGHTROM, ITEM_OFF };
 static const char * const items[] =
-    { "LightROM", "Rockbox, no Linux", "Switch off" };
+    { "Rockbox, no Linux", "LightROM", "Switch off" };
 
 #define ITEM_Y(i)       (52 + (i) * 44)
 #define ITEM_HEIGHT     36
@@ -265,8 +266,35 @@ static void draw_item(int i, int selected)
     draw_line(ITEM_Y(i), ITEM_HEIGHT, items[i], i == selected);
 }
 
-/* Switches off when nobody chooses, as the buttons may not work: the next short
- * press then starts LightROM. A restart would need Power held. */
+/* For finding dead buttons: what the pins read now (0 = pressed, Power 1) and
+ * how they are set up. Two small lines at the bottom. */
+#define PINS_Y          284
+static void draw_pins(void)
+{
+    static const uint16_t pads[] = { 0x3a8, 0x3b0, 0x3b4, 0x3b8 };
+    char text[41];
+    int len = 0;
+
+    memset((char *)FRAME + PINS_Y * FRAME_STRIDE, 0, 32 * FRAME_STRIDE);
+    snprintf(text, sizeof (text), "U%d D%d M%d L%d R%d B%d u%d m%d P%d",
+             gpio_read(3, 9), gpio_read(3, 8), gpio_read(3, 5),
+             gpio_read(2, 28), gpio_read(3, 7), gpio_read(2, 29),
+             gpio_read(2, 30), gpio_read(2, 31), gpio_read(2, 16));
+    con_big(6, PINS_Y, 1, text);
+    for (unsigned int i = 0; i < ARRAYLEN(pads); i++)
+        len += snprintf(text + len, sizeof (text) - len, "%lx/%lx ",
+                (unsigned long)REG32(IOMUXC_BASE_ADDR + pads[i] - 0x260),
+                (unsigned long)REG32(IOMUXC_BASE_ADDR + pads[i]));
+    con_big(6, PINS_Y + 10, 1, text);
+    snprintf(text, sizeof (text), "dir %lx  %s",
+             (unsigned long)REG32(GPIO3_BASE_ADDR + 0x04),
+             from_linux ? "from LightROM" : "before Linux");
+    con_big(6, PINS_Y + 20, 1, text);
+    send(PINS_Y, 32);
+}
+
+/* Switches off when nobody chooses, as the buttons may not work: that
+ * always ends. A restart would need Power held. */
 static int menu(void)
 {
     int selected = 0, shown = -1;
@@ -276,10 +304,10 @@ static int menu(void)
     for (unsigned int i = 0; i < ARRAYLEN(items); i++)
         draw_item(i, selected);
     con_big(6, 240, 2, "Up/Down, then the");
-    con_big(6, 260, 2, "middle button");
-    con_big(6, 302, 1, from_linux ? "Started from LightROM (test)" :
-                                    "Started before Linux");
+    con_big(6, 260, 2, "middle or Power");
     send(0, LCD_HEIGHT);
+    draw_pins();
+    int pins = button_read_device();
 
     while (1)
     {
@@ -287,7 +315,7 @@ static int menu(void)
         if (left <= 0 || current_tick >= MENU_MAX * HZ)
         {
             ramlog_puts("menu: nobody chose");
-            return 2;
+            return ITEM_OFF;
         }
         if (left != shown)
         {
@@ -298,11 +326,18 @@ static int menu(void)
             shown = left;
         }
 
+        int now = button_read_device();
+        if (now != pins)
+        {
+            pins = now;
+            draw_pins();
+        }
+
         int keys = wait_button(HZ/10);
         if (!keys)
             continue;
         last = current_tick;
-        if (keys & BUTTON_SELECT)
+        if (keys & (BUTTON_SELECT | BUTTON_POWER))
             return selected;
         if (keys & (BUTTON_UP | BUTTON_DOWN))
         {
@@ -314,6 +349,29 @@ static int menu(void)
             send(ITEM_Y(selected), ITEM_HEIGHT);
         }
     }
+}
+
+/* Held since before the menu started: most of 10 looks in 100 ms */
+static bool middle_held(void)
+{
+    int held = 0;
+
+    for (int i = 0; i < 10; i++)
+    {
+        sleep(HZ/100);
+        held += !!(button_read_device() & BUTTON_SELECT);
+    }
+    return held > 5;
+}
+
+/* The guard's marker says MENU at a normal start. Anything else: the last
+ * start failed. */
+static bool normal_start(void)
+{
+    volatile uint32_t *m = MARKER;
+
+    return m[0] == MARKER_MAGIC && m[3] == ~(m[0] ^ m[1] ^ m[2]) &&
+           m[2] == STEP_MENU;
 }
 
 int main(void)
@@ -344,15 +402,20 @@ int main(void)
     screen = panel_display_on() && screen;
     ramlog_printf("menu: screen %s", screen ? "on" : "FAILED");
 
+    /* After MBoot straight to Rockbox. The menu is for the middle button, a
+     * start that failed, and when Rockbox can't be started. */
+    if (!from_linux && normal_start() && !middle_held())
+        start_rockbox();
+
     /* A few times at most: then something keeps pressing buttons */
     for (int i = 0; i < 10; i++)
     {
         int choice = menu();
 
         ramlog_printf("menu: %s", items[choice]);
-        if (choice == 0)
+        if (choice == ITEM_LIGHTROM)
             break;
-        if (choice == 2)
+        if (choice == ITEM_OFF)
             switch_off();
         start_rockbox();
     }

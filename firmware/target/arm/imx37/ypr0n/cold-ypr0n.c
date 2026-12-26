@@ -42,16 +42,19 @@ void cold_clocks(void)
         CCM_CSCMR1 = (sel & ~CSCMR1_PER_IPG) | CSCMR1_PER_24M;
 }
 
-/* The buttons as GPIO, for the menu and Rockbox. In MBoot only Power is one.
- * The pad settings are what the player had in them under Linux, while the
- * buttons worked. r0Btn.ko writes 0x1f0 to all eight; why the first four read
- * differently is not known. */
-static const struct { uint8_t port, pin; uint16_t ctl; uint32_t pad; } keys[] =
+/* The buttons as GPIO, for the menu and Rockbox. 0x1f0 is what r0Btn.ko writes
+ * to all eight: a pull-up of 22k. Four of them read back as something else
+ * under Linux. Always written: on a player the pads are GPIO already after
+ * MBoot, but without a pull-up (pad control 1), and then a button that was
+ * pressed once stays low. */
+#define KEY_PAD_CTL     (PAD_CTL_HYS_ENABLE | PAD_CTL_PKE_ENABLE | \
+                         PAD_CTL_PUE_PULL | PAD_CTL_22K_PU)
+static const struct { uint8_t port, pin; uint32_t pad; } keys[] =
 {
-    { 3,  5, 0x070, PAD_CSPI2_MOSI }, { 3,  7, 0x040, PAD_CSPI2_SS0 },
-    { 3,  8, 0x080, PAD_CSPI2_SS1  }, { 3,  9, 0x170, PAD_CSPI2_SCLK },
-    { 2, 28, 0x1f0, PAD_UART1_DTR  }, { 2, 29, 0x1f0, PAD_UART1_DSR },
-    { 2, 30, 0x1f0, PAD_UART1_RI   }, { 2, 31, 0x1f0, PAD_UART1_DCD },
+    { 3,  5, PAD_CSPI2_MOSI }, { 3,  7, PAD_CSPI2_SS0 },
+    { 3,  8, PAD_CSPI2_SS1  }, { 3,  9, PAD_CSPI2_SCLK },
+    { 2, 28, PAD_UART1_DTR  }, { 2, 29, PAD_UART1_DSR },
+    { 2, 30, PAD_UART1_RI   }, { 2, 31, PAD_UART1_DCD },
 };
 
 #define MUX(pad)        REG32(IOMUXC_BASE_ADDR + ((pad) >> 16))
@@ -66,12 +69,13 @@ void cold_board(void)
     int pads = 0;
 
     for (unsigned int i = 0; i < ARRAYLEN(keys); i++)
-        if ((MUX(keys[i].pad) & MUX_MODE) != IOMUX_ALT4)
-        {
-            gpio_dir(keys[i].port, keys[i].pin, false);
-            iomux_set(keys[i].pad, IOMUX_ALT4, keys[i].ctl);
+    {
+        if ((MUX(keys[i].pad) & MUX_MODE) != IOMUX_ALT4 ||
+            CTL(keys[i].pad) != KEY_PAD_CTL)
             pads++;
-        }
+        gpio_dir(keys[i].port, keys[i].pin, false);
+        iomux_set(keys[i].pad, IOMUX_ALT4, KEY_PAD_CTL);
+    }
 
     /* The headphone detection. MBoot drives this pin high. */
     if (GPIO1_GDIR & (1 << 5))
