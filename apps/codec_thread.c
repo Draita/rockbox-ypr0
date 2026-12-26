@@ -108,6 +108,9 @@ static struct queue_sender_list codec_queue_sender_list SHAREDBSS_ATTR;
 static long codec_stack[(DEFAULT_STACK_SIZE + CODEC_STACK_EXTRA + WORKAROUND_FS13060)/sizeof(long)] IBSS_ATTR;
 static const char codec_thread_name[] = "codec";
 
+/* Q_CODEC_SEEK which seek_codec() posted is still in the queue */
+static bool seek_posted = false;
+
 static void unload_codec(void);
 
 /* Messages are only ever sent one at a time to the codec from the audio
@@ -410,6 +413,7 @@ static long codec_get_command_callback(intptr_t *param)
             LOGFQUEUE("codec < Q_CODEC_SEEK %ld", ev.data);
             *param = ev.data;
             action = CODEC_ACTION_SEEK_TIME;
+            seek_posted = false;
             trigger_cpu_boost();
             break;
 
@@ -569,11 +573,23 @@ static void seek_codec(unsigned long time)
     }
 
     /* Post it up one level */
+    seek_posted = true;
     queue_post(&codec_queue, Q_CODEC_SEEK, time);
     codec_queue_ack(Q_CODEC_SEEK);
 
     /* Have to run it again */
     run_codec();
+
+    if (seek_posted)
+    {
+        /* The codec gave up before it looked at the queue, for example as
+           playback was stopping it for another seek. It would do so again
+           and again, and no other thread would ever run. Playback knows that
+           it ended. */
+        static const long filter_list[][2] = { { Q_CODEC_SEEK, Q_CODEC_SEEK } };
+        seek_posted = false;
+        queue_peek_ex(&codec_queue, NULL, QPEEK_REMOVE_EVENTS, filter_list);
+    }
 }
 
 /* Handle Q_CODEC_UNLOAD */

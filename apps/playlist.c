@@ -4494,7 +4494,14 @@ static int pl_save_update_control(struct playlist_info* playlist,
 
         /* Read filename from old control file */
         lseek(old_fd, playlist->indices[index] & PLAYLIST_SEEK_MASK, SEEK_SET);
+#ifdef HAVE_READONLY_STORAGE
+        /* it may be in RAM, which read_line() doesn't know */
+        ssize_t len = read(old_fd, tmpbuf, tmpsize - 1);
+        tmpbuf[MAX(len, 0)] = '\0';
+        tmpbuf[strcspn(tmpbuf, "\r\n")] = '\0';
+#else
         read_line(old_fd, tmpbuf, tmpsize);
+#endif
 
         /* Write it out to the new control file */
         int seekpos;
