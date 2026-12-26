@@ -1070,6 +1070,9 @@ struct plugin_api {
 #if defined(HAVE_LCD_ENABLE) || defined(HAVE_LCD_SLEEP)
     bool (*lcd_active)(void);
 #endif
+#ifdef HAVE_SUSPEND
+    void (*plugin_atexit)(void (*cleanup)(void));
+#endif
 };
 
 /* plugin header */
@@ -1111,6 +1114,7 @@ extern unsigned char plugin_end_addr[];
 int plugin_load(const char* plugin, const void* parameter);
 #ifdef HAVE_SUSPEND
 bool plugin_is_running(void);
+void plugin_ask_to_quit(void);
 void plugin_leave(void) NORETURN_ATTR;
 #endif
 

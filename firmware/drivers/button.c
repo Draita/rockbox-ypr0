@@ -278,7 +278,14 @@ static void button_tick(void)
 
                 if ( repeat )
                 {
-                    if (!post)
+                    /* Up to a power off the time counts, also if the queue
+                     * is never empty because someone is slow to read it */
+                    if (!post
+#ifdef HAVE_SW_POWEROFF
+                        || ((btn & POWEROFF_BUTTON) &&
+                            repeat_count <= POWEROFF_COUNT)
+#endif
+                        )
                         count--;
                     if (count == 0) {
                         post = true;

@@ -79,6 +79,9 @@ int rb_atexit(void (*fn)(void))
     if (atexit_handler)
         return -1;
     atexit_handler = fn;
+#ifdef HAVE_SUSPEND
+    rb->plugin_atexit(fn);
+#endif
     return 0;
 }
 

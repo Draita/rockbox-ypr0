@@ -177,12 +177,15 @@ static int os_time (lua_State *L) {
 /* }====================================================== */
 
 
+extern bool lua_exiting; /* rocklua.c */
+
 static int os_exit (lua_State *L) {
   lua_settop(L, 2);
   int status = luaL_optint(L, 1, EXIT_SUCCESS);
   if (status != EXIT_SUCCESS &&  lua_type (L, 2) != LUA_TSTRING)
     lua_pushfstring(L, "exit (%d)", status);
   lua_pushvalue(L, 1); /* put exit status on top of stack */
+  lua_exiting = true;
   exit(status);
   return EXIT_SUCCESS; /* never reached, surpress warning */
 }

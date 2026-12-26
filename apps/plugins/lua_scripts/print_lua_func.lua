@@ -23,7 +23,7 @@ if not ... then --if executed directly this is nil
 end
 collectgarbage("collect")
 
-local sDumpFile = "/rb-lua_functions.txt"
+local sDumpFile = (rb.SAVE_DIR or "") .. "/rb-lua_functions.txt"
 local filehandle
 
 local function a2m_m2a(addr_member)
@@ -245,6 +245,10 @@ end
     local n = 0 -- count of how many items were found
 
     filehandle = io.open(sDumpFile, "w+") --overwrite
+    if not filehandle then
+        rb.splash(rb.HZ * 2, "Error writing " .. sDumpFile)
+        return
+    end
     tWriteBuf[#tWriteBuf + 1] = "*Loaded Modules* \n"
 
     xpcall( function()

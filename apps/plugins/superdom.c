@@ -701,7 +701,7 @@ static int save_game(void)
     int fd;
     char savepath[MAX_PATH];
 
-    rb->snprintf(savepath, sizeof(savepath), "/Savegame.ssg");
+    rb->snprintf(savepath, sizeof(savepath), SAVE_DIR "/Savegame.ssg");
     if(rb->kbd_input(savepath, MAX_PATH, NULL))
     {
         DEBUGF("Keyboard input failed\n");

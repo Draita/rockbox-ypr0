@@ -19,6 +19,7 @@
  ****************************************************************************/
 
 #include "plugin.h"
+#include "lib/pluginlib_exit.h"
 #include "lib/pluginlib_actions.h"
 #include "lib/configfile.h"
 #include "lib/playback_control.h"

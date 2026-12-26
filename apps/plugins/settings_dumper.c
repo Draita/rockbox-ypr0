@@ -21,7 +21,7 @@
 
 
 
-#define FILENAME "/settings_dumper.txt"
+#define FILENAME SAVE_DIR "/settings_dumper.txt"
 static int setting_count = 0;
 
 static void write_setting(const struct settings_list *setting, int fd, unsigned int group)
@@ -149,7 +149,10 @@ enum plugin_status plugin_start(
     
     fd = rb->open(FILENAME, O_CREAT|O_TRUNC|O_WRONLY, 0666);
     if (fd < 0)
-        return PLUGIN_ERROR;
+    {
+        rb->splash(HZ*2, "Can't make " FILENAME);
+        return PLUGIN_OK;
+    }
     list = rb->get_settings_list(&setting_count);
     rb->fdprintf(fd, "# .cfg file created by rockbox %s - "
             "http://www.rockbox.org\r\n\r\n", rb->rbversion);

@@ -18,6 +18,7 @@
  *
  ****************************************************************************/
 #include "plugin.h"
+#include "lib/pluginlib_exit.h"
 #include "lib/configfile.h"
 #include "lib/display_text.h"
 #include "lib/playback_control.h"
@@ -1525,6 +1526,17 @@ static int pegbox_main(struct game_context* pb)
     return PLUGIN_OK;
 }
 
+static struct game_context pb = { .level = 1, .highlevel = 1 };
+static struct configdata config[] = {
+    {TYPE_INT, 1, NUM_LEVELS, { .int_p = &(pb.level) }, "level", NULL},
+    {TYPE_INT, 1, NUM_LEVELS, { .int_p = &(pb.highlevel) }, "highlevel", NULL},
+};
+
+static void save_at_exit(void)
+{
+    configfile_save(CONFIG_FILE_NAME,config,2,0);
+}
+
 /*****************************************************************************
 * plugin entry point.
 ******************************************************************************/
@@ -1541,16 +1553,9 @@ enum plugin_status plugin_start(const void* parameter)
 #endif
     rb->lcd_clear_display();
 
-    struct game_context pb;
-    pb.level=1;
-    pb.highlevel=1;
-    struct configdata config[] = {
-        {TYPE_INT, 1, NUM_LEVELS, { .int_p = &(pb.level) }, "level", NULL},
-        {TYPE_INT, 1, NUM_LEVELS, { .int_p = &(pb.highlevel) }, "highlevel", NULL},
-    };
     configfile_load(CONFIG_FILE_NAME,config,2,0);
+    atexit(save_at_exit);
     pegbox_main(&pb);
-    configfile_save(CONFIG_FILE_NAME,config,2,0);
     rb->lcd_setfont(FONT_UI);
 
     return PLUGIN_OK;

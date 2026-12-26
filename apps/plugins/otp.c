@@ -252,6 +252,11 @@ static bool read_accts(void)
 static void save_accts(void)
 {
     int fd = rb->open(ACCT_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if(fd < 0)
+    {
+        rb->splash(HZ * 2, "Accounts NOT saved");
+        return;
+    }
     rb->fdprintf(fd, "OTP1");
 
     rb->write(fd, &time_offs, sizeof(time_offs));

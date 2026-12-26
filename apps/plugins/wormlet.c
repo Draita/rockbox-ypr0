@@ -18,6 +18,7 @@
  *
  ****************************************************************************/
 #include "plugin.h"
+#include "lib/pluginlib_exit.h"
 #include "lib/configfile.h"
 #include "lib/helper.h"
 #include "lib/playback_control.h"
@@ -2488,6 +2489,12 @@ static bool launch_wormlet(void)
     return false;
 }
 
+static void save_at_exit(void)
+{
+    configfile_save(SETTINGS_FILENAME, config,
+                    sizeof(config)/sizeof(*config), SETTINGS_VERSION);
+}
+
 /**
  * Main entry point
  */
@@ -2510,6 +2517,8 @@ enum plugin_status plugin_start(const void* parameter)
                         sizeof(config)/sizeof(*config),
                         SETTINGS_VERSION);
     }
+
+    atexit(save_at_exit);
 
 #ifdef HAVE_LCD_COLOR
     rb->lcd_set_foreground(COLOR_FG);
@@ -2660,10 +2669,6 @@ enum plugin_status plugin_start(const void* parameter)
                 break;
         }
     }
-
-    configfile_save(SETTINGS_FILENAME, config,
-                        sizeof(config)/sizeof(*config),
-                        SETTINGS_VERSION);
 
     return PLUGIN_OK;
 }

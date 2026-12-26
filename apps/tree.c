@@ -70,6 +70,8 @@
 /* gui api */
 #include "list.h"
 #include "splash.h"
+#include "powermgmt.h"
+#include "plugin.h"
 #include "quickscreen.h"
 #include "shortcuts.h"
 #include "appevents.h"
@@ -1015,6 +1017,11 @@ static int dirbrowse(void)
                         /* leave sub-browsers after usb, doing otherwise
                            might be confusing to the user */
                         exit_func = true;
+#ifdef HAVE_SUSPEND
+                    /* a plugin has to quit before the player can sleep */
+                    else if (sys_suspend_pending() && plugin_is_running())
+                        exit_func = true;
+#endif
                     else
                         reload_dir = true;
                 }

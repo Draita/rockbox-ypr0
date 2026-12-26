@@ -583,6 +583,7 @@ static long sleep_player(void (*callback)(void *), void *parameter)
             callback(parameter);
             plugin_leave();
         }
+        plugin_ask_to_quit();
         return SYS_USB_CONNECTED;
     }
 

@@ -18,6 +18,7 @@
  *
  ****************************************************************************/
 #include "plugin.h"
+#include "lib/pluginlib_exit.h"
 #include "lib/playback_control.h"
 
 
@@ -45,6 +46,7 @@ static char copy_buffer[MAX_LINE_LEN];
 static char filename[MAX_PATH];
 static char eol[3];
 static bool newfile;
+static bool changed = false;
 static struct gui_synclist lists;
 
 #define ACTION_INSERT 0
@@ -223,6 +225,16 @@ static bool save_changes(int overwrite)
     return true;
 }
 
+/* Made to quit with unsaved changes: keep them, but not over the original */
+static void save_at_exit(void)
+{
+    if (!changed)
+        return;
+    rb->strcpy(filename, PLUGIN_APPS_DATA_DIR "/unsaved.txt");
+    newfile = false;
+    save_changes(1);
+}
+
 static void setup_lists(struct gui_synclist *lists, int sel)
 {
     rb->gui_synclist_init(lists,list_get_name_cb,0, false, 1, NULL);
@@ -379,7 +391,6 @@ enum plugin_status plugin_start(const void* parameter)
 
     bool exit = false;
     int button;
-    bool changed = false;
     int cur_sel=0;
 #ifdef HAVE_LCD_COLOR
     bool edit_colors_file = false;
@@ -441,6 +452,7 @@ enum plugin_status plugin_start(const void* parameter)
 
     cpuboost(0);
 
+    atexit(save_at_exit);
     /* now dump it in the list */
     setup_lists(&lists,0);
     rb->lcd_update();
@@ -568,9 +580,13 @@ enum plugin_status plugin_start(const void* parameter)
                         break;
                         case 4:
                             if(save_changes(1))
+                            {
+                                changed = false;
                                 exit=1;
+                            }
                         break;
                         case 5:
+                            changed = false;
                             exit=1;
                         break;
                     }

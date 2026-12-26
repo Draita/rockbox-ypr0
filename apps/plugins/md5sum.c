@@ -269,10 +269,34 @@ enum plugin_status plugin_start(const void* parameter)
     }
     else
     {
-        rb->snprintf( filename, MAX_PATH, "/everything.md5sum" );
+        rb->snprintf( filename, MAX_PATH, SAVE_DIR "/everything.md5sum" );
         /* Hash the whole filesystem */
         action = hash_dir;
         arg = "/";
+    }
+
+    out = rb->open( filename, O_WRONLY|O_CREAT|O_TRUNC , 0666);
+    if( out < 0 )
+    {
+        if( action == hash_file )
+        {   /* one sum fits on the screen */
+            char string[MD5_STRING_LENGTH+1];
+            rb->splash( 0, ID2P(LANG_WAIT) );
+            if( hash( string, arg ) )
+                rb->splash( HZ*2, "Can't read the file" );
+            else if( !quit )
+            {
+                rb->splashf( 0, "MD5: %s", string );
+                rb->button_clear_queue();
+                rb->get_action( CONTEXT_STD, TIMEOUT_BLOCK );
+            }
+        }
+        else
+            rb->splashf( HZ*3, "Can't make %s", filename );
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+        rb->cpu_boost( false );
+#endif
+        return PLUGIN_OK;
     }
 
     basename = get_basename(arg);
@@ -286,10 +310,7 @@ enum plugin_status plugin_start(const void* parameter)
     rb->lcd_update();
     count = 0;
     done = 0;
-    action( out, arg );
-
-    out = rb->open( filename, O_WRONLY|O_CREAT|O_TRUNC , 0666);
-    if( out < 0 ) return PLUGIN_ERROR;
+    action( -1, arg );
     action( out, arg );
     rb->close( out );
 #ifdef HAVE_ADJUSTABLE_CPU_FREQ

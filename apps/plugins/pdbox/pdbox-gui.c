@@ -619,7 +619,7 @@ bool pd_gui_parse_buttons(unsigned int widgets)
         return false;
 
     /* Query whether we have to quit. */
-    if(bv == PDPOD_QUIT)
+    if(bv == PDPOD_QUIT || bv == SYS_POWEROFF || bv == SYS_USB_CONNECTED)
     {
         /* No need to send the quitting message to Pure Data core,
            as setting the quit flag ends threads and jumps

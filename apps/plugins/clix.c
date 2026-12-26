@@ -17,6 +17,7 @@
  *
  ****************************************************************************/
 #include "plugin.h"
+#include "lib/pluginlib_exit.h"
 #include "lib/highscore.h"
 #include "lib/playback_control.h"
 #include "lib/display_text.h"
@@ -1030,6 +1031,11 @@ static int clix_handle_game(struct clix_game_state_t* state)
     }
 }
 
+static void save_at_exit(void)
+{
+    highscore_save(SCORE_FILE, highscores, NUM_SCORES);
+}
+
 /* this is the plugin entry point */
 enum plugin_status plugin_start(const void* parameter)
 {
@@ -1044,11 +1050,10 @@ enum plugin_status plugin_start(const void* parameter)
 #endif
 
     highscore_load(SCORE_FILE, highscores, NUM_SCORES);
+    atexit(save_at_exit);
 
     struct clix_game_state_t state;
     clix_handle_game( &state);
-
-    highscore_save(SCORE_FILE, highscores, NUM_SCORES);
 
     return PLUGIN_OK;
 }

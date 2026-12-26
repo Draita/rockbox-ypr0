@@ -591,9 +591,10 @@ static enum plugin_status tidy_clean(char *path, int *path_length) {
                     }
                 }
             } else {
-                run_stats.files_removed++;
-                run_stats.removed_size += info.size;
-                rb->remove(path);
+                if (rb->remove(path) == 0) {
+                    run_stats.files_removed++;
+                    run_stats.removed_size += info.size;
+                }
 
                 /* Restore path */
                 tidy_path_remove_entry(path, old_path_length, path_length);
@@ -608,9 +609,10 @@ static enum plugin_status tidy_clean(char *path, int *path_length) {
                 rm_all = false;
             }
 
-            rb->rmdir(path);
-            run_stats.dirs_removed++;
-            run_stats.removed_size += dinfo.size;
+            if (rb->rmdir(path) == 0) {
+                run_stats.dirs_removed++;
+                run_stats.removed_size += dinfo.size;
+            }
         }
     }
 

@@ -927,6 +927,8 @@ RB_WRAP(restart_lua)
     luaL_checktype (L, 1, LUA_TSTRING);
     lua_settop(L, 1);
     lua_pushlightuserdata(L, L); /* signal exit handler */
+    extern bool lua_exiting;
+    lua_exiting = true;
     exit(1); /* atexit in rocklua.c */
     return -1;
 }
@@ -1119,6 +1121,7 @@ LUALIB_API int luaopen_rock(lua_State *L)
         RB_STRING_CONSTANT(PLUGIN_GAMES_DATA_DIR),
         RB_STRING_CONSTANT(PLUGIN_DATA_DIR),
         RB_STRING_CONSTANT(ROCKBOX_DIR),
+        RB_STRING_CONSTANT(SAVE_DIR),
         RB_STRING_CONSTANT(VIEWERS_DATA_DIR),
         {NULL,NULL}
     };

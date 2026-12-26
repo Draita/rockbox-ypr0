@@ -52,6 +52,9 @@
 #include "language.h"
 #include "statusbar-skinned.h"
 #include "panic.h"
+#ifdef HAVE_GUARDED_WRITES
+#include "guarded_writes.h"
+#endif
 
 #if CONFIG_CHARGING
 #include "power.h"
@@ -116,6 +119,12 @@ extern struct battery_tables_t device_battery_tables; /* powermgmt.c */
 
 #define PCOC_WRAPPER(_x_)   WRAPPER(_x_)
 
+#ifdef HAVE_READONLY_STORAGE
+static void plugin_cant_write(void);
+#else
+#define plugin_cant_write()
+#endif
+
 BITARRAY_TYPE_DECLARE(plugin_check_open_close_bitmap_t, open_files_bitmap,
                       MAX_OPEN_FILES)
 
@@ -131,6 +140,8 @@ static void plugin_check_open_close__open(int fildes)
 {
     if (fildes >= 0)
         open_files_bitmap_set_bit(&open_files_bitmap, fildes);
+    else
+        plugin_cant_write();
 }
 
 static void plugin_check_open_close__close(int fildes)
@@ -180,11 +191,17 @@ static void plugin_check_open_close__exit(void)
 
     logf("Plugin '%s' leaks file handles", current_plugin);
 
-    static const char *lines[] =
-        { ID2P(LANG_PLUGIN_ERROR), "#leak-file-handles" };
-    static const struct text_message message = { lines, 2 };
-    button_clear_queue(); /* Empty the keyboard buffer */
-    gui_syncyesno_run(&message, NULL, NULL);
+#ifdef HAVE_SUSPEND
+    /* the plugin may have been stopped halfway, and nobody answers */
+    if (!sys_suspend_pending())
+#endif
+    {
+        static const char *lines[] =
+            { ID2P(LANG_PLUGIN_ERROR), "#leak-file-handles" };
+        static const struct text_message message = { lines, 2 };
+        button_clear_queue(); /* Empty the keyboard buffer */
+        gui_syncyesno_run(&message, NULL, NULL);
+    }
 
     FOR_EACH_BITARRAY_SET_BIT(&open_files_bitmap, fildes)
         WRAPPER(close)(fildes);
@@ -227,6 +244,275 @@ static void *plugin_lc_open(const char *filename, unsigned char *buf,
 }
 #define lc_open plugin_lc_open
 #endif
+
+#ifdef HAVE_SUSPEND
+/* Many plugins ignore the request to quit, or never look at it: then the
+ * player could not sleep, and a power off had to wait until it was forced. So
+ * the calls with which a plugin asks for a button notice the request, and
+ * whoever still asks for buttons a second later is made to do what
+ * exit_on_usb() does. */
+#define QUIT_GRACE HZ
+
+static struct
+{
+    unsigned int thread;    /* that runs the plugin */
+    void (*cleanup)(void);  /* its atexit() function */
+    bool detached;          /* it has a thread or timer, which would go on */
+    int events;             /* that would still be sent to it */
+    unsigned int channels;  /* of the mixer that ask it for sound */
+    bool frequency;         /* it changed this */
+    int depth;              /* in a call that may call the plugin again */
+    bool asked;
+    bool to_sleep;
+    long tick;              /* when it was asked */
+#ifdef HAVE_READONLY_STORAGE
+    bool told;              /* that it can't write */
+#endif
+} quit;
+
+#ifdef HAVE_READONLY_STORAGE
+/* Few plugins look whether a file could be made. Tell it once for them. */
+static void plugin_cant_write(void)
+{
+    if (errno != EROFS || quit.told || !plugin_is_running() ||
+        thread_self() != quit.thread)
+        return;
+
+    quit.told = true;
+#ifdef HAVE_GUARDED_WRITES
+    if (sdguard_on())
+        splash(HZ*2, "Can't save: only /.rocknative and /Playlists are writable");
+    else
+#endif
+        splash(HZ*3/2, "Can't save: the card is read only");
+    errno = EROFS;
+}
+#endif
+
+static void plugin_atexit(void (*cleanup)(void))
+{
+    quit.cleanup = cleanup;
+}
+
+static void plugin_run_cleanup(void *param)
+{
+    if (quit.cleanup)
+        quit.cleanup();
+    (void)param;
+}
+
+static void plugin_quit_asked(void)
+{
+    if (!quit.asked)
+    {
+        quit.asked = true;
+        quit.to_sleep = sys_suspend_pending();
+        quit.tick = current_tick;
+    }
+}
+
+/* Doesn't return if the plugin had its chance */
+static void plugin_quit_ignored(int grace)
+{
+    if (!quit.asked || thread_self() != quit.thread || quit.depth > 0 ||
+        TIME_BEFORE(current_tick, quit.tick + grace))
+        return;
+
+    quit.asked = false;
+    if ((quit.to_sleep && !sys_suspend_pending()) || /* it was refused */
+        ((quit.detached || quit.events > 0) && !quit.cleanup))
+        return;
+
+    if (default_event_handler_ex(SYS_POWEROFF, plugin_run_cleanup, NULL))
+        plugin_leave();
+}
+
+static int plugin_quit_timeout(int timeout)
+{
+    plugin_quit_ignored(QUIT_GRACE);
+    return quit.asked && (timeout < 0 || timeout > QUIT_GRACE) ?
+           QUIT_GRACE : timeout;
+}
+
+#define PLUGIN_GET_BUTTON(button, timeout, call) \
+    do { \
+        int tmo = plugin_quit_timeout(timeout); \
+        button = call; \
+        if (button == SYS_POWEROFF && thread_self() == quit.thread) \
+            plugin_quit_asked(); \
+        else if (button == 0 && timeout < 0 && tmo >= 0) \
+            continue; \
+        break; \
+    } while (1)
+
+static long plugin_button_get_w_tmo(int ticks)
+{
+    long button;
+    PLUGIN_GET_BUTTON(button, ticks, button_get_w_tmo(tmo));
+    return button;
+}
+
+static long plugin_button_get(bool block)
+{
+    return plugin_button_get_w_tmo(block ? TIMEOUT_BLOCK : TIMEOUT_NOBLOCK);
+}
+
+/* Some games never ask for more than this */
+static int plugin_button_status(void)
+{
+    if (sys_suspend_pending() && thread_self() == quit.thread)
+        plugin_quit_asked();
+    plugin_quit_ignored(QUIT_GRACE);
+    return button_status();
+}
+
+static int plugin_get_custom_action(int context, int timeout,
+                        const struct button_mapping* (*get_context_map)(int))
+{
+    int action;
+    PLUGIN_GET_BUTTON(action, timeout,
+                      get_custom_action(context, tmo, get_context_map));
+    return action;
+}
+
+static int plugin_get_action(int context, int timeout)
+{
+    int action;
+    PLUGIN_GET_BUTTON(action, timeout, get_action(context, tmo));
+    return action;
+}
+
+/* Not the request to quit: a menu that comes next would never hear of it */
+static void plugin_button_clear_queue(void)
+{
+    button_clear_queue();
+    if (sys_suspend_pending())
+        button_queue_post(SYS_POWEROFF, 0);
+}
+
+/* These have their own loop for the buttons. It ends when asked to, so a
+ * plugin that comes back to one of them ignores that. */
+static int plugin_do_menu(const struct menu_item_ex *menu, int *start_selected,
+                          struct viewport parent[NB_SCREENS],
+                          bool hide_theme)
+{
+    plugin_quit_ignored(0);
+    quit.depth++;
+    int rc = do_menu(menu, start_selected, parent, hide_theme);
+    quit.depth--;
+    return rc;
+}
+
+static bool plugin_simplelist_show_list(struct simplelist_info *info)
+{
+    plugin_quit_ignored(0);
+    quit.depth++;
+    bool rc = simplelist_show_list(info);
+    quit.depth--;
+    return rc;
+}
+
+static enum yesno_res plugin_yesno_run(const struct text_message *main_message,
+                                       const struct text_message *yes_message,
+                                       const struct text_message *no_message)
+{
+    plugin_quit_ignored(0);
+    return gui_syncyesno_run(main_message, yes_message, no_message);
+}
+
+static int plugin_kbd_input(char *buffer, int buflen, ucschar_t *kbd)
+{
+    plugin_quit_ignored(0);
+    return kbd_input(buffer, buflen, kbd);
+}
+
+static unsigned int plugin_create_thread(void (*function)(void), void *stack,
+                                         size_t stack_size, unsigned flags,
+                                         const char *name
+                                         IF_PRIO(, int priority)
+                                         IF_COP(, unsigned int core))
+{
+    quit.detached = true;
+    return create_thread(function, stack, stack_size, flags, name
+                         IF_PRIO(, priority) IF_COP(, core));
+}
+
+static bool plugin_timer_register(int reg_prio,
+                                  void (*unregister_callback)(void),
+                                  long cycles, void (*timer_callback)(void)
+                                  IF_COP(, int core))
+{
+    quit.detached = true;
+    return timer_register(reg_prio, unregister_callback, cycles,
+                          timer_callback IF_COP(, core));
+}
+
+static bool plugin_add_event(unsigned short id,
+                             void (*handler)(unsigned short id, void *data))
+{
+    bool rc = add_event(id, handler);
+    if (rc)
+        quit.events++;
+    return rc;
+}
+
+static void plugin_remove_event(unsigned short id,
+                                void (*handler)(unsigned short id, void *data))
+{
+    remove_event(id, handler);
+    quit.events--;
+}
+
+static void plugin_mixer_play_data(enum pcm_mixer_channel channel,
+                                   const struct mixer_play_cbs *cbs,
+                                   const void *start, size_t size)
+{
+    quit.channels |= 1u << channel;
+    mixer_channel_play_data(channel, cbs, start, size);
+}
+
+static void plugin_mixer_set_frequency(unsigned int samplerate)
+{
+    quit.frequency = true;
+    mixer_set_frequency(samplerate);
+}
+
+/* What a plugin made to quit did not put back. Harmless if it did. */
+static void plugin_restore(void)
+{
+    for (int i = 0; i < PCM_MIXER_NUM_CHANNELS; i++)
+    {
+        if (quit.channels & (1u << i))
+            mixer_channel_stop(i);
+    }
+    if (quit.frequency)
+        mixer_set_frequency(HW_SAMPR_DEFAULT);
+#ifdef HAVE_BACKLIGHT
+    /* many games switch this off, and on again in their last lines */
+    backlight_set_timeout(global_settings.backlight_timeout);
+#if CONFIG_CHARGING
+    backlight_set_timeout_plugged(global_settings.backlight_timeout_plugged);
+#endif
+#endif
+}
+
+#define add_event               plugin_add_event
+#define remove_event            plugin_remove_event
+#define mixer_channel_play_data plugin_mixer_play_data
+#define mixer_set_frequency     plugin_mixer_set_frequency
+#define button_status           plugin_button_status
+#define button_get              plugin_button_get
+#define button_get_w_tmo        plugin_button_get_w_tmo
+#define button_clear_queue      plugin_button_clear_queue
+#define get_custom_action       plugin_get_custom_action
+#define get_action              plugin_get_action
+#define do_menu                 plugin_do_menu
+#define simplelist_show_list    plugin_simplelist_show_list
+#define gui_syncyesno_run       plugin_yesno_run
+#define kbd_input               plugin_kbd_input
+#define create_thread           plugin_create_thread
+#define timer_register          plugin_timer_register
+#endif /* HAVE_SUSPEND */
 
 static const struct plugin_api rockbox_api = {
     rbversion,
@@ -947,7 +1233,29 @@ static const struct plugin_api rockbox_api = {
 #if defined(HAVE_LCD_ENABLE) || defined(HAVE_LCD_SLEEP)
     lcd_active,
 #endif
+#ifdef HAVE_SUSPEND
+    plugin_atexit,
+#endif
 };
+
+#ifdef HAVE_SUSPEND
+#undef add_event
+#undef remove_event
+#undef mixer_channel_play_data
+#undef mixer_set_frequency
+#undef button_status
+#undef button_get
+#undef button_get_w_tmo
+#undef button_clear_queue
+#undef get_custom_action
+#undef get_action
+#undef do_menu
+#undef simplelist_show_list
+#undef gui_syncyesno_run
+#undef kbd_input
+#undef create_thread
+#undef timer_register
+#endif
 
 static int plugin_buffer_handle;
 static size_t plugin_buffer_size;
@@ -987,6 +1295,12 @@ bool plugin_is_running(void)
     return plugin_running;
 }
 
+/* By a screen of ours which the plugin called */
+void plugin_ask_to_quit(void)
+{
+    plugin_quit_asked();
+}
+
 /* Back to plugin_load(), for a plugin that has cleaned up. It can't always do
  * this itself: on hosted targets _exit() in a plugin ends Rockbox, because the
  * one of the C library comes first. */
@@ -1001,9 +1315,13 @@ static int NO_INLINE plugin_run(struct plugin_header *hdr,
 {
     int rc = PLUGIN_USB_CONNECTED;
 
+    memset(&quit, 0, sizeof(quit));
+    quit.thread = thread_self();
     plugin_running = true;
     if (setjmp(plugin_exit_env) == 0)
         rc = hdr->entry_point(parameter);
+    else
+        plugin_restore();
     plugin_running = false;
     return rc;
 }
