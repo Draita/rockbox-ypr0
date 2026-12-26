@@ -107,7 +107,11 @@ static const struct block
     { SDMA_BASE_ADDR,   4, true },
 #endif
 
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+    { PLL1_BASE_ADDR,   4, true },      /* only cpufreq-imx37.c */
+#else
     { PLL1_BASE_ADDR,   4, false },
+#endif
     { PLL2_BASE_ADDR,   4, false },
     { PLL3_BASE_ADDR,   4, false },
     { CCM_BASE_ADDR,    4, true },

@@ -119,9 +119,11 @@ enum suspend_result system_suspend(const char *mode)
         marker_clear();     /* it ran, whatever ends the sleep */
         sd_ypr0n_suspend();
         battery = SLEEP_BATTERY_GOOD;
+        cpu_boost(true);    /* sleep is only known from 532 MHz and 1.05 V */
         enum imx37_wake wake = imx37_sleep(level_by_name(mode), true,
                                            SLEEP_MOST_SECONDS, check_battery,
                                            &info);
+        cpu_boost(false);
 
         /* The screen and the sound are still off, and stay it */
         if (wake == WAKE_TIME ||

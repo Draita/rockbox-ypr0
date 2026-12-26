@@ -132,6 +132,18 @@ static void fifo_fill(void)
     tx_go();
 }
 
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+bool pcm_ypr0n_can_wait(void)
+{
+    return !words_left || words_left > 4 * FIFO_SIZE;   /* 0.36 ms */
+}
+
+void pcm_ypr0n_feed(void)
+{
+    fifo_fill();
+}
+#endif
+
 /* Keep the SSI going. The interrupt is either not enabled or running us. */
 static void tx_service(void)
 {

@@ -562,6 +562,9 @@ static enum imx37_wake may_sleep(enum imx37_sleep_level level)
         return SLEEP_WATCHDOG;
     if (level == SLEEP_STOP && !ram_ready_for_stop())
         return SLEEP_RAM_SETUP;
+    /* A PLL that doesn't lock may keep the chip from waking up */
+    if (level > SLEEP_DOZE && cpu_frequency != CPU_FREQ)
+        return SLEEP_CPU_CLOCK;
     return 0;
 }
 
@@ -765,6 +768,7 @@ static bool level_failed(enum imx37_wake wake)
 {
     return wake == SLEEP_WATCHDOG || wake == SLEEP_RAM_SETUP ||
            wake == SLEEP_NO_ALARM || wake == SLEEP_NOT_READY ||
+           wake == SLEEP_CPU_CLOCK ||
            wake == WAKE_UNKNOWN;
 }
 
@@ -902,6 +906,7 @@ const char *imx37_wake_name(enum imx37_wake wake)
     case SLEEP_RAM_SETUP:       return "memory setup is different";
     case SLEEP_NO_ALARM:        return "clock alarm doesn't work";
     case SLEEP_NOT_READY:       return "chip not ready to sleep";
+    case SLEEP_CPU_CLOCK:       return "processor clock is different";
     default:                    return "no such level";
     }
 }

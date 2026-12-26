@@ -55,6 +55,7 @@ void power_off(void)
         marker_set_step(STEP_LINUX);
         system_reboot();
     }
+    set_cpu_frequency(0);
 #ifdef HAVE_GUARDED_WRITES
     sdguard_finish();
 #endif

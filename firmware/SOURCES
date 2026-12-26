@@ -1358,6 +1358,9 @@ target/arm/imx37/debug-imx37.c
 target/arm/imx37/ypr0n/crash-ypr0n.c
 target/arm/imx37/ypr0n/suspend-ypr0n.c
 target/arm/imx37/ypr0n/radio-ypr0n.c
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+target/arm/imx37/cpufreq-imx37.c
+#endif
 #endif
 #endif /* SAMSUNG_YPR0N */
 

@@ -53,6 +53,7 @@ enum imx37_wake
     SLEEP_RAM_SETUP      = -6,  /* STOP: not the memory settings of MBoot */
     SLEEP_NO_ALARM       = -7,  /* STOP: the clock's alarm doesn't work */
     SLEEP_NOT_READY      = -8,  /* interrupt controller or L2 refused */
+    SLEEP_CPU_CLOCK      = -9,  /* WAIT, STOP: the CPU isn't at 532 MHz */
 };
 
 /* Coming back proves no sleep, the clocks do */
