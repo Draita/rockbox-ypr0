@@ -22,9 +22,8 @@
 #include "button.h"
 #include "gpio-imx37.h"
 #include "imx37.h"
-#include "loader-info.h"
 
-/* Pins as in gpio-ypr.h. Linux has set up the pads. */
+/* Pins as in gpio-ypr.h. Linux or cold_board() has set up the pads. */
 static const struct { uint8_t port, pin; uint16_t button; } keys[] =
 {   /* pressed = low */
     { 3,  9, BUTTON_UP },
@@ -39,24 +38,6 @@ static const struct { uint8_t port, pin; uint16_t button; } keys[] =
 
 void button_init_device(void)
 {
-#ifdef YPR0N_MENU
-    /* What a player had in them under Linux. r0Btn.ko (init_module) writes
-     * 0x1f0 to all eight, but the first four were read back like this; why is
-     * not known. When Linux ran before, all stays as it is. */
-    static const struct { uint32_t pad; int ctl; } pads[] =
-    {
-        { PAD_CSPI2_SCLK, 0x170 }, { PAD_CSPI2_SS1, 0x080 },
-        { PAD_CSPI2_MOSI, 0x070 }, { PAD_CSPI2_SS0, 0x040 },
-        { PAD_UART1_DTR,  0x1f0 }, { PAD_UART1_DSR, 0x1f0 },
-        { PAD_UART1_RI,   0x1f0 }, { PAD_UART1_DCD, 0x1f0 },
-    };
-    if (loader_info_get())
-        return;
-    for (unsigned int i = 0; i < ARRAYLEN(pads); i++)
-        iomux_set(pads[i].pad, IOMUX_ALT4, pads[i].ctl);
-    for (unsigned int i = 0; i < ARRAYLEN(keys); i++)
-        gpio_dir(keys[i].port, keys[i].pin, false);
-#endif
 }
 
 int button_read_device(void)
