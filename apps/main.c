@@ -662,6 +662,9 @@ void sdguard_checked(void)
     if (sdguard_on_nowait())
     {
         write_trouble_file();
+#ifdef YPR0N_USB_HW
+        usb_ypr0n_save_clocks();    /* init() could not wait for the check */
+#endif
         playlist_check_done();
         if (status_save_later)
             status_save(true);

@@ -170,7 +170,10 @@ void usb_ypr0n_save_clocks(void)
     char old[1000];
     int len = 0;
 
-    ramlog_printf("usb: %s", clocks);
+    static bool logged;
+    if (!logged)
+        ramlog_printf("usb: %s", clocks);
+    logged = true;
 #ifndef YPR0N_BACKGROUND_CHECK
     if (!sdguard_on())
         return;
@@ -188,8 +191,9 @@ void usb_ypr0n_save_clocks(void)
     if (strstr(old, clocks) || len + sizeof(clocks) > sizeof(old))
         return;
 #ifdef YPR0N_BACKGROUND_CHECK
-    /* only now: reading does not wait for the check of the card */
-    if (!sdguard_on())
+    /* only now: reading does not wait for the check of the card. Nor does
+     * this: it is called again when the check is over (main.c) */
+    if (!sdguard_on_nowait())
         return;
 #endif
 
