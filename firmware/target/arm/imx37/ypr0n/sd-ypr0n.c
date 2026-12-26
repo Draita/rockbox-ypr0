@@ -1240,8 +1240,10 @@ static bool check_command(uint32_t start, int blocks, int odd)
     struct sdmmc_host_response resp;
     struct sdmmc_host_command cmd =
     {
-        .command   = SD_READ_MULTIPLE_BLOCK,
-        .argument  = start * (sd_host.is_hcs_card ? 1 : SD_BLOCK_SIZE),
+        .command   = blocks > 1 ? SD_READ_MULTIPLE_BLOCK
+                                : SD_READ_SINGLE_BLOCK,
+        /* as sdmmc_host_transfer(): is_hcs_card is also set for small cards */
+        .argument  = start * (sd_host.cardinfo.sd2plus ? 1 : SD_BLOCK_SIZE),
         .flags     = SDMMC_RESP_SHORT | SDMMC_DATA_READ,
         .nr_blocks = blocks,
         .block_len = SD_BLOCK_SIZE,
@@ -1256,9 +1258,10 @@ static bool check_command(uint32_t start, int blocks, int odd)
     memset(check_buf, 0xa5, end - check_buf);
     commit_discard_dcache_range(check_buf, end - check_buf);
     if (esdhc_submit_command(NULL, &cmd, &resp) ||
-        (resp.data[0] & SD_R1_CARD_ERROR) ||
-        esdhc_submit_command(NULL, &stop, &resp) ||
         (resp.data[0] & SD_R1_CARD_ERROR))
+        return false;
+    if (blocks > 1 && (esdhc_submit_command(NULL, &stop, &resp) ||
+                       (resp.data[0] & SD_R1_CARD_ERROR)))
         return false;
 
     for (const uint8_t *p = check_buf; p < buf; p++)
