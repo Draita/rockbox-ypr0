@@ -110,13 +110,13 @@ void usb_drive_run(const char *why)
     /* The card is started here, as Rockbox does at boot; the menu never
      * needed it before. Only when the screen opens. The card's driver
      * takes a disk cache buffer to start, so its one-time init goes first. */
-    static bool cache_up;
-    if (!cache_up)
+    static bool card_up;
+    if (!card_up)
     {
         dc_init();
-        cache_up = true;
+        storage_init();     /* once: a second init panics */
+        card_up = true;
     }
-    storage_init();
     if (!sd_present(IF_MD(0)))
     {
         show_page("USB Drive", "No card in\nthe player.\n\n"
