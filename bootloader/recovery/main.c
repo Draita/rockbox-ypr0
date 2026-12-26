@@ -1,0 +1,77 @@
+/* Recovery: which way to go at start, and main() */
+#include "recovery.h"
+
+/* Our loader leaves hand-over data. MBoot has its page table there. */
+bool from_linux;
+
+static bool middle_held(void)
+{
+    int held = 0;
+
+    for (int i = 0; i < 10; i++)
+    {
+        sleep(HZ/100);
+        held += !!(button_read_device() & BUTTON_SELECT);
+    }
+    return held > 5;
+}
+
+/* The guard's marker says MENU at a normal start. Anything else: the last
+ * start failed. */
+static bool normal_start(void)
+{
+    volatile uint32_t *m = MARKER;
+
+    return m[0] == MARKER_MAGIC && m[3] == ~(m[0] ^ m[1] ^ m[2]) &&
+           m[2] == STEP_MENU;
+}
+
+int main(void)
+{
+    system_init();
+    from_linux = loader_info_get() != NULL;
+    feed();
+    ramlog_printf("menu: started %s", from_linux ? "from Linux" : "before Linux");
+    /* For the report of a crash; system_exception_wait() sends it */
+    con_init((void *)FRAME, FRAME_STRIDE, 24);
+
+    iomux_set(PAD_AUD3_BB_FS, IOMUX_ALT4, IOMUX_KEEP);
+    gpio_mute(true);
+    button_init_device();
+
+    kernel_init();
+    i2c_init();
+    power_init();
+    enable_irq();
+    adc_init();
+    tick_add_task(button_tick);
+
+    /* The way over SPI, the same in both places. The panel's memory is filled
+     * before the display goes on. */
+    memset((void *)FRAME, 0, FRAME_BYTES);
+    backlight_hw_dark(true);    /* a panel in reset is white */
+    bool screen = panel_setup(false);
+    send(0, LCD_HEIGHT);
+    screen = panel_display_on() && screen;
+    backlight_hw_dark(false);
+    ramlog_printf("menu: screen %s", screen ? "on" : "FAILED");
+
+    /* After MBoot straight to Rockbox. The menu is for the middle button, a
+     * start that failed, and when Rockbox can't be started. */
+    if (!from_linux && normal_start() && !middle_held())
+        start_rockbox();
+
+    /* A few times at most: then something keeps pressing buttons */
+    for (int i = 0; i < 10; i++)
+    {
+        int choice = menu();
+
+        ramlog_printf("menu: %s", items[choice]);
+        if (choice == ITEM_LIGHTROM)
+            break;
+        if (choice == ITEM_OFF)
+            switch_off();
+        start_rockbox();
+    }
+    start_lightrom();
+}

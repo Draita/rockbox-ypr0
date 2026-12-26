@@ -13,7 +13,10 @@ ipod.c
 #elif defined(GIGABEAT_F)
 gigabeat.c
 #elif defined(SAMSUNG_YPR0N) && defined(YPR0N_MENU)
-ypr0n-menu.c
+recovery/main.c
+recovery/menu.c
+recovery/screen.c
+recovery/start.c
 #elif defined(SAMSUNG_YPR0N)
 ypr0n.c
 #elif defined(GIGABEAT_S)
