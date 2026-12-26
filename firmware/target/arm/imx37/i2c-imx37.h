@@ -41,7 +41,7 @@ int i2c_read_pmu(int reg, uint8_t *buf, int n);
 /* Only for pmu_write() in ascodec-ypr0n.c, which checks the value */
 int i2c_write_pmu(int reg, uint8_t value);
 
-#if CONFIG_TUNER
+#if CONFIG_TUNER || defined(YPR0N_USB_HW)
 /* Only for radio-ypr0n.c. The chip has no register addresses: reading starts
  * at its register 0x0a, writing at 0x02. */
 void i2c_radio_init(void);

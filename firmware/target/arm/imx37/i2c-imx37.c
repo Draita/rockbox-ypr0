@@ -71,7 +71,7 @@ static struct i2c_bus pmu_bus =
     .pad_ctl = 0x1ec, .scl_input = 48,
 };
 
-#if CONFIG_TUNER
+#if CONFIG_TUNER || defined(YPR0N_USB_HW)   /* the cable is on this bus too */
 /* gpio_i2c_active(0), kernel 0xc00275dc. MBoot uses the lines as GPIO too. */
 static struct i2c_bus radio_bus =
 {
@@ -304,7 +304,7 @@ int i2c_write_pmu(int reg, uint8_t value)
     return transfer(&pmu_bus, PMU_I2C_ADDR, out, sizeof (out), NULL, 0);
 }
 
-#if CONFIG_TUNER
+#if CONFIG_TUNER || defined(YPR0N_USB_HW)
 void i2c_radio_init(void)
 {
     mutex_init(&radio_bus.mtx);

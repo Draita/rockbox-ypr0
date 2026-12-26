@@ -119,7 +119,7 @@ static const struct block
     { GPC_BASE_ADDR,    4, true },
     { CSPI3_BASE_ADDR,  4, true },
     { I2C2_BASE_ADDR,   4, true },
-#if CONFIG_TUNER
+#if CONFIG_TUNER || defined(YPR0N_USB_HW) /* the cable is on I2C1 too */
     { I2C1_BASE_ADDR,   4, true },
 #endif
     { AUDMUX_BASE_ADDR, 4, true },

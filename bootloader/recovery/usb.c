@@ -16,6 +16,7 @@ void usb_drive_start(void)
     if (inited)
         return;
     inited = true;
+    i2c_radio_init();               /* the cable detector is on that bus */
     usb_init();
     usb_start_monitoring();
 }
