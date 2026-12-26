@@ -434,7 +434,7 @@ static void usb_drv_stop(void)
     REG_USBCMD &= ~USBCMD_RUN;
 }
 
-static void usb_drv_reset(void)
+static bool usb_drv_reset(void)
 {
     int oldlevel = disable_irq_save();
     REG_USBCMD &= ~USBCMD_RUN;
@@ -446,7 +446,8 @@ static void usb_drv_reset(void)
 #endif
     sleep(HZ/20);
     REG_USBCMD |= USBCMD_CTRL_RESET;
-    wait_clear(&REG_USBCMD, USBCMD_CTRL_RESET, "reset");
+    if (!wait_clear(&REG_USBCMD, USBCMD_CTRL_RESET, "reset"))
+        return false;
 
 #if CONFIG_CPU == PP5022 || CONFIG_CPU == PP5024
     /* On a CPU which identifies as a PP5022, this
@@ -471,6 +472,7 @@ static void usb_drv_reset(void)
     outl(inl(0x70000028) & ~0x800, 0x70000028);
     while ((inl(0x70000028) & 0x80) == 0);
 #endif
+    return true;
 }
 
 static void td_set_buf_ptr(struct transfer_descriptor* td, const void* ptr){
@@ -549,7 +551,8 @@ static void init_endpoint(int ep, int type, int mps) {
 void usb_drv_init(void)
 {
     /* USB core decides */
-    usb_drv_reset();
+    if (!usb_drv_reset())
+        return;
 
 #ifdef YPR0N_USB_HW
     /* dr_controller_setup() in Samsung's arcotg_udc.ko, in its order. A SETUP
@@ -1168,6 +1171,11 @@ static void setup_received(void)
     /* copy setup data from packet */
     static unsigned int tmp[2];
 #ifdef YPR0N_USB_HW
+    /* While the packet isn't acknowledged the core refuses all else on EP0. So
+     * drop what is left of the last transfer now: afterwards the PC could be
+     * quick enough to get it as the answer to this one. */
+    usb_drv_reset_endpoint(EP_CONTROL, false);
+    usb_drv_reset_endpoint(EP_CONTROL, true);
     /* Setup lockout is off (USBMODE). The core clears the tripwire when a new
      * packet arrives while this one is read: then read again. As fsl_udc_irq()
      * in Samsung's arcotg_udc.ko, which has no limit. */
