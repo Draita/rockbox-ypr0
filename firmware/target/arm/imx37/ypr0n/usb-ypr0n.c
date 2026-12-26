@@ -437,18 +437,6 @@ static void announce(bool on)
     usb_status_event(on ? USB_INSERTED : USB_EXTRACTED);
 }
 
-#ifdef USB_STORAGE_FLASH_LUN
-/* Before the PC is told of anything, so that this can't hold up the card: it
- * may take seconds. What goes wrong is in the RAM log, and the PC then sees the
- * card alone. */
-static void open_flash(void)
-{
-    int prio = thread_set_priority(thread_self(), PRIORITY_BACKGROUND);
-    flash_ypr0n_open();
-    thread_set_priority(thread_self(), prio);
-}
-#endif
-
 /* A PC, a charger, or not known: then it is tried for 10 s if a PC is there.
  * Nobody else is told of a charger, so nothing changes. */
 static void cable_thread(void)
@@ -486,7 +474,10 @@ static void cable_thread(void)
             if (state == USB)
             {
 #ifdef USB_STORAGE_FLASH_LUN
-                open_flash();
+                /* Before the PC is told of anything: it asks only once how
+                 * many drives there are. ftl_open() has a limit of 5 s, then
+                 * the PC gets the card alone. The reason is in the RAM log. */
+                flash_ypr0n_open();
 #endif
                 announce(true);
             }

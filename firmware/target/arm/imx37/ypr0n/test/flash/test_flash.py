@@ -111,9 +111,10 @@ def clean(seed, idname, chips, times):
             p.restart()
         o, why = opened(p.nand)
         check(not why, why)
+        ticks = o.c.r32(o.sym["current_tick"])
         out.append(compare(p, o))
         finish(o)
-    return "%d + %d sectors the same" % tuple(out)
+    return "%d + %d sectors the same, open in %d0 ms" % (*out, ticks)
 
 
 def unclean(seed, idname, chips, cuts):
@@ -362,15 +363,82 @@ def controller():
     # MBoot's last read was one without error correction
     o = Ours(n.clone(), config2=0x006D1102)
     check(o.open() is None, "ECC was off")
-    check(o.c.r32(0xE3FDB014) == 0x006D110A, "ECC stayed off")
-    check(o.ip_writes[0xE3FDB014] == {0x006D110A}, "wrote something else")
+    check(o.c.r32(0x7FFF2014) == 0x006D110A, "ECC stayed off")
+    check(o.ip_writes[0x7FFF2014] == {0x006D110A}, "wrote something else")
     compare(p, o, 5)
     # The protection goes off while it is in use: no more reads
     o.c.readback = lambda v: v & ~7 | 4
     before = dict(o.nand.counts)
     check(o.read(0, 8) is None, "read while unlocked")
     check(o.nand.counts == before, "command while unlocked")
+
+    # A "done" that is left over is not an answer
+    o = Ours(n.clone())
+    o.c.w32(0x7FFF2018, 0x80000000)
+    o.dead = True
+    refuses("old done bit", o)
+    # After one time-out nothing at all until it is opened again
+    for how in ("dead", "pin"):
+        o = Ours(n.clone())
+        check(o.open() is None, "good chip")
+        stuck = [(o.poke, "shim_ready")] if how == "pin" else []
+        o.dead = how == "dead"
+        for poke, name in stuck:
+            poke(name, 0)
+        check(o.read(0, 8) is None, "read from a stuck chip")
+        o.dead = False
+        for poke, name in stuck:
+            poke(name, 1)
+        before, regs = dict(o.nand.counts), len(o.c.wrprot_log)
+        check(o.read(0, 8) is None and o.read(800, 1) is None,
+              "went on after a time-out")
+        check((before, regs) == (o.nand.counts, len(o.c.wrprot_log)),
+              "touched the controller after a time-out")
+        o.call("flash_ypr0n_close")
+        check(o.open() is None, "opens again")
+        compare(p, o, 5)
+        finish(o)
+    # A chip that is too slow must not keep the card's drive waiting
+    o = Ours(n.clone())
+    o.poke("shim_page_us", 20000)
+    why = o.open()
+    check(why == "too slow", why)
+    check(o.c.r32(o.sym["current_tick"]) < 520, "waited too long")
     return "; ".join(seen)
+
+
+def blank():
+    """Pages without data where there was some"""
+    p = Player(5)
+    p.work(60)
+    p.s.sync()
+    where = {}
+    for k, (m, _) in p.nand.pages.items():
+        for i in range(0, 4096, 512):
+            where.setdefault(m[i:i + 512], []).append(k)
+    o, why = opened(p.nand)
+    check(not why, why)
+    logs = blocks = 0
+    done = set()
+    for x, d in p.truth.items():
+        if len(where[d]) != 1 or where[d][0] in done or len(done) > 60:
+            continue
+        k = where[d][0]
+        done.add(k)
+        keep = o.nand.pages.pop(k)
+        got = o.read(x, 1)
+        o.nand.pages[k] = keep
+        n = p.nand.clone()
+        del n.pages[k]
+        if got is None:
+            logs += 1               # seen when it was opened, gone now
+        else:
+            theirs = Samsung(n).start().read(x, 1)
+            check(got == theirs == b"\xff" * 512, "a blank page at %d" % x)
+            blocks += 1
+    finish(o)
+    check(logs and blocks, "%d and %d" % (logs, blocks))
+    return "%d in a log: error; %d in a block: ff, as Samsung's" % (logs, blocks)
 
 
 def drive():
@@ -414,6 +482,7 @@ PARTS = {
     "wrong-tables-4GB": (tables_wrong, 15, "D755", 1, 60),
     "empty": (empty,),
     "controller": (controller,),
+    "blank": (blank,),
     "drive": (drive,),
 }
 

@@ -139,7 +139,8 @@
 #define ESDCTL_BASE_ADDR    0xe3fd9000 /* mapped read only */
 #ifdef YPR0N_FLASH_READ
 #define NFC_AXI_BASE_ADDR   0x7fff0000 /* page buffer and commands */
-#define NFC_IP_BASE_ADDR    0xe3fdb000 /* settings */
+#define NFC_IP_BASE_ADDR    0xe3fdb000 /* settings, */
+#define NFC_IP_MAP_ADDR     0x7fff2000 /* only there: see mmu_flash_open() */
 #endif
 
 /** Interrupts (TZIC) **/

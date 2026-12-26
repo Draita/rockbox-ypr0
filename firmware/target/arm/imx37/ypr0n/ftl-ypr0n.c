@@ -136,6 +136,31 @@ static uint32_t span;           /* pages in a virtual block: all banks */
 static uint32_t first_vb;       /* below are the tables and Samsung's images */
 static uint32_t user_blocks;
 
+/* For ftl_open(), which must not keep others from working */
+#define OPEN_TIME   (5*HZ)
+static bool opening;
+static long open_until, last_pause;
+
+/* Every page comes from here */
+static unsigned int get_page(int bank, uint32_t pg, void *data,
+                             struct nfc_spare *spare)
+{
+    if (opening)
+    {
+        if (TIME_AFTER(current_tick, open_until))
+            return NFC_FAILED;
+        /* others get a fifth of the time, however important this thread is */
+        if (TIME_AFTER(current_tick, last_pause + 3))
+        {
+            sleep(1);
+            last_pause = current_tick;
+        }
+    }
+    else
+        yield();
+    return nfc_read_page(bank, pg, data, spare);
+}
+
 /** Virtual to real **/
 
 /* A virtual block is the same block on every bank, and its pages take turns */
@@ -147,7 +172,6 @@ static unsigned int read_virtual(uint32_t vb, uint32_t pg, void *data,
 
     if (vb >= BLOCKS || pg >= span)
         return NFC_FAILED;
-    yield();    /* opening takes thousands of pages */
 
     if (!(bank_state[bank].good[vb / 64] >> (7 - vb / 8 % 8) & 1))
         for (int i = 0; i < bank_state[bank].spares_used; i++)
@@ -157,7 +181,7 @@ static unsigned int read_virtual(uint32_t vb, uint32_t pg, void *data,
                 break;
             }
 
-    return nfc_read_page(bank, block * NFC_BLOCK_PAGES + pg / banks, data,
+    return get_page(bank, block * NFC_BLOCK_PAGES + pg / banks, data,
                          spare);
 }
 
@@ -194,7 +218,7 @@ static const char *open_bank(int bank, uint32_t *newest_change)
     uint32_t best_age = 0;
     int best = -1;
 
-    if (nfc_read_page(bank, NFC_BLOCK_PAGES - 2, &page, NULL))
+    if (get_page(bank, NFC_BLOCK_PAGES - 2, &page, NULL))
         return "list of tables: unreadable";
     memcpy(bad_copy, &page, sizeof (bad_copy));
 
@@ -202,7 +226,7 @@ static const char *open_bank(int bank, uint32_t *newest_change)
     {
         if (bad_copy[i] == 1)
             continue;
-        unsigned int r = nfc_read_page(bank, (i + 1) * NFC_BLOCK_PAGES, NULL,
+        unsigned int r = get_page(bank, (i + 1) * NFC_BLOCK_PAGES, NULL,
                                        &spare);
         if (r == NFC_BLANK)
             continue;
@@ -221,7 +245,7 @@ static const char *open_bank(int bank, uint32_t *newest_change)
     if (best < 0)
         return "bank table: none";
 
-    if (nfc_read_page(bank, (best + 1) * NFC_BLOCK_PAGES, &page, NULL))
+    if (get_page(bank, (best + 1) * NFC_BLOCK_PAGES, &page, NULL))
         return "bank table: unreadable";
     if (page.bank.age != best_age)
         return "bank table: ages differ";
@@ -436,7 +460,7 @@ static const char *load_log(int nr)
     return complete ? NULL : "log: not closed properly";
 }
 
-const char *ftl_open(void)
+static const char *open_all(void)
 {
     const char *why;
     uint32_t change = 0;
@@ -454,7 +478,7 @@ const char *ftl_open(void)
     span = NFC_BLOCK_PAGES * banks;
     first_vb = BLOCKS - MAP_BLOCKS - users - 20 + 4 + 1;
 
-    if (nfc_read_page(0, NFC_BLOCK_PAGES - 1, &page, NULL))
+    if (get_page(0, NFC_BLOCK_PAGES - 1, &page, NULL))
         return "signature: unreadable";
     if (page.word[0] != SIGNATURE)
         return "signature: not W122";
@@ -478,6 +502,16 @@ refuse:
     return why;
 }
 
+const char *ftl_open(void)
+{
+    opening = true;
+    last_pause = current_tick;
+    open_until = current_tick + OPEN_TIME;
+    const char *why = open_all();
+    opening = false;
+    return why && TIME_AFTER(current_tick, open_until) ? "too slow" : why;
+}
+
 uint32_t ftl_sectors(void)
 {
     return user_blocks * span * PAGE_SECTORS;
@@ -487,7 +521,7 @@ uint32_t ftl_sectors(void)
 
 /* `count` sectors from one page */
 static bool read_part(uint32_t vb, uint32_t pg, uint32_t lpage, uint32_t first,
-                      uint32_t count, void *buf)
+                      uint32_t count, void *buf, bool log)
 {
     struct nfc_spare spare;
     bool whole = count == PAGE_SECTORS;
@@ -495,6 +529,10 @@ static bool read_part(uint32_t vb, uint32_t pg, uint32_t lpage, uint32_t first,
     unsigned int r = read_virtual(vb, pg, whole ? buf : &page, &spare);
 
     if ((r & NFC_FAILED) || (r & wanted))
+        return false;
+    /* A block can have pages that nobody wrote yet: Samsung's code gives them
+     * as they are too, all ff. In a log this one was seen with data. */
+    if (r == NFC_BLANK && log)
         return false;
     /* The page says itself which one it is */
     if (r != NFC_BLANK && !(r & 2) && spare.word[0] != lpage)
@@ -519,6 +557,7 @@ int ftl_read(uint32_t sector, uint32_t count, void *buf)
         uint32_t first = sector % PAGE_SECTORS;
         uint32_t n = MIN(count, PAGE_SECTORS - first);
         uint32_t vb = map[lb], pg = lpage;
+        bool log = false;
 
         for (int i = 0; i < LOGS; i++)
             if (logs[i].vb != NONE && logs[i].lb == lb &&
@@ -526,9 +565,10 @@ int ftl_read(uint32_t sector, uint32_t count, void *buf)
             {
                 vb = logs[i].vb;
                 pg = logs[i].page_of[lpage];
+                log = true;
             }
 
-        if (!read_part(vb, pg, lpage, first, n, out))
+        if (!read_part(vb, pg, lpage, first, n, out, log))
         {
             memset(out, 0, n * 512);
             result = -1;

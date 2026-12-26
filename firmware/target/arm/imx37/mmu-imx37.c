@@ -82,10 +82,6 @@ static const struct section
     { IPU_REG_BASE_ADDR + 0x1000000,
       IPU_REG_BASE_ADDR + 0x1000000,        1, S_DEVICE | S_RW },
 #endif
-#ifdef YPR0N_FLASH_READ
-    { NFC_AXI_BASE_ADDR / MB * MB, NFC_AXI_BASE_ADDR / MB * MB,
-                                            1, S_DEVICE | S_RW },
-#endif
     { L2CC_BASE_ADDR,   L2CC_BASE_ADDR,     1, S_DEVICE | S_RW },
     { PLATFORM_BASE_ADDR, PLATFORM_BASE_ADDR, 1, S_DEVICE | S_RW },
     { TZIC_BASE_ADDR,   TZIC_BASE_ADDR,     1, S_DEVICE | S_RW },
@@ -130,12 +126,9 @@ static const struct block
 #ifndef YPR0N_MENU /* only for sleep */
     { ESDCTL_BASE_ADDR, 1, false },
 #endif
-#ifdef YPR0N_FLASH_READ
-    { NFC_IP_BASE_ADDR, 1, true },
-#endif
 };
 
-static const uint32_t small_mbs[MMU_DEVICE_TABLES] =
+static const uint32_t small_mbs[] =
 {
     AIPS1_BASE_ADDR, AIPS2_BASE_ADDR
 };
@@ -158,7 +151,7 @@ void mmu_fill_tables(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa)
             ttb[sections[i].va / MB + n] =
                 (sections[i].pa + n * MB) | sections[i].flags | SECTION;
 
-    for (int t = 0; t < MMU_DEVICE_TABLES; t++)
+    for (unsigned int t = 0; t < ARRAYLEN(small_mbs); t++)
     {
         ttb[small_mbs[t] / MB] = (l2_pa + t * 1024) | TABLE;
 
@@ -177,6 +170,18 @@ void mmu_fill_tables(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa)
             l2[t * 256 + FLASH_SETTINGS % MB / 0x1000] = 0;
     }
     ttb[FLASH_BUFFER / MB] = 0;
+
+#ifdef YPR0N_FLASH_READ
+    /* Here instead, in a domain of its own that is off: mmu_flash_open() */
+    const int f = MMU_DEVICE_TABLES - 1;
+    const uint32_t page = NFC_AXI_BASE_ADDR % MB / 0x1000;
+    ttb[NFC_AXI_BASE_ADDR / MB] = (l2_pa + f * 1024) | 1 << 5 | TABLE;
+    for (int p = 0; p < 2; p++)
+        l2[f * 256 + page + p] = (NFC_AXI_BASE_ADDR + p * 0x1000) | P_SMALL |
+            P_DEVICE | P_RW;
+    l2[f * 256 + NFC_IP_MAP_ADDR % MB / 0x1000] = NFC_IP_BASE_ADDR | P_SMALL |
+        P_DEVICE | P_RW;
+#endif
 }
 
 void mmu_protect(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa,

@@ -50,6 +50,7 @@
 #include "system.h"
 #include "ccm-imx37.h"
 #include "gpio-imx37.h"
+#include "mmu-imx37.h"
 #include "nfc-imx37.h"
 
 #define NFC_BUF         ((volatile uint32_t *)(uintptr_t)NFC_AXI_BASE_ADDR)
@@ -60,9 +61,9 @@
 #define NFC_CONFIG1     REG32(NFC_AXI_BASE_ADDR + 0x1e04)
 #define NFC_ECC_STATUS  REG32(NFC_AXI_BASE_ADDR + 0x1e08)
 #define NFC_LAUNCH      REG32(NFC_AXI_BASE_ADDR + 0x1e0c)
-#define NFC_WRPROT      REG32(NFC_IP_BASE_ADDR + 0x00)
-#define NFC_CONFIG2     REG32(NFC_IP_BASE_ADDR + 0x14)
-#define NFC_IPC         REG32(NFC_IP_BASE_ADDR + 0x18)
+#define NFC_WRPROT      REG32(NFC_IP_MAP_ADDR + 0x00)
+#define NFC_CONFIG2     REG32(NFC_IP_MAP_ADDR + 0x14)
+#define NFC_IPC         REG32(NFC_IP_MAP_ADDR + 0x18)
 
 #define WRPROT_LOCK     2u
 #define WRPROT_COMMAND  7u
@@ -97,9 +98,17 @@ static const struct { uint8_t id[2], banks; } types[] =
 };
 
 static int banks_per_chip, bank_count;
+/* Something didn't answer. What it does later is unknown, so nothing more is
+ * asked until the next nfc_open(). */
+static bool failed = true;
 
 static bool run(uint32_t what)
 {
+    if (failed)
+        return false;
+    /* One that is left over would look like the answer */
+    if (NFC_IPC & IPC_DONE)
+        NFC_IPC &= ~IPC_DONE;
     NFC_LAUNCH = what;
     for (int i = 0; i < 2000; i++)
     {
@@ -110,6 +119,7 @@ static bool run(uint32_t what)
         }
         udelay(1);
     }
+    failed = true;
     return false;
 }
 
@@ -122,12 +132,17 @@ static bool address(uint8_t byte)
 /* Locks the chip, and selects it. False if it doesn't show as locked. */
 static bool select_chip(int chip)
 {
+    if (failed)
+        return false;
     NFC_WRPROT = (NFC_WRPROT & WRPROT_BUFFER) | WRPROT_CHIP(chip) | WRPROT_LOCK;
 
     uint32_t now = NFC_WRPROT;
     if ((now & WRPROT_COMMAND) != WRPROT_LOCK ||
         (now & WRPROT_CHIP(7)) != WRPROT_CHIP(chip))
+    {
+        failed = true;
         return false;
+    }
 
     NFC_CONFIG1 = (uint32_t)chip << 8;
     return true;
@@ -140,7 +155,10 @@ static bool command(uint8_t cmd)
         cmd != READ_ID)
         return false;
     if ((NFC_WRPROT & WRPROT_COMMAND) != WRPROT_LOCK)
+    {
+        failed = true;
         return false;
+    }
     NFC_CMD = cmd;
     return run(RUN_COMMAND);
 }
@@ -155,6 +173,7 @@ static bool wait_ready(int chip)
             return true;
         udelay(1);
     }
+    failed = true;
     return false;
 }
 
@@ -178,14 +197,11 @@ static bool is_ready(int chip)
            (NFC_BUF[0] & STATUS_READY);
 }
 
-const char *nfc_open(int *banks)
+static const char *open_chips(int *banks)
 {
     uint8_t id[3], first[3] = { 0 };
     int chips = 0;
 
-    bank_count = 0;
-    if (!ccm_gate_is_on(CG_EMI_SLOW))
-        return "its clock is off";
     if ((NFC_CONFIG2 | CONFIG2_ECC) != CONFIG2_MBOOT)
         return "not set up as by MBoot";
 
@@ -230,6 +246,21 @@ const char *nfc_open(int *banks)
     return "unknown chip";
 }
 
+const char *nfc_open(int *banks)
+{
+    bank_count = 0;
+    failed = false;
+    if (!ccm_gate_is_on(CG_EMI_SLOW))
+        return "its clock is off";
+
+    mmu_flash_open(true);
+    const char *why = open_chips(banks);
+    mmu_flash_open(false);
+    if (why)
+        failed = true;
+    return why;
+}
+
 static bool load_page(int chip, uint32_t page)
 {
     return select_chip(chip) && command(READ_START) &&
@@ -258,8 +289,8 @@ static bool is_blank(void)
     return true;
 }
 
-unsigned int nfc_read_page(int bank, uint32_t page, void *data,
-                           struct nfc_spare *spare)
+static unsigned int read_page(int bank, uint32_t page, void *data,
+                              struct nfc_spare *spare)
 {
     if (bank < 0 || bank >= bank_count ||
         page >= NFC_BANK_BLOCKS * NFC_BLOCK_PAGES)
@@ -286,6 +317,17 @@ unsigned int nfc_read_page(int bank, uint32_t page, void *data,
             spare->word[i] = NFC_SPARE[(i + 1) * SPARE_STEP];
 
     return result ? result : is_blank() ? NFC_BLANK : 0;
+}
+
+unsigned int nfc_read_page(int bank, uint32_t page, void *data,
+                           struct nfc_spare *spare)
+{
+    if (failed)
+        return NFC_FAILED;
+    mmu_flash_open(true);
+    unsigned int result = read_page(bank, page, data, spare);
+    mmu_flash_open(false);
+    return result;
 }
 
 #endif /* YPR0N_FLASH_READ */

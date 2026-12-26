@@ -8,7 +8,7 @@ from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, \
 from nandmodel import Controller
 
 RAM, DATA, STACK, STOP = 0x40000000, 0x41000000, 0x42000000, 0x42000100
-AXI, IP = 0x7FFF0000, 0xE3FDB000
+AXI, IP = 0x7FFF0000, 0x7FFF2000
 READ_COMMANDS = {"00", "30", "70", "90", "page reads"}
 
 
@@ -19,7 +19,7 @@ class Ours:
         u = self.u = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         u.ctl_set_cpu_model(UC_CPU_ARM_1176)
         for a, n in ((RAM, 0x1000000), (DATA, 0x800000),
-                     (STACK - 0x10000, 0x11000), (AXI, 0x2000), (IP, 0x1000)):
+                     (STACK - 0x10000, 0x11000), (AXI, 0x3000)):
             u.mem_map(a, n)
         with open(os.environ["OURS_ELF"], "rb") as fh:
             f = ELFFile(fh)
@@ -42,6 +42,7 @@ class Ours:
     def on_write(self, u, access, a, size, v, _):
         v &= 0xFFFFFFFF
         try:
+            assert self.c.r32(self.sym["shim_open"]) == 1, "while closed"
             if AXI <= a < AXI + 0x1E00:
                 if (a, v) != (AXI, 0):
                     raise AssertionError("write into the page buffer")

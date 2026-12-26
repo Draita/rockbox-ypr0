@@ -36,12 +36,24 @@ taken from it. Rockbox's driver for the iPod nano 2G is for an older relative wi
 MBoot opens the flash at each start, before anything else runs, and repairs what a loss of power left. Linux gets the
 result from MBoot in memory. Our driver works it out again from the flash.
 
+## The controller is closed
+MBoot leaves its write protection off. So its three pages (0x7fff0000, 0x7fff1000, 0xe3fdb000) are not mapped at all, or
+with `-DYPR0N_FLASH_READ` in a domain of their own (1) that is off: any access stops the program. Only `nfc-imx37.c`
+switches it on, around one page or the opening, without letting another thread run. Then 0xe3fdb000 is seen at 0x7fff2000.
+Nothing else is in these pages: the memory controller has 0xe3fd8000 and 0xe3fd9000. `ypr0n/test/flash-closed.py` checks
+the page tables of a running image. Not covered: the moments with the MMU off, in `crt0.S`, stage 0 and the jump out of
+the start menu.
+
 ## When it refuses
 There are no checksums. So ftl_open() wants all of this to be true, and else gives up with a reason in the RAM log:
 - known chip, controller as MBoot sets it, all chips locked
 - every table readable, ages in the page and in its spare bytes the same, no age twice
 - every virtual block has exactly one job: a map, idle, free, a log or a logical block. None twice, none missing.
 - after the last page of each map there is nothing, and each log ends with a finished write
+
+A page that nobody wrote yet is given as it is, all `ff`, as Samsung's code does. If a page of a log is empty that had data
+when the flash was opened, that is a read error. After one time-out of the controller nothing more is asked, everything
+is a read error, until the flash is opened again.
 
 Pages of a log and of data must also carry their own number. A sector beyond repair is a read error, only for that
 sector. Samsung's code can give an older version of it instead.
@@ -75,8 +87,9 @@ Rockbox itself doesn't use it. `usb-ypr0n.c` opens the flash when a cable is in,
 closes it when USB is off again. If it is refused, `usb_storage.c` reports the card alone. Ejecting it leaves the
 card's drive as it is. NEO-GHOST (stl2) and stl1 can't be reached.
 
-Opening reads about 1700 pages of a 2 GB chip: 0.4 s in the emulator, 0.7 s with 4 GB, if a page takes the 0.2 ms
-assumed there. Nothing is cached. This too was only tried in the emulator, with a simulated PC.
+The card's drive waits for that, 5 s at most: then the flash is "too slow" and the PC gets the card alone. With the 0.2 ms
+a page that the model assumes it takes 0.4 s with 2 GB (1700 pages), 0.8 s with 4, 1.6 s with 8 and 3.1 s with 16 GB.
+Nothing is cached. This too was only tried in the emulator, with a simulated PC.
 
 ## Not known, only the player can tell
 - If the lock register reads back as written. If not, the driver refuses, without having sent a command.

@@ -1,4 +1,5 @@
 /* ours.py looks at and sets these */
+#include "config.h"
 #include "system.h"
 #include "kernel.h"
 #include "ramlog.h"
@@ -9,6 +10,21 @@
 
 volatile uint32_t shim_ready = 1, shim_clock = 1, shim_waited;
 const char *volatile shim_why;
+
+/* A page counts as 0.2 ms, unless ours.py says otherwise */
+volatile uint32_t shim_page_us = 200, shim_open;
+volatile long current_tick;
+static uint32_t us;
+void sleep(int ticks) { current_tick += ticks; }
+void mmu_flash_open(bool on)
+{
+    if (shim_open == on)
+        __builtin_trap();
+    shim_open = on;
+    us += on ? shim_page_us : 0;
+    current_tick += us / 10000;
+    us %= 10000;
+}
 
 int raise(int sig) { (void)sig; __builtin_trap(); }    /* for libgcc */
 void udelay(unsigned long usecs) { shim_waited += usecs; }

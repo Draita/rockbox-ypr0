@@ -48,6 +48,7 @@ struct nfc_spare
 
 /* NULL and the number of banks, or why the flash can't be read */
 const char *nfc_open(int *banks);
+/* After one NFC_FAILED every page is NFC_FAILED, until nfc_open() again */
 /* Either of data (word aligned) and spare may be NULL */
 unsigned int nfc_read_page(int bank, uint32_t page, void *data,
                            struct nfc_spare *spare);
