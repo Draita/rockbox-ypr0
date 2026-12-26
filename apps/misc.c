@@ -55,6 +55,9 @@
 #include "power.h"
 #include "powermgmt.h"
 #include "suspend.h"
+#ifdef YPR0N_BACKGROUND_CHECK
+#include "guarded_writes.h"
+#endif
 #ifdef HAVE_SUSPEND
 #include "plugin.h"
 #endif
@@ -939,6 +942,11 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
             splashf(HZ*4, "Nothing is saved any more: %s",
                     (const char *)button_get_data());
             return SYS_WRITES_OFF;
+#ifdef YPR0N_BACKGROUND_CHECK
+        case SYS_WRITES_CHECKED:
+            sdguard_checked();
+            return SYS_WRITES_CHECKED;
+#endif
 #endif
 #ifdef IPOD_ACCESSORY_PROTOCOL
         case SYS_IAP_LOAD_PLAYLIST:

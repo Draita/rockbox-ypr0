@@ -5435,8 +5435,15 @@ static void tagcache_thread(void)
 #ifdef HAVE_GUARDED_WRITES
     /* An interrupted commit can't be finished, that would add everything to
      * files which have a part of it already */
+#ifdef YPR0N_BACKGROUND_CHECK
+    /* Looking comes first: only a database which needs mending has to wait
+     * for the check of the card, and the start waits for this thread */
+    bool broken = db_file_exists(TAGCACHE_FILE_MASTER) &&
+                  !check_all_headers() && tagcache_can_build();
+#else
     bool broken = tagcache_can_build() && db_file_exists(TAGCACHE_FILE_MASTER) &&
                   !check_all_headers();
+#endif
     bool rebuild = false;
     if ((broken || db_file_exists(TAGCACHE_FILE_TEMP)) &&
         count_tries() >= MAX_TRIES)
@@ -5454,7 +5461,11 @@ static void tagcache_thread(void)
 #endif
     /* If the previous cache build/update was interrupted, commit
      * the changes first in foreground. */
+#ifdef YPR0N_BACKGROUND_CHECK
+    if (db_file_exists(TAGCACHE_FILE_TEMP) && tagcache_can_build())
+#else
     if (tagcache_can_build() && db_file_exists(TAGCACHE_FILE_TEMP))
+#endif
     {
 #if !(defined(__APPLE__) && (CONFIG_PLATFORM & PLATFORM_SDL))
         static const char *lines[] = {ID2P(LANG_TAGCACHE_BUSY),
@@ -5655,6 +5666,12 @@ void tagcache_shutdown(void)
 
 void tagcache_remove_statefile(void)
 {
+#ifdef YPR0N_BACKGROUND_CHECK
+    /* At the start: nothing to remove is the usual case, and a change would
+     * wait for the check of the card */
+    if (!db_file_exists(TAGCACHE_STATEFILE))
+        return;
+#endif
     remove_db_file(TAGCACHE_STATEFILE);
 }
 

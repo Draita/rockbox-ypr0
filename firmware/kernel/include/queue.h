@@ -80,6 +80,10 @@
 
 #ifdef HAVE_GUARDED_WRITES
 #define SYS_WRITES_OFF            MAKE_SYS_EVENT(SYS_EVENT_CLS_FILESYS, 2)
+#ifdef YPR0N_BACKGROUND_CHECK
+/* The check of the card in the background is over, yes or no */
+#define SYS_WRITES_CHECKED        MAKE_SYS_EVENT(SYS_EVENT_CLS_FILESYS, 3)
+#endif
 #endif
 
 #define IS_SYSEVENT(ev)           ((ev & SYS_EVENT) == SYS_EVENT)

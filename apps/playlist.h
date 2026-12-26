@@ -116,6 +116,9 @@ struct playlist_insert_context {
 
 /* Exported functions only for current playlist. */
 void playlist_init(void) INIT_ATTR;
+#ifdef YPR0N_BACKGROUND_CHECK
+void playlist_check_done(void);   /* the card is checked: save what waited */
+#endif
 #ifdef HAVE_READONLY_STORAGE
 /* like file_exists(PLAYLIST_CONTROL_FILE), but the file may be in RAM */
 bool playlist_control_exists(void);

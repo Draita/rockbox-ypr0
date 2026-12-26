@@ -241,6 +241,7 @@ int rbfs_mkdir(const char *path)
 #endif
     int rc;
 
+    WAIT_FOR_CHECK(true, path);
     file_internal_lock_WRITER();
 
 #ifdef HAVE_GUARDED_WRITES
@@ -303,6 +304,7 @@ int rbfs_rmdir(const char *name)
         }
     }
 
+    WAIT_FOR_CHECK(true, name);
     file_internal_lock_WRITER();
     int rc = CHECK_WRITABLE_PATH(name);
     if (rc == 0)

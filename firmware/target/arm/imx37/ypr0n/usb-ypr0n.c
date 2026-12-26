@@ -362,8 +362,10 @@ void usb_ypr0n_save_clocks(void)
     int len = 0;
 
     ramlog_printf("usb: %s", clocks);
+#ifndef YPR0N_BACKGROUND_CHECK
     if (!sdguard_on())
         return;
+#endif
 
     int fd = open(name, O_RDONLY);
     if (fd >= 0)
@@ -376,6 +378,11 @@ void usb_ypr0n_save_clocks(void)
     old[len] = 0;
     if (strstr(old, clocks) || len + sizeof(clocks) > sizeof(old))
         return;
+#ifdef YPR0N_BACKGROUND_CHECK
+    /* only now: reading does not wait for the check of the card */
+    if (!sdguard_on())
+        return;
+#endif
 
     fd = open(name, O_WRONLY|O_CREAT|O_APPEND, 0666);
     if (fd >= 0)

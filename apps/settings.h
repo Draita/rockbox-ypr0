@@ -259,6 +259,9 @@ void reset_runtime(void);
 void update_runtime(void);
 void zero_runtime(void);
 void settings_load(void) INIT_ATTR;
+#ifdef YPR0N_BACKGROUND_CHECK
+void settings_rename_temps(void);   /* what settings_load() could not do yet */
+#endif
 bool settings_load_config(const char* file, bool apply);
 
 void status_save(bool force);

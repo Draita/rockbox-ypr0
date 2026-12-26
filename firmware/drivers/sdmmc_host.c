@@ -1671,6 +1671,9 @@ int sd_read_sectors(IF_MD(int drive,) sector_t start, int count, void* buf)
     struct sdmmc_host *host = sdmmc_sd_hosts[IF_MD_DRV(drive)];
 
     sdmmc_sd_last_activity = current_tick;
+#ifdef YPR0N_BACKGROUND_CHECK
+    sdguard_reads++;
+#endif
 
 #if defined(SAMSUNG_YPR0N) && !defined(BOOTLOADER)
     int rc = sdmmc_host_transfer(host, start, count, buf, SDMMC_DATA_READ);

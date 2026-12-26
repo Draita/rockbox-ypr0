@@ -244,6 +244,17 @@ bool path_is_writable_internal(const char *path);
 #define CHECK_WRITABLE_PATH(path) 0
 #endif
 
+#ifdef YPR0N_BACKGROUND_CHECK
+#include "guarded_writes.h"
+/* Before the file system lock is taken, by whatever may write: while the card
+ * is being checked sdguard_on() waits, and the music must be able to read
+ * meanwhile. */
+#define WAIT_FOR_CHECK(wants, path) \
+    ({ if (wants) sdguard_wait_for(path); })
+#else
+#define WAIT_FOR_CHECK(wants, path) ({ })
+#endif
+
 int open_noiso_internal(const char *path, int oflag); /* file.c */
 void force_close_writer_internal(struct filestr_base *stream); /* file.c */
 

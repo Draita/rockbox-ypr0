@@ -55,9 +55,12 @@
 #include "ata_idle_notify.h"
 #include "crc32.h"
 #include "disk_cache.h"
-#ifdef YPR0N_USB_HW
-#include "fat.h"
+#if defined(YPR0N_USB_HW) || defined(YPR0N_BACKGROUND_CHECK)
 #include "thread.h"
+#include "fat.h"
+#endif
+#ifdef YPR0N_BACKGROUND_CHECK
+#include "button.h"
 #endif
 #include "file_internal.h"
 #include "fileobj_mgr.h"
@@ -101,6 +104,16 @@ static struct
     volatile bool busy;     /* one is under way */
     uint32_t print;         /* fingerprint() before the pause */
     bool checking;
+#ifdef YPR0N_BACKGROUND_CHECK
+    volatile bool pending;  /* CHECKING: the check in the background is not done */
+    volatile bool polite;   /* init() is not done: others read first */
+    volatile bool finished; /* the check thread is done with its memory */
+    bool freed;             /* and the main thread has taken it back */
+    bool threaded;          /* the check runs in its own thread */
+    unsigned int checker;   /* that thread, 0 before it starts */
+    unsigned int main;      /* the thread of sdguard_begin(), which frees */
+    long check_end;        /* CHECKING for longer than this: the guard is off */
+#endif
     const char *reason;
     struct sdguard_layout l;
     uint32_t free;
@@ -173,10 +186,140 @@ static bool is_dot(const uint8_t *e)
 
 /** The switch **/
 
-bool sdguard_on(void)
+#ifdef YPR0N_BACKGROUND_CHECK
+static bool on_now(void)
 {
     return g.on && !g.dead;
 }
+
+/*
+ * CHECKING (g.pending) lasts from sdguard_begin() until the check thread says
+ * yes or no. During it nothing but the check itself writes: sdguard_on() waits
+ * for it, and sdguard_on_nowait() and sdguard_write() say no. One lock order,
+ * see sdguard_on(): who holds a lock which the check thread needs never waits.
+ */
+#define CHECK_TICKS     (20 * HZ)   /* CHECKING for longer: the guard is off */
+#define writing_ok()    (on_now() && (!g.pending || is_checker()))
+#define CHECK_ABORT()   do { if (g.dead) return aborted; } while (0)
+
+static const char aborted[] = "the check was stopped";
+
+static bool is_checker(void)
+{
+    return g.checker && thread_self() == g.checker;
+}
+
+/* In a thread, with interrupts on: only there may one wait */
+static bool may_wait(void)
+{
+    unsigned long cpsr;
+    asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
+    return (cpsr & 0x9f) == 0x1f;
+}
+
+/* No more writing this start: the check took too long, or was stopped */
+static void abandon(const char *reason)
+{
+    if (g.dead)
+        return;
+    g.dead = true;
+    g.reason = reason;
+    g.pending = false;
+    ramlog_printf("writing off: %s", reason);
+    sdguard_stopped();
+}
+
+/* Waits until the check is done: `ticks` at most, 0 for as long as it takes,
+ * and never past check_end, where the guard is turned off */
+static void wait_check(long ticks, void *caller)
+{
+    long end = current_tick + ticks;
+    long from = current_tick;
+
+    g.polite = false;               /* somebody needs the answer now */
+
+    while (g.pending && !g.dead)
+    {
+        if (TIME_AFTER(current_tick, g.check_end))
+        {
+            abandon("the check took too long");
+            break;
+        }
+        if (ticks && TIME_AFTER(current_tick, end))
+            break;
+        /* It waits, it does not hang. (The check thread never feeds.) */
+        if (thread_self() == g.main && (current_tick - from) % HZ == 0)
+            wdt_work();
+        sleep(1);
+    }
+    if (current_tick - from > HZ / 10)
+        ramlog_printf("check: %s waited %d ms for it, asked at %08lx",
+                      thread_self() == g.main ? "main" : "a thread",
+                      (int)((current_tick - from) * 1000 / HZ),
+                      (unsigned long)caller);
+}
+
+/* The memory goes back, from the main thread and only then: nothing may be
+ * halfway in a core_alloc() (a move or shrink callback can wait) */
+static void free_mem(bool all);
+static void reclaim(void)
+{
+    if (!g.finished || g.freed || thread_self() != g.main || core_alloc_busy())
+        return;
+    g.freed = true;
+    free_mem(!on_now());
+}
+
+void sdguard_reclaim(void)
+{
+    reclaim();
+}
+#else
+#define on_now()        sdguard_on()
+#define writing_ok()    sdguard_on()
+#define CHECK_ABORT()   do { } while (0)
+#endif
+
+/* The real answer. During CHECKING it waits for the check, 20 s at most, and
+ * so must not be asked by a thread which holds a lock that the check needs:
+ * the disk cache lock (fat_guard_started() takes it), g.lock and the card's
+ * lock (the check reads and writes the card). Those ask sdguard_on_nowait().
+ * Where nothing may wait (interrupts, panics) it says false. */
+bool sdguard_on(void)
+{
+#ifndef YPR0N_BACKGROUND_CHECK
+    return g.on && !g.dead;
+#else
+    if (g.pending && !is_checker())
+    {
+        if (!may_wait())
+            return false;
+        wait_check(0, __builtin_return_address(0));
+    }
+    if (g.finished && !g.freed)
+        reclaim();
+    return on_now();
+#endif
+}
+
+#ifdef YPR0N_BACKGROUND_CHECK
+/* For file.c and dir.c: wait before the file system lock is taken, and say
+ * for what, so that a start which waits can be understood */
+void sdguard_wait_for(const char *what)
+{
+    if (g.pending && !g.dead && !is_checker() && may_wait())
+    {
+        ramlog_printf("check: a change of %s waits", what ? what : "?");
+        wait_check(0, __builtin_return_address(0));
+    }
+}
+
+/* Never waits. During CHECKING only the check itself gets true. */
+bool sdguard_on_nowait(void)
+{
+    return writing_ok();
+}
+#endif
 
 void sdguard_kill(void)
 {
@@ -185,6 +328,14 @@ void sdguard_kill(void)
 
 void sdguard_stop(const char *reason)
 {
+#ifdef YPR0N_BACKGROUND_CHECK
+    /* the card is gone while the check reads it: that is the end of it */
+    if (g.pending && !g.on)
+    {
+        abandon(reason);
+        return;
+    }
+#endif
     if (!g.on)
         return;
 
@@ -196,6 +347,10 @@ void sdguard_stop(const char *reason)
 
 const char * sdguard_stop_reason(void)
 {
+#ifdef YPR0N_BACKGROUND_CHECK
+    if (g.pending && !g.dead && !is_checker() && may_wait())
+        wait_check(0, __builtin_return_address(0));
+#endif
     return g.reason;
 }
 
@@ -523,7 +678,7 @@ static int write_locked(uint32_t start, int count, const void *buf)
         return -1;
     }
 
-    for (int i = 0; i < TRIES && sdguard_on(); i++)
+    for (int i = 0; i < TRIES && on_now(); i++)
     {
         /* each may take 10 s with a card that stays busy */
         sdguard_progress();
@@ -559,10 +714,10 @@ static int write_for_pc(uint32_t start, int count, const void *buf)
         return -1;
 
     mutex_lock(&g.lock);
-    while (g.hold && sdguard_on())
+    while (g.hold && on_now())
         sleep(1);
     g.busy = true;
-    for (int i = 0; i < TRIES && rc && rc != SDGUARD_GIVE_UP && sdguard_on(); i++)
+    for (int i = 0; i < TRIES && rc && rc != SDGUARD_GIVE_UP && on_now(); i++)
     {
         g.wrote = true;
         rc = sd_write_guarded(start, count, buf);
@@ -583,10 +738,10 @@ int sdguard_write(uint32_t start, int count, const void *buf)
 #endif
 
     mutex_lock(&g.lock);
-    while ((g.hold || g.paused) && sdguard_on())
+    while ((g.hold || g.paused) && on_now())
         sleep(1);
     g.busy = true;
-    int rc = sdguard_on() ? write_locked(start, count, buf) : -1;
+    int rc = writing_ok() ? write_locked(start, count, buf) : -1;
     g.busy = false;
     mutex_unlock(&g.lock);
     return rc;
@@ -667,7 +822,7 @@ bool sdguard_pause(void)
         sleep(HZ/20);
     }
 
-    if (sdguard_on() && !fingerprint(&g.print))
+    if (on_now() && !fingerprint(&g.print))
         sdguard_stop(reading);
     return true;
 }
@@ -676,7 +831,7 @@ void sdguard_resume(bool same_card)
 {
     uint32_t now;
 
-    if (!same_card || (g.paused && sdguard_on() &&
+    if (!same_card || (g.paused && on_now() &&
                        (!fingerprint(&now) || now != g.print)))
         sdguard_stop("the card was changed during the sleep");
     g.paused = false;
@@ -685,7 +840,7 @@ void sdguard_resume(bool same_card)
 bool sdguard_hold(bool hold)
 {
     g.hold = hold;
-    return g.busy && sdguard_on();
+    return g.busy && on_now();
 }
 
 void sdguard_finish(void)
@@ -693,8 +848,9 @@ void sdguard_finish(void)
     unsigned long cpsr;
     asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
 
-    /* in a thread, with interrupts on */
-    if ((cpsr & 0x9f) == 0x1f && sdguard_on())
+    /* in a thread, with interrupts on. During CHECKING this stops the test
+     * write of the check, if it is under way; the rest of it only reads. */
+    if ((cpsr & 0x9f) == 0x1f && on_now())
     {
         sdguard_hold(true);
         for (int i = 0; i < 5*HZ && g.busy; i++)
@@ -704,6 +860,34 @@ void sdguard_finish(void)
 }
 
 /** The check at the start **/
+
+#ifdef YPR0N_BACKGROUND_CHECK
+volatile unsigned long sdguard_reads;   /* all reads, see sdmmc_host.c */
+static unsigned long own_reads;         /* the check's */
+
+/* The card is one, and each read of the others waits for ours. While init()
+ * loads the theme and the music database, the check reads only when nobody
+ * else has for 20 ms; the rest of the time is the others', and the CPU work
+ * of the start is the check's time. */
+static int check_read(uint32_t sector, uint32_t n, void *buf)
+{
+    if (g.polite && is_checker())
+    {
+        static unsigned long seen;      /* theirs, when we looked last */
+        unsigned long now;
+
+        while (g.polite && !g.dead &&
+               (now = sdguard_reads - own_reads) != seen)
+        {
+            seen = now;
+            sleep(HZ / 50);
+        }
+    }
+    own_reads++;
+    return storage_read_sectors(sector, n, buf);
+}
+#define storage_read_sectors(sector, n, buf)    check_read(sector, n, buf)
+#endif
 
 static uint8_t *chunk;          /* 2 * FAT_CHUNK sectors */
 static uint32_t chain_at;       /* first FAT sector in chain_buf */
@@ -858,6 +1042,31 @@ static bool check_entry(uint32_t c, uint32_t v)
     return true;
 }
 
+#ifdef YPR0N_BACKGROUND_CHECK
+/* Not 128 kB at once: the music and the menu read the card as well, and wait
+ * for each read of ours. After each part the others get their turn. */
+#define READ_STEP   32
+static int read_long(uint32_t sector, uint32_t n, void *buf)
+{
+    while (n)
+    {
+        uint32_t k = MIN(n, READ_STEP);
+
+        if (storage_read_sectors(sector, k, buf))
+            return -1;
+        sector += k;
+        n -= k;
+        buf = (uint8_t *)buf + k * SECTOR;
+        sdguard_progress();
+        if (g.dead)
+            return -1;
+    }
+    return 0;
+}
+#else
+#define read_long(sector, n, buf)   storage_read_sectors(sector, n, buf)
+#endif
+
 /* Both FATs. *differs: the one sector which is not the same in both. */
 static const char * check_fats(uint32_t *differs)
 {
@@ -869,11 +1078,12 @@ static const char * check_fats(uint32_t *differs)
         uint32_t n = MIN(l->fat_sectors - s, FAT_CHUNK);
         uint32_t *fat = whole_fat ? whole_fat + s * FAT_ENTRIES
                                   : (uint32_t *)(void *)chunk;
-        if (storage_read_sectors(l->start + l->fat + s, n, fat) ||
-            storage_read_sectors(l->start + l->fat + l->fat_sectors + s, n,
-                                 (void *)copy))
+        if (read_long(l->start + l->fat + s, n, fat) ||
+            read_long(l->start + l->fat + l->fat_sectors + s, n,
+                      (void *)copy))
             return reading;
         sdguard_progress();
+        CHECK_ABORT();
 
         for (uint32_t i = 0; i < n * FAT_ENTRIES; i += FAT_ENTRIES)
         {
@@ -1109,6 +1319,7 @@ static const char * check_folders(void)
                 set(TODO, c, false);
                 more = true;
                 sdguard_progress();
+                CHECK_ABORT();
                 const char *why = check_folder(c, NULL, NULL, NULL);
                 if (why)
                     return why;
@@ -1155,9 +1366,15 @@ static const char * copy_fat_sector(uint32_t s)
     /* Clusters for a file which didn't get as far as its folder belong to
      * nobody. TODO is empty again, it is for those now. */
     for (uint32_t h = 2; h < g.l.clusters + 2; h++)
+    {
+#ifdef YPR0N_BACKGROUND_CHECK
+        if (!(h & 0x3fff))
+            sdguard_progress();     /* the others have to go on */
+#endif
         if (get(USED, h) && !get(REFS, h))
             for (uint32_t c = h; in_range(c) && !get(TODO, c); c = next_of(c))
                 set(TODO, c, true);
+    }
 
     if (storage_read_sectors(at, 1, chunk) ||
         storage_read_sectors(at + g.l.fat_sectors, 1, chunk + SECTOR))
@@ -1219,7 +1436,7 @@ static const char * find_way(uint32_t differs)
     const char *why = not_taken;
 
     g.checking = true;
-    for (int way = 0; way < SD_WRITE_WAYS && why == not_taken && sdguard_on();
+    for (int way = 0; way < SD_WRITE_WAYS && why == not_taken && on_now();
          way++)
     {
         sd_ypr0n_set_write_way(way);
@@ -1239,6 +1456,8 @@ static bool again;              /* after USB */
 #else
 enum { again = false };
 #endif
+
+#ifndef YPR0N_BACKGROUND_CHECK
 
 const char * sdguard_start(void)
 {
@@ -1338,6 +1557,238 @@ const char * sdguard_start(void)
         core_free(maps);
     return why;
 }
+#else /* YPR0N_BACKGROUND_CHECK */
+
+/* The memory of the check: from sdguard_reserve() until it is given back */
+static int mem_maps = -1, mem_temp = -1, mem_work = -1, mem_fat = -1;
+
+/* all: the maps as well, which stay for as long as writing is on */
+static void free_mem(bool all)
+{
+    if (mem_fat > 0)
+        core_free(mem_fat);
+    if (mem_work > 0)
+        core_free(mem_work);
+    if (mem_temp > 0)
+        core_free(mem_temp);
+    mem_fat = mem_work = mem_temp = -1;
+    whole_fat = NULL;
+    chunk = chain_buf = NULL;
+    if (all && mem_maps > 0)
+        mem_maps = core_free(mem_maps);
+}
+
+/* The memory and the layout, reading only the boot sector of the card. In
+ * init, before the audio buffer takes the rest. NULL, or why not. */
+static const char * reserve(void)
+{
+    static bool done;
+
+    if (done && !again)
+        return "it was checked before";
+    done = true;
+    if (!again)
+        mutex_init(&g.lock);
+
+    if (!sd_write_possible())
+        return "the card is write protected";
+
+    /* What stays comes first, so that no hole is left before it */
+#ifdef YPR0N_USB_HW
+    /* A PC had the card: all from the start */
+    if (mem_maps > 0)
+        mem_maps = core_free(mem_maps);
+    g.free = 0;
+    memset(g.roots, 0, sizeof(g.roots));
+    memset(&twice, 0, sizeof(twice));
+#endif
+    mem_maps = mem_temp = mem_work = mem_fat = -1;
+    const char *why = read_layout();
+
+    if (!why)
+    {
+        size_t words = (g.l.clusters + 2 + 31) / 32;
+        mem_maps = core_alloc(words * 4 * KEPT_MAPS);
+        mem_temp = core_alloc(words * 4 * (NUM_MAPS - KEPT_MAPS));
+        mem_work = core_alloc((2 * FAT_CHUNK + CHAIN_CHUNK) * SECTOR +
+                              CACHEALIGN_SIZE);
+        if (mem_maps <= 0 || mem_temp <= 0 || mem_work <= 0)
+            why = "there is not enough memory";
+        else
+        {
+            core_pin(mem_maps);
+            core_pin(mem_temp);
+            memset(core_get_data(mem_maps), 0, words * 4 * KEPT_MAPS);
+            memset(core_get_data(mem_temp), 0,
+                   words * 4 * (NUM_MAPS - KEPT_MAPS));
+            for (int i = 0; i < NUM_MAPS; i++)
+                g.map[i] = i < KEPT_MAPS
+                    ? (uint32_t *)core_get_data(mem_maps) + i * words
+                    : (uint32_t *)core_get_data(mem_temp) +
+                      (i - KEPT_MAPS) * words;
+
+            core_pin(mem_work);
+            chunk = (uint8_t *)CACHEALIGN_UP(
+                                (uintptr_t)core_get_data(mem_work));
+            chain_buf = chunk + 2 * FAT_CHUNK * SECTOR;
+            chain_at = ~0u - CHAIN_CHUNK;
+
+            /* nice to have: without it each chain is read from the card */
+            mem_fat = core_alloc(g.l.fat_sectors * SECTOR);
+            if (mem_fat > 0)
+            {
+                core_pin(mem_fat);
+                whole_fat = core_get_data(mem_fat);
+            }
+        }
+    }
+
+    if (why)
+        free_mem(true);
+    return why;
+}
+
+/* The check itself, after reserve(): NULL if the card is good. Writing is on
+ * (g.on) from the first test write on, for the check alone, see writing_ok(). */
+static const char * run_check(void)
+{
+    uint32_t differs = ~0u;
+    const char *why = check_fats(&differs);
+
+    if (!why)
+        why = check_folders();
+    if (!why && (uint64_t)g.free * g.l.cluster_sectors / 2 < MIN_FREE_KB)
+        why = "the card is full";
+    CHECK_ABORT();
+
+    if (!why)
+    {
+        g.on = true;
+        why = find_way(differs);
+        if (!why && differs != ~0u)
+            why = copy_fat_sector(differs);
+        if (!why && twice.count)
+            why = drop_twin();
+        if (why)
+            g.on = false;
+    }
+    return why;
+}
+
+/* Synchronous: after USB, where the file system is quiet */
+const char * sdguard_start(void)
+{
+    const char *why = reserve();
+
+    if (!why)
+    {
+        why = run_check();
+        free_mem(why != NULL);
+    }
+    return why;
+}
+
+/* The check in the background. In init: the memory, as above, and the layout.
+ * Then CHECKING until sdguard_launch()'s thread says yes or no. NULL, or why
+ * not; then there is no check and the main thread has been told. */
+const char * sdguard_begin(void)
+{
+    const char *why = reserve();
+
+    g.main = thread_self();
+    if (why)
+    {
+        g.reason = why;
+        ramlog_printf("check: %s", why);
+        sdguard_stopped();
+        return why;
+    }
+    g.check_end = current_tick + CHECK_TICKS;
+    g.polite = true;
+    g.pending = true;
+    return NULL;
+}
+
+void sdguard_init_done(void)
+{
+    g.polite = false;
+}
+
+/* Places for the emulator's list of functions to see: the time of the end */
+static void __attribute__((noinline)) check_yes(void) { asm volatile (""); }
+static void __attribute__((noinline)) check_no(void) { asm volatile (""); }
+
+/* The end, whoever runs it. The yes is one write: pending false with g.on true. */
+static void check_body(bool threaded)
+{
+    g.threaded = threaded;
+    g.checker = thread_self();
+
+    const char *why = run_check();
+    if (!why && !g.dead)
+    {
+        /* the file system of Rockbox: the same one? (not a file system lock:
+         * a main thread which holds it may be waiting for us) */
+        if (!fat_guard_started())
+            why = "the card is not what it seemed";
+    }
+
+    if (g.dead || why)
+        check_no();
+    if (g.dead)
+        g.on = false;               /* stopped, or too late */
+    else if (TIME_AFTER(current_tick, g.check_end))
+    {
+        g.on = false;
+        abandon("the check took too long");
+    }
+    else if (why)
+    {
+        g.on = false;
+        if (!g.reason)
+            g.reason = why;
+        g.pending = false;
+        ramlog_printf("check: %s", why);
+        sdguard_stopped();
+    }
+    else
+    {
+        g.pending = false;          /* the yes */
+        check_yes();
+        ramlog_puts("check: writing is on");
+    }
+    g.pending = false;
+    g.finished = true;
+    button_queue_post(SYS_WRITES_CHECKED, 0);
+    g.checker = 0;
+}
+
+static uint32_t check_stack[0x1400 / sizeof (uint32_t)];
+
+static void check_thread(void)
+{
+    check_body(true);
+}
+
+/* After sdguard_begin() succeeded. Without a thread the main thread checks. */
+void sdguard_launch(void)
+{
+    unsigned int id = create_thread(check_thread, check_stack,
+                                    sizeof (check_stack), 0, "card check"
+                                    IF_PRIO(, PRIORITY_BACKGROUND)
+                                    IF_COP(, CPU));
+    if (!id)
+        check_body(false);
+}
+
+/* For sdguard_progress(): this thread must not feed the watchdog, a main
+ * thread which hangs has to be seen */
+bool sdguard_background(void)
+{
+    return g.threaded && is_checker();
+}
+#undef storage_read_sectors
+#endif /* YPR0N_BACKGROUND_CHECK */
 
 #ifdef YPR0N_USB_HW
 /** Lending the card to a PC **/

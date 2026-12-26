@@ -859,6 +859,7 @@ void force_close_writer_internal(struct filestr_base *stream)
 int rbfs_open(const char *path, int oflag)
 {
     DEBUGF("open(path=\"%s\",oflag=%X)\n", path, (unsigned)oflag);
+    WAIT_FOR_CHECK(oflag & (O_CREAT | O_TRUNC | O_ACCMODE), path);
     return open_internal_locked(path, oflag, FF_ANYTYPE);
 }
 
@@ -866,6 +867,7 @@ int rbfs_open(const char *path, int oflag)
 int rbfs_creat(const char *path)
 {
     DEBUGF("creat(path=\"%s\")\n", path);
+    WAIT_FOR_CHECK(true, path);
     return open_internal_locked(path, O_WRONLY|O_CREAT|O_TRUNC, FF_ANYTYPE);
 }
 
@@ -1032,6 +1034,7 @@ int rbfs_remove(const char *path)
 #if defined(HAVE_READONLY_STORAGE) && !defined(HAVE_GUARDED_WRITES)
     FILE_ERROR_RETURN(EROFS, -1);
 #endif
+    WAIT_FOR_CHECK(true, path);
     file_internal_lock_WRITER();
     int rc = CHECK_WRITABLE_PATH(path);
     if (rc == 0)
@@ -1052,6 +1055,7 @@ int rbfs_rename(const char *old, const char *new)
     struct filestr_base oldstr, newstr;
     struct path_component_info oldinfo, newinfo;
 
+    WAIT_FOR_CHECK(true, new);
     file_internal_lock_WRITER();
 
 #ifdef HAVE_GUARDED_WRITES
@@ -1229,6 +1233,7 @@ int rbfs_modtime(const char *path, time_t modtime)
     struct filestr_base pathstr;
     struct path_component_info pathinfo;
 
+    WAIT_FOR_CHECK(true, path);
     file_internal_lock_WRITER();
 
 #ifdef HAVE_GUARDED_WRITES
