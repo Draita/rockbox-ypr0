@@ -68,12 +68,15 @@
 #define GPT_OF2             (1 << 1)
 
 #define SRTC_LPSCMR         REG32(SRTC_BASE_ADDR + 0x00)    /* seconds */
+#define SRTC_LPSCLR         REG32(SRTC_BASE_ADDR + 0x04)    /* bits 31-17 */
 #define SRTC_LPSAR          REG32(SRTC_BASE_ADDR + 0x08)
 #define SRTC_LPCR           REG32(SRTC_BASE_ADDR + 0x10)
 #define LPCR_EN_LP          (1 << 3)
 #define LPCR_ALARM          (1 << 4 | 1 << 7)   /* WAE and ALP */
 #define SRTC_LPSR           REG32(SRTC_BASE_ADDR + 0x14)
 #define LPSR_ALP            (1 << 3)
+#define SRTC_LPPDR          REG32(SRTC_BASE_ADDR + 0x18)
+#define LPPDR_INIT          0x41736166  /* for the detection of power glitches */
 #define SRTC_HPISR          REG32(SRTC_BASE_ADDR + 0x34)
 #define HPISR_WPLP          (1 << 21)           /* write still on its way */
 
@@ -258,7 +261,7 @@ static bool sleep_once(enum imx37_sleep_level level, const struct lp_regs *found
     return rc == 0;
 }
 
-/** The clock in the chip (SRTC): 32 kHz, runs always. Linux started it. **/
+/** The clock in the chip (SRTC): 32 kHz, runs always once it was started **/
 
 static void srtc_sync(void)
 {
@@ -292,6 +295,46 @@ static bool srtc_alarm_came(void)
     return (SRTC_LPSR & LPSR_ALP) &&
            (TZIC_PND(INT_SRTC_NTZ / 32) & 1u << (INT_SRTC_NTZ % 32));
 }
+
+/* As the kernel's mxc_rtc_probe (0xc013d324 to 0xc013d3f4), the way it takes
+ * where the chip's fuses don't ask for more: only then is 8 enough. */
+int srtc_start(void)
+{
+    int result = 0;
+
+    ccm_gate(CG_RTC, true);
+    if (!(SRTC_LPCR & LPCR_EN_LP))
+    {
+        SRTC_LPPDR = LPPDR_INIT;
+        srtc_sync();
+        SRTC_LPSR = ~0u;
+        srtc_sync();
+        SRTC_LPCR = LPCR_EN_LP;
+        srtc_sync();
+
+        /* The part below the seconds changes every 31 us */
+        uint32_t was = SRTC_LPSCLR;
+        result = -1;
+        for (int i = 0; i < 20 && result < 0; i++)
+        {
+            udelay(100);
+            if (SRTC_LPSCLR != was)
+                result = 1;
+        }
+    }
+    ccm_gate(CG_RTC, false);
+    return result;
+}
+
+#ifdef YPR0N_MENU
+void srtc_stop(void)
+{
+    ccm_gate(CG_RTC, true);
+    SRTC_LPCR &= ~LPCR_EN_LP;
+    srtc_sync();
+    ccm_gate(CG_RTC, false);
+}
+#endif
 
 /* Awake: does the alarm come, and in time? */
 static bool srtc_alarm_works(void)

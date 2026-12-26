@@ -25,7 +25,8 @@
  * player, so this list only ever gets longer with a source.
  *
  * Never on it, although Samsung writes some of them: the supply voltages 0x17
- * and 0x18, the charger 0x19. */
+ * and 0x18.1 to 0x18.5, the charger 0x19. The two of 0x18 that are here switch
+ * the codec's supply on; pmu_write() has one more condition for them. */
 static const struct
 {
     uint8_t reg, sub;
@@ -66,6 +67,12 @@ static const struct
     { 0x16, 0, 0x01, 0x00 },
     { 0x16, 0, 0x48, 0x00 },
     { 0x16, 0, 0x40, 0x00 },
+#ifndef BOOTLOADER
+    /* Supply of the codec, exactly as AS3543Init (0xc0181c30 to 0xc0181c4c)
+     * sets it at every start of Linux; the player's report has both values */
+    { 0x18, 6, 0x68, 0x00 },
+    { 0x18, 7, 0x33, 0x00 },
+#endif
     /* PLL of the codec: AS3543SetPLL (0xc0181b34), on and off */
     { 0x1a, 2, 0xcc, 0x00 },
     { 0x1a, 5, 0x00, 0x00 },

@@ -75,4 +75,11 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level,
                             struct imx37_sleep_info *info);
 const char *imx37_wake_name(enum imx37_wake wake);
 
+/* The clock in the chip. 0 if it ran already, 1 if it was started, -1 if it
+ * doesn't run: then there is no deep sleep. */
+int srtc_start(void);
+#ifdef YPR0N_MENU
+void srtc_stop(void);
+#endif
+
 #endif /* SLEEP_IMX37_H */

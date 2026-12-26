@@ -32,6 +32,7 @@
 #include "gpio-imx37.h"
 #include "kernel.h"
 #include "lcd.h"
+#include "marker-ypr0n.h"
 #include "ramlog.h"
 #endif
 
@@ -121,6 +122,15 @@ static int battery_measure(void)
  * it from coming here */
 static void battery_tick(void)
 {
+    static bool good;
+
+    /* Half a minute with the battery measured: this start did not fail */
+    if (!good && TIME_AFTER(current_tick, HZ * 30) && last_measured > HZ)
+    {
+        marker_clear();
+        good = true;
+    }
+
     long age = measuring ? current_tick - measuring_since :
                            current_tick - last_measured - BATTERY_LOST;
 

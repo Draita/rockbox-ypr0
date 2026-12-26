@@ -11,6 +11,11 @@ brings back the normal system.
    allowed values. Everything else is refused and logged. Never on the list:
    supply voltages (0x17, 0x18), charger (0x19) and any value Samsung or
    hosted Rockbox does not write. No other file touches I2C address 0x46.
+   One exception, for a start right after MBoot: the supply of the codec,
+   0x18.6 = 0x68 and 0x18.7 = 0x33 and nothing else, as Samsung's kernel sets
+   it at every start (AS3543Init, 0xC0181C30 to 0xC0181C4C). Only in Rockbox
+   itself, not in the menu or test program, only if register 0x20 was read
+   twice as 0x61, and written only if it is different.
 3. PLLs, CPU speed and voltage (GPIO1_9), and the memory controller (ESDCTL)
    are left as found. Clock gates may be switched on, and off only for clocks
    a driver switched on itself.
@@ -38,6 +43,25 @@ loader is at 0x40004000, see `loader-info.h`: magic "R0NL", version, start
 stage, battery mV, framebuffer address, flags. The image must also run without
 it. The 64 kB at 0x40410000 hold the RAM log: three copies of
 magic, length, checksum; not cleared at start.
+
+`0x4041f800` holds the start marker (`marker-ypr0n.h`, 16 bytes): how far a
+start came. A step that is still there at the next start has failed. Rockbox
+wipes it after half a minute, when it goes to sleep or when it switches off.
+
+## Start from the menu
+The start menu (`YPR0N_MENU`, at 0x41000000) calls `native_start()`. That reads
+`/.rocknative/rockbox.r0n`, makes the same checks as nativeboot, and returns the
+reason if one fails; nothing but the marker has changed then. Otherwise it
+starts the watchdog, `native-jump.S` turns MMU, caches, interrupts and DMA off,
+copies image and hand-over data, compares them and jumps. The menu needs no
+other start for the two cases: from Linux and right after MBoot.
+
+What Linux sets up once and no driver does is in `cold-ypr0n.c`: the timer's
+clock source, the button and headphone pads, the clock in the chip. The codec's
+supply and clock are in `audio-ypr0n.c`. All of it writes only what differs, so
+after Linux nothing. To test it without starting before Linux, `native_start()`
+first puts those back to MBoot's values if the menu came from Linux, and logs
+what else is different from MBoot (lines after "cold: address").
 
 ### What the MMU refuses
 Set up in `mmu_prepare()` before the MMU goes on, and never changed after that:

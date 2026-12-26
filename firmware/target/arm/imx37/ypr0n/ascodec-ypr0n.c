@@ -50,6 +50,10 @@ void ascodec_init(void)
     const struct loader_info *info = loader_info_get();
     pmu_id_expected = info && info->pmu_version & LOADER_PMU_KNOWN ?
                       (int)(info->pmu_version & 0xff) : -1;
+#ifdef YPR0N_MENU
+    if (!info)  /* started before Linux: what this player's chip has */
+        pmu_id_expected = 0x61;
+#endif
     pmu_id = read_reg(AS3514_SYSTEM);
     identified = pmu_id >= 0 && pmu_id == pmu_id_expected &&
                  read_reg(AS3514_SYSTEM) == pmu_id;
@@ -126,7 +130,10 @@ int pmu_read(int reg, int sub)
  * 0xc0141ad4) and MBoot 0x122cc */
 int pmu_write(int reg, int sub, int value)
 {
+    /* The codec's supply only on the chip version it was seen on. `identified`:
+     * read twice. */
     if (!identified || !address_ok(reg, sub) ||
+        (reg == 0x18 && pmu_id != 0x61) ||
         !pmu_write_allowed(reg, sub, value))
     {
         /* Not every time, a loop could push everything else out of the log */

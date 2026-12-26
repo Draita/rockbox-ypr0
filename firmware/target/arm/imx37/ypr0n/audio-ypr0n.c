@@ -29,6 +29,7 @@
 #include "gpio-imx37.h"
 #include "ascodec-target.h"
 #include "pcm-ypr0n.h"
+#include "ramlog.h"
 
 /** Mute **/
 
@@ -85,6 +86,30 @@ void audio_ypr0n_reopen(void)
 /* Pad settings for a group of pads that has no mux register */
 #define IOMUXC_GROUP_H5     REG32(IOMUXC_BASE_ADDR + 0x4ec)
 
+/* What the kernel does once, when its sound driver starts (AS3543Init from
+ * 0xc0181c30, AS3543SetPLL at 0xc0181b34), in its order: supply, then clock.
+ * Only what isn't there yet: after Linux nothing. */
+static void codec_power(void)
+{
+    static const struct { uint8_t reg, sub, value; } want[] =
+    {
+#ifndef BOOTLOADER
+        { 0x18, 6, 0x68 }, { 0x18, 7, 0x33 },
+#endif
+        { 0x1a, 5, 0x00 }, { 0x1a, 2, 0xcc }, { 0x1a, 7, 0x01 },
+    };
+
+    for (unsigned int i = 0; i < ARRAYLEN(want); i++)
+    {
+        int now = pmu_read(want[i].reg, want[i].sub);
+        if (now < 0 || now == want[i].value)
+            continue;
+        pmu_write(want[i].reg, want[i].sub, want[i].value);
+        ramlog_printf("codec: %02x.%d was %02x, now %02x", want[i].reg,
+                      want[i].sub, now, pmu_read(want[i].reg, want[i].sub));
+    }
+}
+
 void audio_ypr0n_init(void)
 {
     gpio_mute(true);
@@ -122,6 +147,8 @@ void audio_ypr0n_init(void)
     IOMUXC_GROUP_H5 = 0x100;
     /* The kernel sets this one together with the others, purpose unknown */
     iomux_set(PAD_GPIO1_6, IOMUX_ALT2, IOMUX_KEEP);
+
+    codec_power();
 }
 
 #ifndef BOOTLOADER

@@ -57,6 +57,19 @@ static const struct section
     uint16_t flags;     /* never more than 16 bits, see above */
 } sections[] =
 {
+#ifdef YPR0N_MENU
+    /* Only its own 8 MB, the RAM log and, to look at, the first megabyte with
+     * the hand-over data. What Linux needs can't be changed by accident. */
+    { 0x00000000,       VECTORS_BASE,       1, S_CACHED | S_RO },
+    { DRAM_BASE,        DRAM_BASE,          1, S_STRICT | S_XN | S_RO },
+    { DRAM_BASE + NOCACHE_BASE + 0x400000, DRAM_BASE + 0x400000,
+                                            1, S_STRICT | S_XN | S_RW },
+    { IMAGE_BASE,       IMAGE_BASE,
+      (UNCACHED_TOP - IMAGE_BASE) / MB,        S_CACHED | S_RW },
+    { UNCACHED_TOP,     UNCACHED_TOP,       1, S_UNCACHED | S_XN | S_RW },
+    { IMAGE_BASE + NOCACHE_BASE, IMAGE_BASE,
+      (UNCACHED_TOP - IMAGE_BASE) / MB,        S_STRICT | S_XN | S_RW },
+#else
     /* The vectors. Read only, so that writing through NULL is noticed. */
     { 0x00000000,       DRAM_BASE,          1, S_CACHED | S_RO },
     { DRAM_BASE,        DRAM_BASE,
@@ -68,6 +81,7 @@ static const struct section
     { IPU_REG_BASE_ADDR, IPU_REG_BASE_ADDR, 1, S_DEVICE | S_RW },
     { IPU_REG_BASE_ADDR + 0x1000000,
       IPU_REG_BASE_ADDR + 0x1000000,        1, S_DEVICE | S_RW },
+#endif
     { L2CC_BASE_ADDR,   L2CC_BASE_ADDR,     1, S_DEVICE | S_RW },
     { PLATFORM_BASE_ADDR, PLATFORM_BASE_ADDR, 1, S_DEVICE | S_RW },
     { TZIC_BASE_ADDR,   TZIC_BASE_ADDR,     1, S_DEVICE | S_RW },
@@ -104,7 +118,9 @@ static const struct block
     { I2C1_BASE_ADDR,   4, true },
 #endif
     { AUDMUX_BASE_ADDR, 4, true },
+#ifndef YPR0N_MENU /* only for sleep */
     { ESDCTL_BASE_ADDR, 1, false },
+#endif
 };
 
 static const uint32_t small_mbs[MMU_DEVICE_TABLES] =

@@ -20,6 +20,7 @@
 #ifndef CONSOLE_YPR0N_H
 #define CONSOLE_YPR0N_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* Text straight into a framebuffer, for the test program, crashes, and before
@@ -33,6 +34,7 @@ void con_clear(void);
 void *con_buffer(void);
 /* Text of `scale` times the size, at a pixel position. 24 bits only. */
 void con_big(int x, int y, int scale, const char *text);
+void con_big_invert(int x, int y, int scale, const char *text, bool invert);
 /* Lines wrap, and the screen starts over at the top when it is full */
 void con_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* One line at a fixed place, not in the log: counters and button states */
