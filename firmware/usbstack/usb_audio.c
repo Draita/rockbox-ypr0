@@ -1210,6 +1210,16 @@ static void usb_audio_disconnect(void)
         return;
 
     usb_audio_stop_playback();
+
+    /* the controller may still fill the receive buffer: no more transfers, empty the
+     * endpoints, and only then give the memory back */
+    int oldlevel = disable_irq_save();
+    usb_rx_overflow = false;
+    usb_as_playback_intf_alt = 0;
+    usb_drv_reset_endpoint(EP_ISO_OUT, false);
+    usb_drv_reset_endpoint(EP_ISO_FEEDBACK_IN, true);
+    restore_irq(oldlevel);
+
     usb_audio_free_buf();
     usbaudio_active = false;
 
