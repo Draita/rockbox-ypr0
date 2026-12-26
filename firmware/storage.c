@@ -785,9 +785,6 @@ void storage_get_info(int drive, struct storage_info *info)
 #endif /* STORAGE_GET_INFO */
 
 #ifdef HAVE_STORAGE_READONLY
-#if defined(HAVE_MULTI_SD_READONLY) && CONFIG_STORAGE_HAS(SD)
-bool sd_readonly(IF_MD_NONVOID(int drive));
-#endif
 /* a drive its driver can only read: USB reports it write protected */
 bool storage_readonly(int drive)
 {

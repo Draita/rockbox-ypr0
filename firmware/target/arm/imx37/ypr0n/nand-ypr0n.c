@@ -138,8 +138,10 @@ int nand_num_drives(int first_drive)
 
 int nand_event(long id, intptr_t data)
 {
-    (void)id;
-    (void)data;
+    /* Never idle for the storage thread: it would run the "storage is idle"
+     * functions while the card is busy. Only the card says when that is. */
+    if (id == Q_STORAGE_TICK)
+        STG_EVENT_ASSERT_ACTIVE(STORAGE_NAND_BIT);
     return 0;
 }
 

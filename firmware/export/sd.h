@@ -54,6 +54,9 @@ bool sd_present(IF_MD_NONVOID(int drive));
 #endif
 
 long sd_last_disk_activity(void);
+#ifdef HAVE_MULTI_SD_READONLY
+bool sd_readonly(IF_MD_NONVOID(int drive));
+#endif
 
 #ifdef CONFIG_STORAGE_MULTI
 int sd_num_drives(int first_drive);

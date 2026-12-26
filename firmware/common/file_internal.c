@@ -767,12 +767,20 @@ int test_stream_exists_internal(const char *path, unsigned int callflags)
 }
 
 #ifdef HAVE_GUARDED_WRITES
+#ifdef CONFIG_STORAGE_MULTI
+bool path_in_read_only_volume(const char *path)
+{
+    int vol = path_strip_volume(path, NULL, false);
+    return vol != ROOT_VOLUME && vol >= 0 && vol != SDGUARD_VOLUME;
+}
+#endif
+
 bool path_is_writable_internal(const char *path)
 {
     struct filestr_base stream;
     struct path_component_info compinfo;
 
-    return sdguard_on() &&
+    return sdguard_on() && !path_in_read_only_volume(path) &&
            open_stream_internal(path, FF_ANYTYPE | FF_PROBE, &stream,
                                 &compinfo) >= 0 &&
            (compinfo.attr & ATTR_WRITABLE);
