@@ -521,6 +521,7 @@ static void init(void)
 
 #ifdef HAVE_GUARDED_WRITES
 #include "guarded_writes.h"
+#include "sd-target.h"
 
 void sdguard_progress(void)
 {
@@ -560,11 +561,39 @@ static void INIT_ATTR allow_writes(void)
         lcd_puts(0, 1, "Settings can't be saved:");
         lcd_puts(0, 2, why);
         lcd_puts(0, 4, "Music plays as usual.");
+        for (int i = 0, line = 6; i < SD_WRITE_WAYS; i++)
+        {
+            char text[60];
+            if (sd_ypr0n_write_trouble(i, text, sizeof(text)))
+                lcd_puts(0, line++, text);
+        }
         lcd_update();
-        sleep(HZ*4);
+        for (int i = 0; i < 20; i++)    /* long enough for a photo */
+        {
+            sdguard_progress();
+            sleep(HZ);
+        }
     }
     else if (!fat_guard_started())
         sdguard_stop("the card is not what it seemed");
+    else
+    {
+        /* what didn't work, for who looks into it */
+        int fd = -1;
+        for (int i = 0; i < SD_WRITE_WAYS; i++)
+        {
+            char text[60];
+            if (!sd_ypr0n_write_trouble(i, text, sizeof(text)))
+                continue;
+            if (fd < 0)
+                fd = open(ROCKBOX_DIR "/sd-write.txt",
+                          O_WRONLY | O_CREAT | O_TRUNC, 0666);
+            if (fd >= 0)
+                fdprintf(fd, "%s\n", text);
+        }
+        if (fd >= 0)
+            close(fd);
+    }
 }
 #endif /* HAVE_GUARDED_WRITES */
 

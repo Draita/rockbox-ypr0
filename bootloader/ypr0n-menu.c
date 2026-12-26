@@ -30,6 +30,7 @@
 #include "gpio-imx37.h"
 #include "i2c-imx37.h"
 #include "ascodec-target.h"
+#include "backlight-target.h"
 #include "lcd-target.h"
 #include "console-ypr0n.h"
 #include "loader-info.h"
@@ -397,9 +398,11 @@ int main(void)
     /* The way over SPI, the same in both places. The panel's memory is filled
      * before the display goes on. */
     memset((void *)FRAME, 0, FRAME_BYTES);
+    backlight_hw_dark(true);    /* a panel in reset is white */
     bool screen = panel_setup(false);
     send(0, LCD_HEIGHT);
     screen = panel_display_on() && screen;
+    backlight_hw_dark(false);
     ramlog_printf("menu: screen %s", screen ? "on" : "FAILED");
 
     /* After MBoot straight to Rockbox. The menu is for the middle button, a

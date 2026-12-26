@@ -63,6 +63,7 @@
 #include "fileobj_mgr.h"
 #include "guarded_writes.h"
 #include "ramlog.h"
+#include "sd-target.h"
 
 #ifdef HAVE_GUARDED_WRITES
 
@@ -112,6 +113,7 @@ static struct
 } g;
 
 static const char reading[] = "the card can not be read";
+static const char not_taken[] = "the card did not take a write";
 
 /* what is on the card, and what is written */
 static uint8_t card_buf[SECTOR] CACHEALIGN_ATTR;
@@ -523,6 +525,8 @@ static int write_locked(uint32_t start, int count, const void *buf)
 
     for (int i = 0; i < TRIES && sdguard_on(); i++)
     {
+        /* each may take 10 s with a card that stays busy */
+        sdguard_progress();
         int rc = sd_write_guarded(start, count, buf);
         if (rc == SDGUARD_GIVE_UP)
             break;
@@ -537,7 +541,9 @@ static int write_locked(uint32_t start, int count, const void *buf)
         return 0;
     }
 
-    sdguard_stop("the card did not take a write");
+    /* sdguard_start() has more ways to try */
+    if (!g.checking)
+        sdguard_stop(not_taken);
     return -1;
 }
 
@@ -1083,8 +1089,7 @@ static const char * drop_twin(void)
     if (storage_read_sectors(sector, 1, chunk))
         return reading;
     chunk[slot * 32] = 0xe5;
-    return sdguard_write(sector, 1, chunk) ? "the card did not take a write"
-                                           : NULL;
+    return sdguard_write(sector, 1, chunk) ? not_taken : NULL;
 }
 
 static const char * copy_fat_sector(uint32_t s)
@@ -1112,14 +1117,13 @@ static const char * copy_fat_sector(uint32_t s)
     }
 
     return sdguard_write(at + g.l.fat_sectors, 1, chunk)
-            ? "the card did not take a write" : NULL;
+            ? not_taken : NULL;
 }
 
 /* Does the card give back what it was given? Find out where it can't hurt:
  * in the first cluster which both FATs call free. */
 static const char * try_card(uint32_t differs)
 {
-    static const char bad[] = "the card did not take a write";
     const uint32_t count = MIN(g.l.cluster_sectors, FAT_CHUNK);
     uint8_t *back = chunk + FAT_CHUNK * SECTOR;
     uint32_t c = 2;
@@ -1147,10 +1151,31 @@ static const char * try_card(uint32_t differs)
     memset(back, 0, count * SECTOR);
 
     if (sdguard_write(cluster_sector(c), count, chunk))
-        return bad;
+        return not_taken;
     if (storage_read_sectors(cluster_sector(c), count, back))
         return reading;
-    return memcmp(chunk, back, count * SECTOR) ? bad : NULL;
+    return memcmp(chunk, back, count * SECTOR) ? not_taken : NULL;
+}
+
+/* The first way to write which works three times in a row */
+static const char * find_way(uint32_t differs)
+{
+    const char *why = not_taken;
+
+    g.checking = true;
+    for (int way = 0; way < SD_WRITE_WAYS && why == not_taken && sdguard_on();
+         way++)
+    {
+        sd_ypr0n_set_write_way(way);
+        why = NULL;
+        for (int i = 0; i < 3 && !why; i++)
+            why = try_card(differs);
+        ramlog_printf("write test, way %d: %s", way, why ? why : "good");
+    }
+    g.checking = false;
+    if (why)
+        sd_ypr0n_set_write_way(0);  /* reading can be fast again */
+    return why;
 }
 
 #ifdef YPR0N_USB_HW
@@ -1224,7 +1249,7 @@ const char * sdguard_start(void)
     if (!why)
     {
         g.on = true;
-        why = try_card(differs);
+        why = find_way(differs);
         if (!why && differs != ~0u)
             why = copy_fat_sector(differs);
         if (!why && twice.count)

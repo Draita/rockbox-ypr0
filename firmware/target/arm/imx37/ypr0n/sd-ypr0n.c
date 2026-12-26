@@ -43,6 +43,7 @@
 #include "system.h"
 #include "kernel.h"
 #include "string.h"
+#include <stdio.h>
 #include "logf.h"
 #include "imx37.h"
 #include "ccm-imx37.h"
@@ -88,6 +89,7 @@
 
 #define PRS_CMD_INHIBIT     (1 << 0)
 #define PRS_DATA_INHIBIT    (1 << 1)
+#define PRS_DATA_ACTIVE     (1 << 2)
 #define PRS_WRITE_READY     (1 << 10)
 #define PRS_READ_READY      (1 << 11)
 #define PRS_DAT0_HIGH       (1 << 24)
@@ -105,6 +107,7 @@
 
 #define IRQ_CMD_DONE        0x00000001
 #define IRQ_DATA_DONE       0x00000002
+#define IRQ_WRITE_READY     0x00000010
 #define IRQ_CMD_TIMEOUT     0x00010000
 #define IRQ_CMD_BAD         0x000e0000  /* CRC, end bit, index */
 #define IRQ_CMD_ERRORS      (IRQ_CMD_TIMEOUT | IRQ_CMD_BAD)
@@ -156,8 +159,39 @@ static struct
 #ifdef HAVE_GUARDED_WRITES
     bool storing;           /* there was a write, and the card has not told
                                that it is done with it */
+    int way;                /* how to write, in ways[] */
 #endif
 } esdhc;
+
+#ifdef HAVE_GUARDED_WRITES
+/* Ways to write, the best one first. sdguard_start() takes the first which
+ * works with this card. Nobody has seen the others being needed yet. */
+static const struct
+{
+    uint32_t max_clock;
+    uint16_t blocks;        /* with one command */
+    uint8_t watermark;      /* words that fit when the controller asks */
+} ways[SD_WRITE_WAYS] =
+{
+    { SDMMC_BUS_CLOCK_DEFAULT, MAX_BLOCKS, 128 },
+    { 12000000,                MAX_BLOCKS, 128 },
+    { SDMMC_BUS_CLOCK_DEFAULT, 1,          128 },
+    { 12000000,                1,          128 },
+    { 12000000,                1,          16 },
+};
+
+/* The first thing that went wrong in each way */
+static struct
+{
+    bool failed;
+    uint8_t command;
+    int8_t rc;
+    uint16_t block;
+    uint32_t irqstat, prsstat, r1;
+} trouble[SD_WRITE_WAYS];
+static int write_block;     /* how far the last write got */
+static uint32_t write_r1;   /* the last answer to CMD13 */
+#endif
 
 bool sd_ypr0n_inserted(void)
 {
@@ -291,6 +325,10 @@ static void esdhc_set_bus_clock(void *controller, uint32_t freq)
     if (!esdhc.usable)
         return;
 
+#ifdef HAVE_GUARDED_WRITES
+    freq = MIN(freq, ways[esdhc.way].max_clock);
+#endif
+
     /*
      * MBoot leaves 216 MHz / 12 = 18 MHz (CSCDR1 = 0x01450b21 at 0x700) and
      * Samsung's kernel does not change it, so that is the fastest the card
@@ -369,6 +407,47 @@ void sdmmc_host_write_pass(uint32_t start, int count, bool sector_address)
     pass.sector_address = sector_address;
     pass.start = start;
     pass.end = count > 0 ? start + count : 0;
+}
+
+int sdmmc_host_write_blocks(void)
+{
+    return ways[esdhc.way].blocks;
+}
+
+void sd_ypr0n_set_write_way(int way)
+{
+    mutex_lock(&sd_host.lock);
+    if (way != esdhc.way && way >= 0 && way < SD_WRITE_WAYS)
+    {
+        esdhc.way = way;
+        sd_host.need_reset = true;  /* and with it the clock */
+    }
+    mutex_unlock(&sd_host.lock);
+}
+
+static void note_trouble(int command, int rc)
+{
+    if (trouble[esdhc.way].failed)
+        return;
+    trouble[esdhc.way].failed = true;
+    trouble[esdhc.way].command = command;
+    trouble[esdhc.way].rc = rc;
+    trouble[esdhc.way].block = write_block;
+    trouble[esdhc.way].irqstat = ESDHC_IRQSTAT;
+    trouble[esdhc.way].prsstat = ESDHC_PRSSTAT;
+    trouble[esdhc.way].r1 = write_r1;
+}
+
+bool sd_ypr0n_write_trouble(int way, char *buf, size_t len)
+{
+    if (!trouble[way].failed)
+        return false;
+    snprintf(buf, len, "%d c%d e%d b%d %08lx %08lx %lx", way,
+             trouble[way].command, -trouble[way].rc, trouble[way].block,
+             (unsigned long)trouble[way].irqstat,
+             (unsigned long)trouble[way].prsstat,
+             (unsigned long)trouble[way].r1);
+    return true;
 }
 
 /* CMD24 and CMD25, for sectors which there is a pass for */
@@ -564,29 +643,43 @@ static int esdhc_read_data(const struct sdmmc_host_command *cmd)
 #ifdef HAVE_GUARDED_WRITES
 static int esdhc_write_data(const struct sdmmc_host_command *cmd)
 {
+    const int piece = ways[esdhc.way].watermark * 4;
     const uint8_t *buf = cmd->buffer;
     struct patience p;
     uint32_t status;
 
-    for (int block = 0; block < cmd->nr_blocks; block++)
+    for (int at = 0; at < cmd->nr_blocks * SD_BLOCK_SIZE; at += piece)
     {
-        /* PRS_WRITE_READY means that there is room for a whole block */
+        write_block = at / SD_BLOCK_SIZE;
+
+        /*
+         * PRS_WRITE_READY means that there is room for a piece. It may still
+         * be the one of the piece before: IRQ_WRITE_READY tells that there is
+         * room again. Without it a millisecond is long enough to believe the
+         * first one.
+         */
         patience_start(&p, LIMIT_WRITE_BUSY);
-        while (!(ESDHC_PRSSTAT & PRS_WRITE_READY))
+        for (;;)
         {
             status = ESDHC_IRQSTAT;
-            if ((status & IRQ_DATA_ERRORS) || !patience_wait(&p, true))
+            if (status & IRQ_DATA_ERRORS)
+                return data_error(status);
+            if ((ESDHC_PRSSTAT & PRS_WRITE_READY) &&
+                ((status & IRQ_WRITE_READY) || p.waited > 1000))
+                break;
+            if (!patience_wait(&p, true))
                 return data_error(status);
         }
+        ESDHC_IRQSTAT = IRQ_WRITE_READY;
 
-        for (int i = 0; i < SD_BLOCK_SIZE; i += 4, buf += 4)
+        for (int i = 0; i < piece; i += 4, buf += 4)
         {
             uint32_t word;
             memcpy(&word, buf, 4);
             ESDHC_DATPORT = word;
         }
 
-        if ((block & 7) == 7)
+        if ((at / SD_BLOCK_SIZE & 7) == 7)
             yield();
     }
 
@@ -598,14 +691,23 @@ static int esdhc_write_data(const struct sdmmc_host_command *cmd)
     if (status & IRQ_DATA_ERRORS)
         return data_error(status);
 
-    return wait_present(PRS_DAT0_HIGH, PRS_DAT0_HIGH, LIMIT_WRITE_BUSY)
-            ? SDMMC_STATUS_OK : SDMMC_STATUS_TIMEOUT;
+    /* That can come before the controller is really done (mx_sdhci.c), and an
+     * error after it. If this takes too long the next command tells. */
+    wait_present(PRS_DATA_INHIBIT | PRS_DATA_ACTIVE, 0, LIMIT_IDLE);
+    status = ESDHC_IRQSTAT;
+
+    /* DAT0 may stay low now if the card gets no clock any more. The CMD13s of
+     * sdmmc_host_finish_write() give it one, and ask if it is done. */
+    return (status & IRQ_DATA_ERRORS) ? data_error(status) : SDMMC_STATUS_OK;
 }
 
 bool sdmmc_host_write_settled(void)
 {
-    return esdhc.usable && !esdhc.abort && sd_ypr0n_inserted() &&
-           wait_present(PRS_DAT0_HIGH, PRS_DAT0_HIGH, LIMIT_WRITE_BUSY);
+    mutex_lock(&sd_host.lock);
+    bool settled = sdmmc_host_can_restart() && esdhc.usable && !esdhc.abort &&
+                   sd_ypr0n_inserted();
+    mutex_unlock(&sd_host.lock);
+    return settled;
 }
 #endif /* HAVE_GUARDED_WRITES */
 
@@ -627,6 +729,11 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
     {
         /* PRS_READ_READY means that a whole block is there */
         ESDHC_WML = (cmd->block_len / 4) * 0x00010001;
+#ifdef HAVE_GUARDED_WRITES
+        if (SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_WRITE)
+            ESDHC_WML = ways[esdhc.way].watermark * 0x00010001;
+        write_block = 0;
+#endif
         ESDHC_SYSCTL = (ESDHC_SYSCTL & ~SYSCTL_TIMEOUT_MASK) | SYSCTL_TIMEOUT_MAX;
         /* 0xe000 as Samsung (c0154b20) */
         ESDHC_BLKATTR = (cmd->nr_blocks << 16) | 0xe000 | cmd->block_len;
@@ -666,6 +773,8 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
         *resp = r;
 
 #ifdef HAVE_GUARDED_WRITES
+    if (cmd->command == SD_SEND_STATUS)
+        write_r1 = r.data[0];
     /* its state: "tran" and ready for data, or "data" */
     if (cmd->command == SD_SEND_STATUS &&
         ((r.data[0] >> 8 & 0x1f) == 9 || (r.data[0] >> 9 & 0xf) == 5))
@@ -678,6 +787,13 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
 #endif
     if (data)
         return esdhc_read_data(cmd);
+
+#ifdef HAVE_GUARDED_WRITES
+    /* The end of a write: seen on the player, the card's clock is off by now
+     * (PRSSTAT fe8800f0) and DAT0 stays low. The CMD13s which follow ask. */
+    if (cmd->command == SD_STOP_TRANSMISSION && pass.end)
+        return SDMMC_STATUS_OK;
+#endif
 
     if ((cmd->flags & SDMMC_RESP_BUSY) &&
         !wait_present(PRS_DAT0_HIGH, PRS_DAT0_HIGH, LIMIT_BUSY))
@@ -723,6 +839,10 @@ static int esdhc_submit_command(void *controller,
     if (rc && refused == esdhc.refused)
     {
         logf("sd: cmd%d failed %d", cmd->command, rc);
+#ifdef HAVE_GUARDED_WRITES
+        if (pass.end)
+            note_trouble(cmd->command, rc);
+#endif
         if (cmd->command != SD_SEND_IF_COND)    /* unknown to old cards */
             esdhc.errors++;
         esdhc.app_command = false;

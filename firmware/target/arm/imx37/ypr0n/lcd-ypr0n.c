@@ -22,6 +22,7 @@
 #include "system.h"
 #include "kernel.h"
 #include "lcd.h"
+#include "backlight-target.h"
 #include "lcd-target.h"
 #include "loader-info.h"
 #include "ramlog.h"
@@ -90,7 +91,17 @@ void lcd_init_device(void)
         return;
 
     memset((void *)FRAME, 0, FRAME_BYTES);
-    lcd_set_active(start_linux() || start_ipu() || start_spi());
+    bool on = start_linux();
+    if (!on)
+    {
+        /* A panel in reset is white. The kernel switches the light off for
+         * that too, MBoot has left it on. */
+        backlight_hw_dark(true);
+        on = start_ipu() || start_spi();
+        sleep(HZ/25);           /* the first black picture */
+        backlight_hw_dark(false);
+    }
+    lcd_set_active(on);
     ramlog_printf("lcd: path %d", path);
 }
 

@@ -26,5 +26,7 @@ bool backlight_hw_init(void);
 void backlight_hw_on(void);
 void backlight_hw_off(void);
 void backlight_hw_brightness(int brightness);
+/* Only the light, without lcd_enable(): for the start of the screen */
+void backlight_hw_dark(bool dark);
 
 #endif /* BACKLIGHT_TARGET_H */

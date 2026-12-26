@@ -55,6 +55,11 @@ void backlight_hw_off(void)
 #endif
 }
 
+void backlight_hw_dark(bool dark)
+{
+    pmu_write(BACKLIGHT_REG, 1, dark ? 0x00 : 0xb1);
+}
+
 void backlight_hw_brightness(int brightness)
 {
     brightness = MIN(MAX(brightness, MIN_BRIGHTNESS_SETTING),
