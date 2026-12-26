@@ -30,6 +30,9 @@
 #include "rb_namespace.h"
 #include "string-extra.h"
 #include "guarded_writes.h"
+#ifdef CONFIG_STORAGE_MULTI
+#include "pathfuncs.h"
+#endif
 
 /* Define LOGF_ENABLE to enable logf output in this file */
 //#define LOGF_ENABLE
@@ -488,6 +491,13 @@ static int open_internal_inner1(const char *path, int oflag,
 #ifdef HAVE_READONLY_STORAGE
 #ifdef HAVE_GUARDED_WRITES
     const bool wants = (oflag & (O_CREAT | O_TRUNC | O_ACCMODE)) != 0;
+#ifdef CONFIG_STORAGE_MULTI
+    /* A volume that is only read (internal storage) takes no write at all,
+     * not even opened for both ways: that is for the card's playlist files */
+    const int vol = path_strip_volume(path, NULL, false);
+    if (wants && vol != ROOT_VOLUME && vol >= 0 && vol != SDGUARD_VOLUME)
+        FILE_ERROR_RETURN(EROFS, -1);
+#endif
     if (!wants || !path_is_writable_internal(path))
 #endif
     {
