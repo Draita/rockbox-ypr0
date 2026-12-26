@@ -520,8 +520,8 @@ int usb_audio_request_buf(void)
     // stop playback first thing
     audio_stop();
 
-    // attempt to allocate the receive buffers
-    rx_buffer_handle = core_alloc(REAL_BUF_SIZE);
+    // attempt to allocate the receive buffers (room to start on a cache line)
+    rx_buffer_handle = core_alloc(REAL_BUF_SIZE + CACHEALIGN_SIZE);
     if (rx_buffer_handle < 0)
     {
         alloc_failed = true;
@@ -534,8 +534,10 @@ int usb_audio_request_buf(void)
         // "pin" the allocation so that the core does not move it in memory
         core_pin(rx_buffer_handle);
 
-        // get the pointer to the actual buffer location
-        rx_buffer = core_get_data(rx_buffer_handle);
+        // get the pointer to the actual buffer location. The USB core writes it
+        // behind the cache's back: it owns whole cache lines, and none is dirty.
+        rx_buffer = (unsigned char *)ALIGN_UP((uintptr_t)core_get_data(rx_buffer_handle), CACHEALIGN_SIZE);
+        commit_discard_dcache_range(rx_buffer, REAL_BUF_SIZE);
     }
 
     dsp_buf_handle = core_alloc(NR_BUFFERS * REAL_DSP_BUF_SIZE);
@@ -1330,6 +1332,9 @@ static bool usb_audio_fast_transfer_complete(int ep, int dir, int status, int le
             restore_irq(oldlevel);
             return true;
         }
+
+        /* the core has just written the buffer: drop what the cache has of it */
+        discard_dcache_range(rx_buffer, REAL_BUF_SIZE);
 
         /* store length, queue buffer */
         rx_buf_size[rx_usb_idx] = length;
