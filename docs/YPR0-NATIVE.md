@@ -152,6 +152,19 @@ Each is a separate start menu entry and proves only itself.
 Every stage writes its results to the RAM log. The next Linux start copies it
 to `/mnt/media0/native-log.txt`.
 
+## CPU speed and voltage: not done
+Samsung's kernel does it by writing PLL1, which safety rule 3 forbids. Read in
+the kernel, and seen when it ran in the emulator:
+- Two points (table at 0xC022E578): 532 MHz at 1.05 V and 200 MHz at 0.85 V.
+  `mx37_set_gp_voltage` (0xC00281B0) only drives GPIO1_9: low up to 0.85 V.
+- `set_cpu_freq` (0xC0036084). Up: GPIO1_9 high, wait 100 us, then the speed.
+  Down: the speed, then GPIO1_9 low, no wait.
+- The speed (`_clk_cpu_set_rate`, 0xC0025CAC to 0xC0025D1C): CCSR bit 2 on,
+  PLL1 DP_CTL, DP_OP, DP_MFD and DP_MFN written, restart, wait for the lock
+  without a limit, CCSR bit 2 off. No divider, bus or L2 register.
+- 200 MHz by a divider of the 532 MHz isn't something this kernel does, so it
+  is not known to be safe at 0.85 V.
+
 ## Sleep in Rockbox
 On by default on this branch: Settings, General Settings, System, "Sleep
 Instead of Power Off". Holding Power sleeps, a tap on Power wakes, and System gets a Power
@@ -162,7 +175,12 @@ switch the player off.
   (3, the default). They are `imx37_sleep()`'s levels. Level 3 has not been
   proved on the player yet: stage 5 must say PASSED there first.
 - If level 2 or 3 is refused or fails, it sleeps at level 1 and logs why.
-- After 2 days asleep, counted by the SRTC, the player switches off.
+- After 2 days asleep, counted by the SRTC, the player switches off. A round in
+  which the SRTC makes an impossible jump counts as the time its alarm was set
+  for. If the alarm never comes in level 3, the watchdog restarts the player
+  within 128 s.
+- Playback stops before the sleep and doesn't start by itself afterwards:
+  "Resume Playback" goes on at the same place.
 - The log says "really slept" only if the clocks prove it: in level 3 the GPT
   must stand still while the SRTC runs, for at least 5 seconds.
 - Order: radio and playback stop, settings saved, button released (at most
