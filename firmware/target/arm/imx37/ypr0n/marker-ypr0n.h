@@ -29,6 +29,7 @@
 #define STEP_NONE       0           /* all is well */
 #define STEP_LOADING    2           /* reading Rockbox */
 #define STEP_ROCKBOX    3           /* started, not yet known to be good */
+#define STEP_LINUX      16          /* LightROM at the next start */
 
 struct start_marker { unsigned int magic, count, step, check; };
 

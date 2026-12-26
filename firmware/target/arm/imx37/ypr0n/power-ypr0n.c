@@ -51,7 +51,10 @@ void power_off(void)
      * interrupt. There is no I2C there, so restart: MBoot then switches off. */
     asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
     if ((cpsr & 0x1f) != 0x1f)
+    {
+        marker_set_step(STEP_LINUX);
         system_reboot();
+    }
 #ifdef HAVE_GUARDED_WRITES
     sdguard_finish();
 #endif
@@ -63,7 +66,8 @@ void power_off(void)
     gpio_mute(true);
     pmu_write(0x20, 0, 0x03);
 
-    /* Still here: a restart is the next best */
+    /* Still here: a restart is the next best, to LightROM */
     udelay(1000000);
+    marker_set_step(STEP_LINUX);
     system_reboot();
 }
