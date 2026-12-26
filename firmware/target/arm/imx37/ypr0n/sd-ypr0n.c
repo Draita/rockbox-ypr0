@@ -788,6 +788,13 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
     if (data)
         return esdhc_read_data(cmd);
 
+#ifdef HAVE_GUARDED_WRITES
+    /* The end of a write: seen on the player, the card's clock is off by now
+     * (PRSSTAT fe8800f0) and DAT0 stays low. The CMD13s which follow ask. */
+    if (cmd->command == SD_STOP_TRANSMISSION && pass.end)
+        return SDMMC_STATUS_OK;
+#endif
+
     if ((cmd->flags & SDMMC_RESP_BUSY) &&
         !wait_present(PRS_DAT0_HIGH, PRS_DAT0_HIGH, LIMIT_BUSY))
         return SDMMC_STATUS_TIMEOUT;
