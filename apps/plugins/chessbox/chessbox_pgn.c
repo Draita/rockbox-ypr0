@@ -64,12 +64,16 @@ static void process_tag(struct pgn_game_node* game, char* buffer){
     char tag_value[255];
     short pos=0, pos2=0;
     while (buffer[pos+1] != ' '){
+        if (buffer[pos+1] == '\0' || pos >= (short)sizeof(tag_type) - 1)
+            return; /* damaged, or none of those below */
         tag_type[pos] = buffer[pos+1];
         pos++;
     }
     tag_type[pos] = '\0';
+    if (buffer[pos+2] != '"')
+        return;
     pos+=3;
-    while (buffer[pos] != '"'){
+    while (buffer[pos] != '"' && buffer[pos] != '\0'){
         tag_value[pos2] = buffer[pos];
         pos++; pos2++;
     }
@@ -87,24 +91,27 @@ static void process_tag(struct pgn_game_node* game, char* buffer){
         rb->strcpy(game->black_player, tag_value);
     }
     if (rb->strcmp(tag_type,"Result") == 0){
-        rb->strcpy(game->result, tag_value);
+        rb->strlcpy(game->result, tag_value, sizeof(game->result));
     }
     if (rb->strcmp(tag_type,"Date") == 0){
-        rb->strcpy(game->game_date, tag_value);
+        rb->strlcpy(game->game_date, tag_value, sizeof(game->game_date));
     }
 }
 
 static unsigned short get_next_token(const char* line_buffer, unsigned short initial_pos,
-                              char* token_buffer){
+                              char* token_buffer, size_t size){
     unsigned short pos, token_pos=0;
     for (pos = initial_pos;line_buffer[pos] == ' ' || line_buffer[pos] == '.';pos++);
-    do {
-        token_buffer[token_pos] = line_buffer[pos];
-        pos++; token_pos++;
-    } while (line_buffer[pos] != ' ' && line_buffer[pos] != '.'
-             && line_buffer[pos] != '\0');
+    while (line_buffer[pos] != ' ' && line_buffer[pos] != '.'
+             && line_buffer[pos] != '\0'){
+        /* a word of a comment can be longer than any move */
+        if (token_pos < size - 1)
+            token_buffer[token_pos++] = line_buffer[pos];
+        pos++;
+    }
     /* ignore annotations */
-    while (token_buffer[token_pos-1] == '!' || token_buffer[token_pos-1] == '?'){
+    while (token_pos > 0 && (token_buffer[token_pos-1] == '!'
+                             || token_buffer[token_pos-1] == '?')){
         token_pos--;
     }
     token_buffer[token_pos] = '\0';
@@ -726,7 +733,8 @@ void pgn_parse_game(const char* filename,
         }
         pos = 0;
         while (pos < rb->strlen(line_buffer)){
-            pos = get_next_token(line_buffer, pos, token_buffer);
+            pos = get_next_token(line_buffer, pos, token_buffer,
+                                 sizeof token_buffer);
             if ((token_buffer[0] >= 'A' && token_buffer[0] <= 'Z')
                 || (token_buffer[0] >= 'a' && token_buffer[0] <= 'z')
                 || (token_buffer[0] == '0' && token_buffer[2] != '1')){
