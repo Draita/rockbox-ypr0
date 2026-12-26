@@ -75,6 +75,7 @@
 #define LCD_DEPTH  24
 #define LCD_PIXELFORMAT RGB888
 #define HAVE_LCD_ENABLE
+#define HAVE_LCD_SCANOUT        /* plugins can draw in what the screen shows */
 
 #define HAVE_BACKLIGHT
 #define HAVE_BACKLIGHT_BRIGHTNESS
@@ -147,6 +148,7 @@
 #define USB_PRODUCT_ID          0x5124
 #define USB_STORAGE_ONLY        /* no other class: keys, sound, clock */
 #define USB_FAIL_SOFT           /* what goes wrong ends USB, not Rockbox */
+#define USB_STORAGE_OWN_BUFFER  /* 128 kB: a plugin may hold all other memory */
 #define USB_EXTRA_STACK         0x800 /* checks the card after a PC had it */
 #define HAVE_STORAGE_READONLY   /* the PC is told so */
 #else

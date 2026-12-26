@@ -290,10 +290,10 @@ typedef struct
     ctr_flush_invalidate_cache();
   }
 #elif defined(ROCKBOX_NATIVE)
-  extern void gpsp_cache_sync(void);
+  extern void gpsp_cache_sync(void *start, void *end);
   extern void gpsp_bad_jump(u32 pc);
   void platform_cache_sync(void *baseaddr, void *endptr) {
-    gpsp_cache_sync();
+    gpsp_cache_sync(baseaddr, endptr);
   }
 #elif defined(ARM_ARCH) || defined(ARM64_ARCH)
   void platform_cache_sync(void *baseaddr, void *endptr) {
@@ -309,11 +309,6 @@ typedef struct
 #endif
 
 void translate_icache_sync() {
-#ifdef ROCKBOX_NATIVE
-    // One call does the whole cache, so not once for each of the two
-    if (last_rom_translation_ptr < rom_translation_ptr)
-        last_ram_translation_ptr = ram_translation_ptr;
-#endif
     // Cache emitted code can only grow
     if (last_rom_translation_ptr < rom_translation_ptr) {
         platform_cache_sync(last_rom_translation_ptr, rom_translation_ptr);

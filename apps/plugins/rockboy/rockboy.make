@@ -38,6 +38,11 @@ $(ROCKBOY_OBJDIR)/rockboy.ovl: $(ROCKBOY_OBJ) $(ROCKBOY_OUTLDS)
 		-lgcc $(ROCKBOY_OVLFLAGS)
 	$(call PRINTS,LD $(@F))$(call objcopy_plugin,$(basename $@).elf,$@)
 
+# There is room enough for faster code
+ifeq ($(MODELNAME),samsungypr0n)
+$(ROCKBOY_OBJDIR)/rockboy.rock: PLUGINFLAGS += -O2
+endif
+
 # special rule to build with devkitarm gcc
 ifeq ($(APP_TYPE),3ds-homebrew)
 $(ROCKBOY_OBJDIR)/rockboy.rock: PLUGINFLAGS += -O3

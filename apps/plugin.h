@@ -181,7 +181,7 @@ int plugin_open(const char *plugin, const char *parameter);
  * when this happens please take the opportunity to sort in
  * any new functions "waiting" at the end of the list.
  */
-#define PLUGIN_API_VERSION 287
+#define PLUGIN_API_VERSION 288
 
 /* 239 Marks the removal of ARCHOS HWCODEC and CHARCELL */
 
@@ -1072,6 +1072,9 @@ struct plugin_api {
 #endif
 #ifdef HAVE_SUSPEND
     void (*plugin_atexit)(void (*cleanup)(void));
+#endif
+#ifdef HAVE_LCD_SCANOUT
+    void *(*lcd_get_scanout)(void);
 #endif
 };
 

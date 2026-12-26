@@ -32,10 +32,12 @@ GPSP_OBJ := $(GPSP_OBJDIR)/rockbox.o \
 OTHER_SRC += $(GPSP_SRCDIR)/rockbox.c
 
 ifeq ($(MODELNAME),samsungypr0n)
-GPSP_OBJ += $(GPSP_OBJDIR)/native.o
-OTHER_SRC += $(GPSP_SRCDIR)/native.c
+GPSP_OBJ += $(GPSP_OBJDIR)/native.o $(GPSP_OBJDIR)/blit.o
+OTHER_SRC += $(GPSP_SRCDIR)/native.c $(GPSP_SRCDIR)/blit.S
 GPSP_LIB := $(TLSFLIB)
 GPSP_PLATFORM := -DROCKBOX_NATIVE -fno-pic
+# Drawing is about half of the work, this makes it a fifth faster
+$(GPSP_OBJDIR)/core/video.o: GPSP_FLAGS += -O3
 else
 GPSP_PLATFORM := -DMMAP_JIT_CACHE
 endif

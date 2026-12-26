@@ -132,6 +132,12 @@ void lcd_enable(bool enable)
     }
 }
 
+void *lcd_get_scanout(void)
+{
+    /* Over SPI the panel has to be sent the pixels, see lcd_update_rect() */
+    return lcd_active() && path != LCD_PATH_SPI ? (void *)FRAME : NULL;
+}
+
 void lcd_update_rect(int x, int y, int width, int height)
 {
     if (!lcd_active())

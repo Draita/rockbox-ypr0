@@ -539,6 +539,13 @@ extern void lcd_enable(bool on);
 /* Put the LCD into a power saving state deeper than lcd_enable(false). */
 extern void lcd_sleep(void);
 #endif /* HAVE_LCD_SLEEP */
+#ifdef HAVE_LCD_SCANOUT
+/* The memory that the screen is showing, in the layout of the framebuffer, or
+ * NULL if it can't be drawn in now. It is not cached: write whole words, don't
+ * read. Ask again for each picture. */
+extern void *lcd_get_scanout(void);
+#endif
+
 #if defined(HAVE_LCD_ENABLE) || defined(HAVE_LCD_SLEEP)
 /* Register a hook that is called when the lcd is powered and after the
  * framebuffer data is synchronized */

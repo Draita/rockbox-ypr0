@@ -526,6 +526,13 @@ static void start_receiving_commands(void)
     if (usb_handle > 0)
         return; /* already receiving */
 
+#ifdef USB_STORAGE_OWN_BUFFER
+    /* Not from buflib: the USB screen also runs from inside a plugin, which
+     * may hold all of that until it ends */
+    static unsigned char own_buffer[ALLOCATE_BUFFER_SIZE + MAX_CBW_SIZE + 31];
+    usb_handle = 1;
+    buffer = own_buffer;
+#else
     // Add 31 to handle worst-case misalignment
     usb_handle = core_alloc_ex(ALLOCATE_BUFFER_SIZE + MAX_CBW_SIZE + 31,
                                &buflib_ops_locked);
@@ -535,6 +542,7 @@ static void start_receiving_commands(void)
     }
 
     buffer = core_get_data(usb_handle);
+#endif
 #if defined(UNCACHED_ADDR) && CONFIG_CPU != AS3525
     cbw_buffer = (void *)UNCACHED_ADDR((unsigned int)(buffer+31) & 0xffffffe0);
 #else
@@ -582,7 +590,9 @@ static int usb_storage_init_connection(void)
 void usb_storage_disconnect(void)
 {
     out_data = false;
-#ifndef USB_STATIC_ALLOC
+#ifdef USB_STORAGE_OWN_BUFFER
+    usb_handle = 0;
+#elif !defined(USB_STATIC_ALLOC)
     usb_handle = core_free(usb_handle);
 #endif
 }
