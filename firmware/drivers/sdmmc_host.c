@@ -1302,6 +1302,10 @@ static int sdmmc_host_transfer(struct sdmmc_host *host,
     int retries = 0;
 #endif
     int max_nr_blocks = MAX(host->config.max_nr_blocks, 1);
+#ifdef HAVE_GUARDED_WRITES
+    if (data_dir == SDMMC_DATA_WRITE)
+        max_nr_blocks = MIN(max_nr_blocks, sdmmc_host_write_blocks());
+#endif
     while (count > 0)
     {
         int xfer_count = count;

@@ -38,6 +38,13 @@ void sd_ypr0n_allow_high_speed(bool allow);
 /* Commands which failed since the start. sdmmc_host tries again by itself. */
 unsigned int sd_ypr0n_errors(void);
 
+/* For sdguard_start(): with which of the ways in sd-ypr0n.c to write */
+#define SD_WRITE_WAYS   5
+void sd_ypr0n_set_write_way(int way);
+/* What went wrong first in a way: command, error, block, IRQSTAT, PRSSTAT and
+ * the last card status. False if nothing did. */
+bool sd_ypr0n_write_trouble(int way, char *buf, size_t len);
+
 #ifdef HAVE_SUSPEND
 /* Around a sleep, from the main thread. In between nobody gets to the card. */
 void sd_ypr0n_suspend(void);
