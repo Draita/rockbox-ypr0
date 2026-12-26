@@ -169,6 +169,9 @@ static const char *clocks_on(void)
 #include "usb.h"
 #include "usb_core.h"
 #include "usb_drv.h"
+#ifdef USB_STORAGE_FLASH_LUN
+#include "flash-ypr0n.h"
+#endif
 
 #define USB_CMD         USB_REG(0x140)
 #define CMD_RUN         (1 << 0)
@@ -434,6 +437,18 @@ static void announce(bool on)
     usb_status_event(on ? USB_INSERTED : USB_EXTRACTED);
 }
 
+#ifdef USB_STORAGE_FLASH_LUN
+/* Before the PC is told of anything, so that this can't hold up the card: it
+ * may take seconds. What goes wrong is in the RAM log, and the PC then sees the
+ * card alone. */
+static void open_flash(void)
+{
+    int prio = thread_set_priority(thread_self(), PRIORITY_BACKGROUND);
+    flash_ypr0n_open();
+    thread_set_priority(thread_self(), prio);
+}
+#endif
+
 /* A PC, a charger, or not known: then it is tried for 10 s if a PC is there.
  * Nobody else is told of a charger, so nothing changes. */
 static void cable_thread(void)
@@ -469,7 +484,12 @@ static void cable_thread(void)
             state = type == TYPE_CHARGER ? DONE : USB;
             failed = ejected = false;
             if (state == USB)
+            {
+#ifdef USB_STORAGE_FLASH_LUN
+                open_flash();
+#endif
                 announce(true);
+            }
         }
         else if (state == USB &&
                  (failed ||
@@ -480,6 +500,10 @@ static void cable_thread(void)
             announce(false);
             state = DONE;       /* until the cable is out */
         }
+#ifdef USB_STORAGE_FLASH_LUN
+        if (state != USB && !running)
+            flash_ypr0n_close();
+#endif
     }
 }
 

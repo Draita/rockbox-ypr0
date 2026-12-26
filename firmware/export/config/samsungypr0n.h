@@ -158,6 +158,13 @@
 #define USB_NONE
 #endif
 
+/* Internal storage, only to read: docs/YPR0-FLASH.md. Off unless Rockbox is
+ * built with YPR0N_FLASH_READ and YPR0N_USB. Rockbox itself doesn't use it, a
+ * PC sees it as a second drive. */
+#if defined(YPR0N_FLASH_READ) && defined(YPR0N_USB_HW) && !defined(BOOTLOADER)
+#define USB_STORAGE_FLASH_LUN
+#endif
+
 /** Memory **/
 #define CODEC_SIZE         0x80000
 /* As under Linux, so that the same plugins fit */
