@@ -86,7 +86,8 @@ struct MIDIfile * loadFile(const char * filename)
 
     midi_debug("File has %d tracks.", mfload->numTracks);
 
-    while(! eof(file) && track < mfload->numTracks)
+    while(! eof(file) && track < mfload->numTracks &&
+          track < (int)ARRAYLEN(mfload->tracks))
     {
         unsigned char id = readID(file);
 
@@ -115,13 +116,15 @@ struct MIDIfile * loadFile(const char * filename)
         {
             midi_debug("SKIPPING TRACK");
             int len = readFourBytes(file);
-            while(--len)
-                readChar(file);
+            if (len < 0 || rb->lseek(file, len, SEEK_CUR) < 0)
+                break;
         }
     }
 
+    /* cut off, or more than fit */
+    mfload->numTracks = track;
     rb->close(file);
-    return mfload;
+    return track > 0 ? mfload : NULL;
 
 }
 
@@ -137,6 +140,9 @@ static int readEvent(int file, void * dest)
 
     if(ev == NULL)
         ev = &dummy; /* If we are just counting events instead of loading them */
+
+    if(eof(file))
+        return 0; /* cut off: play what is there */
 
     ev->delta = readVarData(file);
 
@@ -228,9 +234,8 @@ static int readEvent(int file, void * dest)
                  * Don't allocate anything, just see how much it would take
                  * To make memory usage efficient
                  */
-                unsigned int a=0;
-                for(a=0; a<ev->len; a++)
-                    readChar(file); //Skip skip
+                if (rb->lseek(file, ev->len, SEEK_CUR) < 0)
+                    return -1;
             }
 
             if(ev->d1 == 0x2F)
@@ -241,11 +246,11 @@ static int readEvent(int file, void * dest)
         {
             rStatus = t;
             ev->status = t;
-            ev->d1 = readChar(file);
+            ev->d1 = readChar(file) & 0x7F; /* they index tables */
 
             if (  ((t & 0xF0) != 0xD0) && ((t & 0xF0) != 0xC0) && ((t & 0xF0) > 0x40) )
             {
-                ev->d2 = readChar(file);
+                ev->d2 = readChar(file) & 0x7F;
             } else
                 ev->d2 = 127;
         }
@@ -255,7 +260,7 @@ static int readEvent(int file, void * dest)
         ev->d1 = t;
         if (  ((rStatus & 0xF0) != 0xD0) && ((rStatus & 0xF0) != 0xC0) && ((rStatus & 0xF0) > 0x40) )
         {
-            ev->d2 = readChar(file);
+            ev->d2 = readChar(file) & 0x7F;
         } else
             ev->d2 = 127;
     }
