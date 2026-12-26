@@ -613,7 +613,12 @@ bool queue_peek_ex(struct event_queue *q, struct queue_event *ev,
                 q->events[dst] = q->events[src];
                 /* Keep sender wait list in sync */
                 if(q->send)
+                {
                     q->send->senders[dst] = q->send->senders[src];
+                    /* The old head is free now. Left here, the next message in
+                       this slot would wake the thread, whatever it waits for */
+                    q->send->senders[src] = NULL;
+                }
             }
         }
 
