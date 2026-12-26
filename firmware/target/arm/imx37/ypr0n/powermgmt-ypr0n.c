@@ -217,8 +217,9 @@ static void no_press_tick(void)
             return;
         }
     }
-    /* Music can go on by itself after a start, and so can the database */
-    if (audio_status() == AUDIO_STATUS_PLAY ||
+    /* Music can go on by itself after a start, and so can the database. And
+     * while it charges: switching off drops the current to 55 mA */
+    if (audio_status() == AUDIO_STATUS_PLAY || charger_is_charging() ||
 #ifdef YPR0N_USB_HW
         usb_inserted() ||   /* a PC, not a charger */
 #endif
@@ -326,6 +327,11 @@ int _battery_voltage(void)
                           CURRENT_BACKLIGHT) * 3 / 2)
 
 static enum { CABLE_OUT, CHARGES, STOPPED } charger;
+
+bool charger_is_charging(void)
+{
+    return charger == CHARGES;
+}
 static int charger_is = -1;     /* what 0x19.1 has for sure, or -1 */
 
 static void charger_stop(const char *why, long ticks)
@@ -344,6 +350,8 @@ static bool charger_set(int value)
 static void charger_step(int status)
 {
     static long next, last, full_since, out_since, on_at, failed_at;
+    static long low_since, volt_next;   /* STOPPED, cable in, battery low */
+    static bool restarted;      /* the cable may start charging once again */
     static long used;           /* ticks with 350 mA */
     static int in, out, full;   /* how often in a row */
     static bool was_on, failed;
@@ -369,6 +377,8 @@ static void charger_step(int status)
         else if (TIME_AFTER(now, out_since + HZ*60))
             used = 0;           /* not after every hiccup of a loose cable */
         charger = CABLE_OUT;
+        restarted = false;
+        low_since = 0;
     }
     else if (charger == CHARGES)
     {
@@ -382,6 +392,32 @@ static void charger_step(int status)
             full_since = now;
         else if (full >= 60 && TIME_AFTER(now, full_since + HZ*60))
             charger_stop("full", used);
+    }
+    else if (charger == STOPPED && cable && !restarted &&
+             used < CHARGE_LIMIT * HZ)
+    {
+        /* At 0x5d with the cable in the player may run from the battery (not
+         * known): when it is below 4.00 V for 5 minutes, once, 0x5c again.
+         * The time limit and "full" stop it as before. */
+        if (TIME_AFTER(now, volt_next))
+        {
+            int mv = _battery_voltage();
+            volt_next = now + HZ*5;
+            if (mv >= 4000)
+                low_since = 0;
+            else if (!low_since)
+                low_since = now;
+            else if (TIME_AFTER(now, low_since + HZ*300))
+            {
+                ramlog_printf("charger: again, %d mV", mv);
+                restarted = true;
+                charger = CHARGES;
+                on_at = now;
+                full = 0;
+                if (!charger_set(CHARGER_FULL))
+                    charger_stop("350 mA not set", used);
+            }
+        }
     }
     else if (charger == CABLE_OUT && in >= 6 && charger_is == CHARGER_LOW &&
              (!was_on || TIME_AFTER(now, on_at + HZ*10)))

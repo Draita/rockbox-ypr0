@@ -49,6 +49,8 @@ bool pmu_identified(void);
 void battery_watch_init(void);
 /* The same file. Before switching off: nobody watches the charger then */
 void charger_close(void);
+/* The same file: 350 mA is on. Then Rockbox does not switch itself off. */
+bool charger_is_charging(void);
 /* The same file, for sleep. Works with interrupts off. */
 enum sleep_battery { SLEEP_BATTERY_GOOD, SLEEP_BATTERY_LOW, SLEEP_BATTERY_LOST };
 enum sleep_battery battery_in_sleep(void);
