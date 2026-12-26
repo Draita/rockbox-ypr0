@@ -421,6 +421,8 @@ end
 
 if start_x and start_y then
     file = io.open(fname, "w")
-    file:write(start_x, "\n", start_y, "\n", start_z or 0, "\n", scale_x or 1, "\n", scale_y or 1, "\n")
-    io.close( file )
+    if file then
+        file:write(start_x, "\n", start_y, "\n", start_z or 0, "\n", scale_x or 1, "\n", scale_y or 1, "\n")
+        io.close( file )
+    end
 end

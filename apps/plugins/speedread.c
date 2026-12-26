@@ -361,6 +361,11 @@ static void save_bookmark(const char *fname, int wpm)
     /* copy every line except the one to be changed */
     int bookmark_fd = rb->open(BOOKMARK_FILE, O_RDONLY);
     int tmp_fd = rb->open(BOOKMARK_FILE ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if(tmp_fd < 0)
+    {
+        rb->close(bookmark_fd);
+        return;
+    }
     if(bookmark_fd >= 0)
     {
         while(1)
@@ -462,6 +467,8 @@ static void new_font(const char *path)
 static void save_font(const char *path)
 {
     int font_fd = rb->open(CONFIG_FILE, O_WRONLY | O_TRUNC | O_CREAT, 0666);
+    if(font_fd < 0)
+        return;
     rb->write(font_fd, path, rb->strlen(path));
     rb->close(font_fd);
 }

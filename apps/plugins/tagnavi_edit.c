@@ -3115,7 +3115,11 @@ static bool more_options(void)
                     if (rb->file_exists(USER_FILE))
                     {
                         rb->remove(BAK_FILE);
-                        rb->rename(USER_FILE, BAK_FILE);
+                        if (rb->rename(USER_FILE, BAK_FILE) < 0)
+                        {
+                            rb->splash(HZ * 2, "Couldn't write the file");
+                            break;
+                        }
                     }
                     rb->tagtree_request_reload();
                     if (load(STOCK_FILE))

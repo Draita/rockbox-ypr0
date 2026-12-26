@@ -215,6 +215,6 @@ void save_settings(void)
     }
 }
 
-void save_settings_wo_gui(void){
-    clock_settings_save(&clock_settings, settings_filename);
+bool save_settings_wo_gui(void){
+    return clock_settings_save(&clock_settings, settings_filename) == SAVED;
 }

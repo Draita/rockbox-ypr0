@@ -165,8 +165,8 @@ static int menu_general_settings(void){
                     save_settings_wo_gui();
                 break;
             case 6:
-                save_settings_wo_gui();
-                rb->splash(HZ, ID2P(LANG_SETTINGS_SAVED));
+                if(save_settings_wo_gui())
+                    rb->splash(HZ, ID2P(LANG_SETTINGS_SAVED));
                 break;
             case 7:
                 if (rb->yesno_pop_confirm(ID2P(LANG_RESET)))

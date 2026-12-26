@@ -81,6 +81,6 @@ void apply_backlight_setting(int backlight_setting);
 void clock_settings_reset(struct clock_settings* settings);
 void load_settings(void);
 void save_settings(void);
-void save_settings_wo_gui(void);
+bool save_settings_wo_gui(void);
 
 #endif /* _CLOCK_SETTINGS_ */
