@@ -1073,6 +1073,9 @@ struct plugin_api {
 #ifdef HAVE_SUSPEND
     void (*plugin_atexit)(void (*cleanup)(void));
 #endif
+#ifdef HAVE_LCD_SCANOUT
+    void *(*lcd_get_scanout)(void);
+#endif
 };
 
 /* plugin header */

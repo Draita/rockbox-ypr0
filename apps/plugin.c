@@ -1267,6 +1267,9 @@ static const struct plugin_api rockbox_api = {
 #ifdef HAVE_SUSPEND
     plugin_atexit,
 #endif
+#ifdef HAVE_LCD_SCANOUT
+    lcd_get_scanout,
+#endif
 };
 
 #ifdef HAVE_SUSPEND

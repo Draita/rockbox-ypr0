@@ -65,6 +65,7 @@
 #define LCD_DEPTH  24
 #define LCD_PIXELFORMAT RGB888
 #define HAVE_LCD_ENABLE
+#define HAVE_LCD_SCANOUT        /* plugins can draw in what the screen shows */
 
 #define HAVE_BACKLIGHT
 #define HAVE_BACKLIGHT_BRIGHTNESS

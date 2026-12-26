@@ -494,6 +494,19 @@ builds compared), except for the following.
 | CPU | always 532 MHz, but it stops when idle | rule 3. Under Linux 200 or 532 MHz, and it never stops (`mxc_jtag_enabled`) |
 | Directory cache, database in RAM | there | hosted Linux has its own cache |
 
+## Game Boy emulators
+gpSP and Rockboy draw straight into the picture that the IPU sends:
+`rb->lcd_get_scanout()` gives its address (`FRAME`, 24 bit, not cached). It
+returns NULL when the screen is off or gets its pixels over SPI; then they draw
+in Rockbox's framebuffer and call `lcd_update()`, as Rockboy also does for a
+rotated picture or with its statistics on. The framebuffer doesn't have the
+game's picture in it, only what is around it. No register of the IPU is touched,
+so nothing has to be put back at the end.
+
+New code from gpSP's translator is only cleaned from L1 (`gpsp_cache_sync()`):
+L2 is behind both L1 caches, so it can stay. The IPU could fetch RGB565 itself,
+but that would only save about 3 % of the time of a frame.
+
 ## The offline map (`aarhusmap.rock`)
 Its source is in its own repository, not here; `env/build-native.sh` there builds
 it against this tree. The plugin goes in `/.rocknative/rocks/apps`, the map files
