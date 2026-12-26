@@ -181,10 +181,12 @@ int plugin_open(const char *plugin, const char *parameter);
  * when this happens please take the opportunity to sort in
  * any new functions "waiting" at the end of the list.
  */
+#define PLUGIN_API_VERSION_NORMAL 287
 #if defined(SAMSUNG_YPR0N) && defined(HAVE_ADJUSTABLE_CPU_FREQ)
-#define PLUGIN_API_VERSION 10287 /* the plugins of the other build don't fit */
+/* The plugins of the other build don't fit */
+#define PLUGIN_API_VERSION (10000 + PLUGIN_API_VERSION_NORMAL)
 #else
-#define PLUGIN_API_VERSION 287
+#define PLUGIN_API_VERSION PLUGIN_API_VERSION_NORMAL
 #endif
 
 /* 239 Marks the removal of ARCHOS HWCODEC and CHARCELL */

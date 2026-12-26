@@ -184,8 +184,8 @@ It needs its own plugins and refuses those of another build. Rockbox then runs
 at 200 MHz and 0.85 V, and at 532 MHz and 1.05 V while it is boosted: while it
 starts, for a second after a button, when it reads from the card, and when the
 decoded sound runs low. `cpufreq-imx37.c`:
-- Up: voltage, 200 us, PLL1. Down: PLL1, voltage. Never fast unless the pin
-  reads high, never the low voltage unless the CPU is at 200 MHz.
+- Up: voltage, 200 us, PLL1. Down: PLL1, voltage. Never fast unless GPIO1
+  has the pin set, never the low voltage unless the CPU is at 200 MHz.
 - The CPU has 24 MHz while the PLL locks, about 0.1 ms. Interrupts are off then,
   or they would come too late for the sound's FIFO, which it fills itself.
 - Only the CPU runs from PLL1. If any clock is not as expected it does nothing.

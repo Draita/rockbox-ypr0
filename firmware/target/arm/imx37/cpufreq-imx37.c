@@ -101,8 +101,17 @@ static bool set_pll(const struct point *p)
     const char *error = NULL;
     int oldlevel = irq_off_with_sound();
 
+    /* wdt_tick() can have come in before that, and it stays fast then */
+    if (p == &slow && stay_fast)
+    {
+        restore_irq(oldlevel);
+        return false;
+    }
+
+    /* This is what GPIO1 was told, not the pin. PSR can't tell either: on a
+     * player it doesn't follow the outputs (hardware report, c3f84000 on). */
     if (p == &fast && !(GPIO1_DR & VOLTAGE_PIN))
-        error = "voltage pin stays low";
+        error = "voltage pin isn't set";
     else
     {
         CCM_CCSR |= CCSR_PLL1_STEP;
