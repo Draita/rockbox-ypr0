@@ -231,7 +231,9 @@ static bool pl_ctl_load(struct pl_ctl *f)
  * off, so there are never halves of a line. */
 static void pl_ctl_keep(struct pl_ctl *f)
 {
-    if (f != &pl_ctl[0] || f->on_card || !sdguard_on())
+    /* Not waiting for the check of the card: this is the start, with the
+     * resumed playlist. playlist_check_done() makes up for it. */
+    if (f != &pl_ctl[0] || f->on_card || !sdguard_on_nowait())
         return;
 
     if (!f->exists)
@@ -307,6 +309,14 @@ static int pl_ctl_fsync(int fd)
         pl_ctl_keep(pl_ctl_by_fd(fd));
     return pl_ctl_by_fd(fd) ? 0 : fsync(fd);
 }
+
+#ifdef YPR0N_BACKGROUND_CHECK
+/* The check of the card said yes: what was kept in RAM so far goes there */
+void playlist_check_done(void)
+{
+    pl_ctl_keep(&pl_ctl[0]);
+}
+#endif
 
 static off_t pl_ctl_filesize(int fd)
 {

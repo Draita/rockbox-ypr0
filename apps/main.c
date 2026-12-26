@@ -201,6 +201,10 @@ static void boot_log_write(void)
 #endif
 
 static void init(void);
+#ifdef YPR0N_BACKGROUND_CHECK
+static bool status_save_later, player_name_later;
+static void write_player_name(void);
+#endif
 /* main(), and various functions called by main() and init() may be
  * be INIT_ATTR. These functions must not be called after the final call
  * to root_menu() at the end of main()
@@ -246,6 +250,15 @@ int main(void)
 
 #if !defined(BOOTLOADER)
     allocate_playback_log();
+#ifdef YPR0N_BACKGROUND_CHECK
+    if (!file_exists(ROCKBOX_DIR"/playername.txt"))
+    {
+        if (sdguard_on_nowait())
+            write_player_name();
+        else
+            player_name_later = true;
+    }
+#else
     if (!file_exists(ROCKBOX_DIR"/playername.txt"))
     {
         int fd = open(ROCKBOX_DIR"/playername.txt", O_CREAT|O_WRONLY|O_TRUNC, 0666);
@@ -255,6 +268,7 @@ int main(void)
             close(fd);
         }
     }
+#endif
 #endif
 
 #ifdef AUTOROCK
@@ -288,6 +302,9 @@ int main(void)
      * see definition of INIT_ATTR in config.h */
     BOOT_MARK("menus");
     BOOT_LOG_WRITE();
+#ifdef YPR0N_BACKGROUND_CHECK
+    sdguard_init_done();    /* from here the check reads as fast as it can */
+#endif
     CHART(">root_menu");
     root_menu();
 }
@@ -336,6 +353,20 @@ int show_logo_boot( void )
     return 0;
 }
 
+#ifdef YPR0N_BACKGROUND_CHECK
+/* What init() writes if there is anything to write waits for the check of the
+ * card: not in init(), then, but when SYS_WRITES_CHECKED comes */
+static void write_player_name(void)
+{
+    int fd = open(ROCKBOX_DIR"/playername.txt", O_CREAT|O_WRONLY|O_TRUNC, 0666);
+    if (fd >= 0)
+    {
+        fdprintf(fd, "%s", MODEL_NAME);
+        close(fd);
+    }
+}
+#endif
+
 #ifdef HAVE_DIRCACHE
 static int INIT_ATTR init_dircache(bool preinit)
 {
@@ -375,6 +406,11 @@ static int INIT_ATTR init_dircache(bool preinit)
             struct dircache_info info;
             dircache_get_info(&info);
             global_status.dircache_size = info.size;
+#ifdef YPR0N_BACKGROUND_CHECK
+            if (!sdguard_on_nowait())
+                status_save_later = true;
+            else
+#endif
             status_save(true);
         }
         /* else don't wait or already enabled by load */
@@ -526,6 +562,15 @@ static void init(void)
 void sdguard_progress(void)
 {
     static int count;
+#ifdef YPR0N_BACKGROUND_CHECK
+    /* The check in its own thread: no feeding, a main thread which hangs
+     * must be seen. It yields every time, music and menu go first. */
+    if (sdguard_background())
+    {
+        yield();
+        return;
+    }
+#endif
     wdt_feed();
     if (++count % 16 == 0)
         yield();
@@ -566,12 +611,64 @@ static unsigned int INIT_ATTR sound_start(void)
     return id;
 }
 
+#ifdef YPR0N_BACKGROUND_CHECK
+/* what didn't work, for who looks into it. After the check: it writes. */
+static void write_trouble_file(void)
+{
+    int fd = -1;
+    for (int i = 0; i < SD_WRITE_WAYS; i++)
+    {
+        char text[60];
+        if (!sd_ypr0n_write_trouble(i, text, sizeof(text)))
+            continue;
+        if (fd < 0)
+            fd = open(ROCKBOX_DIR "/sd-write.txt",
+                      O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (fd >= 0)
+            fdprintf(fd, "%s\n", text);
+    }
+    if (fd >= 0)
+        close(fd);
+}
+
+/* SYS_WRITES_CHECKED, in the main thread: the check is over */
+void sdguard_checked(void)
+{
+    static bool done;
+
+    /* Also asked for after USB, which swallows the event; only once */
+    if (done || !sdguard_check_over())
+        return;
+    done = true;
+    sdguard_reclaim();
+    /* Not sdguard_on(): the answer is no for as long as the check is on */
+    if (sdguard_on_nowait())
+    {
+        write_trouble_file();
+        playlist_check_done();
+        if (status_save_later)
+            status_save(true);
+        if (player_name_later)
+            write_player_name();
+        settings_rename_temps();
+    }
+    status_save_later = player_name_later = false;
+}
+#endif
+
 /* Saving is for those who ask for it, on a card without any errors */
 static void INIT_ATTR allow_writes(void)
 {
     if (!file_exists(ROCKBOX_DIR "/allow-writes"))
         return;
 
+#ifdef YPR0N_BACKGROUND_CHECK
+    /* The memory now, the check in a thread: the menu comes up meanwhile.
+     * If it says no, SYS_WRITES_OFF tells why, as at any other time. */
+    if (!sdguard_begin())
+        sdguard_launch();
+    return;
+#endif
     lcd_clear_display();
     lcd_puts(0, 1, "Checking the card...");
     lcd_update();

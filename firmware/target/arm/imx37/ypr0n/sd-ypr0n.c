@@ -536,7 +536,7 @@ static bool command_may_write(const struct sdmmc_host_command *cmd)
 {
     uint32_t start = cmd->argument;
 
-    if (!sdguard_on() || cmd->block_len != SD_BLOCK_SIZE ||
+    if (!sdguard_on_nowait() || cmd->block_len != SD_BLOCK_SIZE ||
         SDMMC_DATA_DIR(cmd->flags) != SDMMC_DATA_WRITE ||
         cmd->command != (cmd->nr_blocks > 1 ? SD_WRITE_MULTIPLE_BLOCK
                                             : SD_WRITE_BLOCK))
@@ -1587,7 +1587,7 @@ void sd_ypr0n_resume(void)
 {
     bool same = same_card();
 #ifdef HAVE_GUARDED_WRITES
-    if (same && sdguard_on())
+    if (same && sdguard_on_nowait())
         same = same_cid();
     mutex_unlock(&sd_host.lock);
     sdguard_resume(same);

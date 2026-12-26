@@ -82,14 +82,32 @@ void core_allocator_init(void)
  * Note: Buffers allocated by this functions are movable.
  *       Don't pass them to functions that call yield()
  *       like disc input/output. */
+#ifdef YPR0N_BACKGROUND_CHECK
+/* How many allocations are under way: a move or shrink callback may wait, and
+ * then another thread runs while buflib is halfway through its blocks. See
+ * sdguard_reclaim(). */
+static volatile int allocs_busy;
+bool core_alloc_busy(void)
+{
+    return allocs_busy != 0;
+}
+#define ALLOC_ENTER()   (allocs_busy++)
+#define ALLOC_LEAVE(x)  ({ int _r = (x); allocs_busy--; _r; })
+#else
+#define ALLOC_ENTER()
+#define ALLOC_LEAVE(x) (x)
+#endif
+
 int core_alloc(size_t size)
 {
-    return buflib_alloc_ex(&core_ctx, size, NULL);
+    ALLOC_ENTER();
+    return ALLOC_LEAVE(buflib_alloc_ex(&core_ctx, size, NULL));
 }
 
 int core_alloc_ex(size_t size, struct buflib_callbacks *ops)
 {
-    return buflib_alloc_ex(&core_ctx, size, ops);
+    ALLOC_ENTER();
+    return ALLOC_LEAVE(buflib_alloc_ex(&core_ctx, size, ops));
 }
 
 size_t core_available(void)
@@ -109,7 +127,8 @@ int core_free(int handle)
 
 int core_alloc_maximum(size_t *size, struct buflib_callbacks *ops)
 {
-    return buflib_alloc_maximum(&core_ctx, size, ops);
+    ALLOC_ENTER();
+    return ALLOC_LEAVE(buflib_alloc_maximum(&core_ctx, size, ops));
 }
 
 bool core_shrink(int handle, void* new_start, size_t new_size)

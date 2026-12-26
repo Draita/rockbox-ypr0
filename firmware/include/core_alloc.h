@@ -37,6 +37,9 @@ void core_pin(int handle);
 void core_unpin(int handle);
 unsigned core_pin_count(int handle);
 int core_free(int handle);
+#ifdef YPR0N_BACKGROUND_CHECK
+bool core_alloc_busy(void);   /* an allocation is under way, in some thread */
+#endif
 size_t core_available(void);
 size_t core_allocatable(void);
 

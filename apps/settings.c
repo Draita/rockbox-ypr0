@@ -163,6 +163,21 @@ static void rename_temp_file(const char *tempfile,
 }
 #endif /* ndef ROCKBOX_NO_TEMP_SETTINGS_FILE */
 
+#ifdef YPR0N_BACKGROUND_CHECK
+#include "guarded_writes.h"
+/* Making the new files current is a change of the card: not while the card
+ * is checked. settings_load() reads both, so nothing is lost; after the check
+ * main.c asks again. */
+void settings_rename_temps(void)
+{
+    if (!sdguard_on_nowait())
+        return;
+    /* make temp files current make current files .old */
+    rename_temp_file(RESUMEFILE_TEMP, RESUMEFILE, RESUMEFILE".old");
+    rename_temp_file(CONFIGFILE_TEMP, CONFIGFILE, CONFIGFILE".old");
+}
+#endif
+
 #endif // !__PCTOOL__
 
 const char* setting_get_cfgvals(const struct settings_list *setting)
@@ -216,9 +231,13 @@ void settings_load(void)
     logf("\r\n%s()\r\n", __func__);
     debug_available_settings();
 
+#ifdef YPR0N_BACKGROUND_CHECK
+    settings_rename_temps();
+#else
     /* make temp files current make current files .old */
     rename_temp_file(RESUMEFILE_TEMP, RESUMEFILE, RESUMEFILE".old");
     rename_temp_file(CONFIGFILE_TEMP, CONFIGFILE, CONFIGFILE".old");
+#endif
 
 #ifdef HAVE_GUARDED_WRITES
     /* still there if the card can't be written this time; an empty one

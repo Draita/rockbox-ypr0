@@ -23,6 +23,9 @@
 #include "ata_idle_notify.h"
 #include "kernel.h"
 #include "string.h"
+#ifdef YPR0N_BACKGROUND_CHECK
+#include "guarded_writes.h"
+#endif
 
 #if defined(USING_STORAGE_CALLBACK)
 static void wrapper(unsigned short id, void *ev_data, void *user_data)
@@ -43,6 +46,12 @@ static volatile long waiting_since;
 
 void storage_idle_check(void)
 {
+#ifdef YPR0N_BACKGROUND_CHECK
+    /* This is the storage thread: it must not wait for the check of the card.
+     * What is waiting stays so, and goes out as soon as writing is on. */
+    if (!sdguard_on_nowait())
+        return;
+#endif
     if (waiting && TIME_AFTER(current_tick, waiting_since + SAVE_WITHIN))
         call_storage_idle_notifys(true);
 }
@@ -85,6 +94,10 @@ bool call_storage_idle_notifys(bool force)
 {
     static int lock_until = 0;
 
+#ifdef YPR0N_BACKGROUND_CHECK
+    if (!force && !sdguard_on_nowait())
+        return false;   /* the same */
+#endif
     if (!force)
     {
         if (TIME_BEFORE(current_tick,lock_until) )

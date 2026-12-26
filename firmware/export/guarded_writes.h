@@ -56,6 +56,39 @@ struct sdguard_layout
 /* Check the card and allow writing. NULL, or why not. Once, at start. */
 const char * sdguard_start(void);
 bool sdguard_on(void);
+#ifdef YPR0N_BACKGROUND_CHECK
+/*
+ * The check in the background (-DYPR0N_BACKGROUND_CHECK). In init(), instead
+ * of sdguard_start(): sdguard_begin() takes the memory and reads the layout,
+ * sdguard_launch() starts the thread. Until it is done (CHECKING) not one
+ * sector is written, except by the check itself, and:
+ * - sdguard_on(), sdguard_pause(), sdguard_lend() and sdguard_stop_reason()
+ *   wait for the end of the check, 20 s at most (then writing is off for this
+ *   start). They are for threads which may sleep; elsewhere they say no.
+ * - sdguard_on_nowait() never waits: false during CHECKING. For who holds the
+ *   disk cache lock, the card's lock or sdguard's own, or is an interrupt.
+ * SYS_WRITES_CHECKED comes when it is over; sdguard_reclaim() then gives the
+ * memory back, from the main thread. See sd-guard.c.
+ */
+const char * sdguard_begin(void);
+void sdguard_launch(void);
+bool sdguard_on_nowait(void);
+/* Before taking the file system lock for a change of `what`: waits. */
+void sdguard_wait_for(const char *what);
+void sdguard_reclaim(void);
+/* The thread of the check: it does not feed the watchdog */
+bool sdguard_background(void);
+/* apps/main.c, for SYS_WRITES_CHECKED in the main thread */
+void sdguard_checked(void);
+bool sdguard_check_over(void);
+/* Until init() is done the check only reads while nobody else does: the theme
+ * and the music database come first. Then it reads as fast as it can. */
+void sdguard_init_done(void);
+/* Reads of the card, counted by the driver: who else is reading? */
+extern volatile unsigned long sdguard_reads;
+#else
+#define sdguard_on_nowait()     sdguard_on()
+#endif
 /* No more writing until the next start. The first reason is kept. */
 void sdguard_stop(const char *reason);
 /* As sdguard_stop(), from a panic: no message, no lock */
