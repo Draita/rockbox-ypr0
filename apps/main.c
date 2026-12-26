@@ -536,6 +536,13 @@ void sdguard_stopped(void)
     button_queue_post(SYS_WRITES_OFF, (intptr_t)sdguard_stop_reason());
 }
 
+#ifdef YPR0N_USB_HW
+bool sdguard_allowed(void)
+{
+    return file_exists(ROCKBOX_DIR "/allow-writes");
+}
+#endif
+
 /* Saving is for those who ask for it, on a card without any errors */
 static void INIT_ATTR allow_writes(void)
 {

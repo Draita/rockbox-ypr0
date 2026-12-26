@@ -78,6 +78,19 @@ void sdguard_finish(void);
 /* From an interrupt: start no more writes. True while one is under way. */
 bool sdguard_hold(bool hold);
 
+#ifdef YPR0N_USB_HW
+/** Lending the card to a PC. Both from the USB thread. **/
+
+/* Before unmounting: saves what waits. Until sdguard_take_back() all sectors
+ * may be written, but only by this thread, and only if sdguard_on(). */
+void sdguard_lend(void);
+/* After mounting (or if that failed). When the PC wrote something the card is
+ * checked as at the start, which takes as long. */
+void sdguard_take_back(bool mounted);
+/* apps/main.c: is the file there that asks for writing? */
+bool sdguard_allowed(void);
+#endif
+
 /** For the file system **/
 
 /* Is it the first cluster of a folder whose contents may be changed? */

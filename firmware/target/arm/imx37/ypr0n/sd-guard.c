@@ -41,6 +41,9 @@
  *    folders, other partitions.
  *
  * What it can not see: whether data goes to the right one of our own files.
+ *
+ * With USB the whole card can go to a PC for a while, see sdguard_lend(). What
+ * the PC writes is not looked at, but everything is checked again afterwards.
  */
 
 #include "config.h"
@@ -52,6 +55,10 @@
 #include "ata_idle_notify.h"
 #include "crc32.h"
 #include "disk_cache.h"
+#ifdef YPR0N_USB_HW
+#include "fat.h"
+#include "thread.h"
+#endif
 #include "file_internal.h"
 #include "fileobj_mgr.h"
 #include "guarded_writes.h"
@@ -98,6 +105,10 @@ static struct
     uint32_t roots[2];
     uint32_t *map[NUM_MAPS];
     struct mutex lock;
+#ifdef YPR0N_USB_HW
+    bool wrote;             /* the PC has, so what is known is worth nothing */
+    unsigned int lent_to;   /* the thread that writes for it, 0: not lent */
+#endif
 } g;
 
 static const char reading[] = "the card can not be read";
@@ -530,10 +541,37 @@ static int write_locked(uint32_t start, int count, const void *buf)
     return -1;
 }
 
+#ifdef YPR0N_USB_HW
+static int write_for_pc(uint32_t start, int count, const void *buf)
+{
+    int rc = -1;
+
+    if (thread_self() != g.lent_to)
+        return -1;
+
+    mutex_lock(&g.lock);
+    while (g.hold && sdguard_on())
+        sleep(1);
+    g.busy = true;
+    for (int i = 0; i < TRIES && rc && rc != SDGUARD_GIVE_UP && sdguard_on(); i++)
+    {
+        g.wrote = true;
+        rc = sd_write_guarded(start, count, buf);
+    }
+    g.busy = false;
+    mutex_unlock(&g.lock);
+    return rc ? -1 : 0;
+}
+#endif
+
 int sdguard_write(uint32_t start, int count, const void *buf)
 {
     if (!sdguard_on())
         return -1;
+#ifdef YPR0N_USB_HW
+    if (g.lent_to)
+        return write_for_pc(start, count, buf);
+#endif
 
     mutex_lock(&g.lock);
     while ((g.hold || g.paused) && sdguard_on())
@@ -607,6 +645,10 @@ bool sdguard_pause(void)
 
     if (!sdguard_on())
         return true;
+#ifdef YPR0N_USB_HW
+    if (g.lent_to)
+        return true;        /* nothing of ours waits */
+#endif
 
     call_storage_idle_notifys(true);
     while (!settle())
@@ -1111,15 +1153,22 @@ static const char * try_card(uint32_t differs)
     return memcmp(chunk, back, count * SECTOR) ? bad : NULL;
 }
 
+#ifdef YPR0N_USB_HW
+static bool again;              /* after USB */
+#else
+enum { again = false };
+#endif
+
 const char * sdguard_start(void)
 {
     static bool done;
     uint32_t differs = ~0u;
 
-    if (done)
+    if (done && !again)
         return "it was checked before";
     done = true;
-    mutex_init(&g.lock);
+    if (!again)
+        mutex_init(&g.lock);
 
     if (!sd_write_possible())
         return "the card is write protected";
@@ -1132,7 +1181,17 @@ const char * sdguard_start(void)
     chain_buf = chunk + 2 * FAT_CHUNK * SECTOR;
     chain_at = ~0u - CHAIN_CHUNK;
 
+#ifdef YPR0N_USB_HW
+    static int maps;
+    if (maps > 0)
+        maps = core_free(maps);
+    g.free = 0;
+    memset(g.roots, 0, sizeof(g.roots));
+    memset(&twice, 0, sizeof(twice));
+    int temp = -1;
+#else
     int maps = -1, temp = -1;
+#endif
     const char *why = read_layout();
 
     if (!why)
@@ -1179,8 +1238,62 @@ const char * sdguard_start(void)
     core_free(work);
     chunk = chain_buf = NULL;
     if (why && maps > 0)
+#ifdef YPR0N_USB_HW
+        maps =
+#endif
         core_free(maps);
     return why;
 }
+
+#ifdef YPR0N_USB_HW
+/** Lending the card to a PC **/
+
+void sdguard_lend(void)
+{
+    if (!sdguard_pause())
+        sdguard_stop("a file was open when the PC took the card");
+    g.wrote = false;
+    g.lent_to = thread_self();
+}
+
+void sdguard_take_back(bool mounted)
+{
+    uint32_t now;
+
+    if (!g.lent_to)
+        return;
+    g.lent_to = 0;
+
+    if (sdguard_on() && !mounted)
+        sdguard_stop("the PC changed the card");
+    else if (sdguard_on() && !g.wrote && fingerprint(&now) && now == g.print)
+    {
+        if (!fat_guard_started())
+            sdguard_stop("the card is not what it seemed");
+    }
+    else if (sdguard_on())
+    {
+        /* As at the start. The maps are for the card as it was: nobody may
+         * write before the new ones are there. */
+        const char *why = "allow-writes is gone";
+        g.on = false;
+        g.paused = false;
+        again = true;
+        if (sdguard_allowed())
+            why = sdguard_start();
+        again = false;
+        if (!why && !fat_guard_started())
+            why = "the card is not what it seemed";
+        if (why)
+        {
+            g.on = true;        /* it was until now: says so to everybody */
+            sdguard_stop(why);
+        }
+        else
+            ramlog_puts("the card is good after the PC");
+    }
+    g.paused = false;
+}
+#endif /* YPR0N_USB_HW */
 
 #endif /* HAVE_GUARDED_WRITES */

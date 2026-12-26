@@ -27,6 +27,9 @@
 #endif
 #include "lang.h"
 #include "usb.h"
+#if defined(YPR0N_USB_HW)
+#include "guarded_writes.h"
+#endif
 #if defined(HAVE_USBSTACK)
 #include "usb_core.h"
 #ifdef USB_ENABLE_HID
@@ -102,6 +105,17 @@ static void handle_usb_events(struct viewport *title)
             send_event(GUI_EVENT_ACTIONUPDATE, NULL);
             button = button_get_w_tmo(HZ/2);
         }
+#if defined(YPR0N_USB_HW) && defined(HAVE_GUARDED_WRITES)
+        /* the message is for the screens after this one */
+        static bool writes_off;
+        if (button == SYS_WRITES_OFF)
+            writes_off = true;
+        if (button == SYS_USB_DISCONNECTED && writes_off)
+        {
+            writes_off = false;
+            sdguard_stopped();
+        }
+#endif
         if (button == SYS_USB_DISCONNECTED)
             return;
         if (button == SYS_CHARGER_DISCONNECTED)
