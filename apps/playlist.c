@@ -930,6 +930,13 @@ static ssize_t format_track_path(char *dest, char *src, int buf_length,
     /* Replace backslashes with forward slashes */
     path_correct_separators(src, src);
 
+#ifdef SAMSUNG_YPR0N
+    /* Rockbox under Linux, on the same player, has the card at /mnt/mmc. Its
+     * playlists work here too. */
+    if (!strncmp(src, "/mnt/mmc/", 9))
+        src += 8;
+#endif
+
     /* Handle Windows-style absolute paths */
     if (path_strip_drive(src, (const char **)&src, true) >= 0 &&
         src[-1] == PATH_SEPCH)

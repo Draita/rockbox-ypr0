@@ -313,4 +313,19 @@ Before sleep, power off and restart (`sdguard_pause()`, `sdguard_finish()`):
 - Panic, exceptions and a restart from an interrupt can't wait. They leave what
   a power cut leaves.
 
-Not saved: the database (it can't be built on this player).
+Not saved: the database, see below.
+
+## Compared with Rockbox under Linux
+The codecs, menus, keys and settings are the same (`settings_list.c` of both
+builds compared), except for the following.
+
+| | Without Linux | Why |
+|---|---|---|
+| Recording, also from the radio | none, with its 24 settings and 4 encoders | needs the codec's ADC, a second SDMA channel and values for the power chip |
+| Wake-up alarm | none | needs registers of the power chip that aren't on the list |
+| Database | can be used, not built | building writes several MB in many steps to the card. `utils/ypr0tools/hosted2native.py` takes the one of the hosted build over |
+| Music in the internal memory | not there | rule 1 |
+| USB | none | needs PLL3 and the PHY |
+| Card | seen as `/`, hosted as `/mnt/mmc` | playlists of the hosted build are understood, the settings go through the same tool |
+| CPU | always 532 MHz, but it stops when idle | rule 3. Under Linux 200 or 532 MHz, and it never stops (`mxc_jtag_enabled`) |
+| Directory cache, database in RAM | there | hosted Linux has its own cache |
