@@ -51,6 +51,12 @@
 #define EMPGC0_ARM          REG32(GPC_BASE_ADDR + 0x2c0)
 #define EMPGC1_ARM          REG32(GPC_BASE_ADDR + 0x2d0)
 #define PGC_PCR             1           /* in these three */
+#ifdef BOOTLOADER
+/* Bit 0: the core was without power. A guess: the BSP names such a register
+ * for the IPU and the VPU, 0xc behind the control register, but not for the
+ * core. So only the test program reads it, and nothing ever writes it. */
+#define SRPGC_ARM_STATUS    REG32(GPC_BASE_ADDR + 0x2ac)
+#endif
 
 #define TZIC_DSMINT         REG32(TZIC_BASE_ADDR + 0x014)
 #define TZIC_ENSET(n)       REG32(TZIC_BASE_ADDR + 0x100 + 4 * (n))
@@ -111,6 +117,16 @@ static const struct { uint8_t port, pin; } wake_pins[] =
 #define SLEEP_CHECK_SECONDS 480
 #define SLEEP_CHECK_ROUNDS  9
 
+/** What the registers said, for the log **/
+struct probe
+{
+    uint32_t gpt, power_isr, power_psr, cable_isr, cable_psr, pending[4];
+    uint32_t core_status;
+    uint64_t clock;
+};
+static struct probe before_wait, after_wait;
+static struct { uint32_t lpc, clpcr, pgr, srpgc, empgc1; } while_asleep;
+
 /** Going to sleep **/
 
 struct lp_regs
@@ -142,6 +158,15 @@ static void lp_write(const struct lp_regs *regs)
     EMPGC1_ARM = regs->empgc1;
 }
 
+#ifdef BOOTLOADER
+/* Stage 5 only: STOP with VSTBY, exactly the 0x740 of mode 4 in Linux
+ * (0xc0023aac). No voltage is written: the chip lowers its own request when the
+ * clocks have stopped, and takes it back before they start again. */
+static bool lower_voltage;
+#else
+#define lower_voltage false
+#endif
+
 /* mxc_cpu_lp_set (kernel 0xc0023a34) for its modes 0, 2 and 4 */
 static struct lp_regs lp_for_level(enum imx37_sleep_level level,
                                    struct lp_regs regs)
@@ -169,6 +194,8 @@ static struct lp_regs lp_for_level(enum imx37_sleep_level level,
     {
         /* Linux sets VSTBY as well, see lp_read() */
         regs.clpcr |= CLPCR_SBYOS | CLPCR_STBY_COUNT;
+        if (lower_voltage)
+            regs.clpcr |= CLPCR_VSTBY;
     }
 
     return regs;
@@ -231,6 +258,24 @@ asm (
 "   .previous                                   \n"
 );
 
+static uint64_t srtc_ticks(void);
+
+/* The timer first, that is what counts */
+static void take_probe(struct probe *p)
+{
+    p->gpt = GPTCNT;
+    p->power_isr = PORT_REG(2, GPIO_ISR);
+    p->power_psr = PORT_REG(2, GPIO_PSR);
+    p->cable_isr = PORT_REG(1, GPIO_ISR);
+    p->cable_psr = PORT_REG(1, GPIO_PSR);
+    for (int i = 0; i < 4; i++)
+        p->pending[i] = TZIC_PND(i);
+    p->clock = srtc_ticks();
+#ifdef BOOTLOADER
+    p->core_status = SRPGC_ARM_STATUS;
+#endif
+}
+
 /* Once. Interrupts are off in the CPU, that doesn't stop them from waking. */
 static bool sleep_once(enum imx37_sleep_level level, const struct lp_regs *found)
 {
@@ -248,11 +293,18 @@ static bool sleep_once(enum imx37_sleep_level level, const struct lp_regs *found
     }
 
     lp_write(&regs);
+    while_asleep.lpc = PLAT_LPC;
+    while_asleep.clpcr = CCM_CLPCR;
+    while_asleep.pgr = GPC_PGR;
+    while_asleep.srpgc = SRPGC_ARM;
+    while_asleep.empgc1 = EMPGC1_ARM;
     /* Linux leaves the L2 on in STOP too. Whether it keeps its contents then is
      * not known, so nothing may be in it. In WAIT it does. */
     bool l2 = level == SLEEP_STOP &&
               (REG32(L2CC_BASE_ADDR + L2_CACHE_CTL_REG) & 1);
+    take_probe(&before_wait);
     int rc = sleep_wfi(l2 ? L2CC_BASE_ADDR : 0);
+    take_probe(&after_wait);
     if (level >= SLEEP_WAIT)
         TZIC_DSMINT = 0;
     lp_write(found);
@@ -280,8 +332,27 @@ static uint32_t srtc_seconds(void)
     return now;
 }
 
+/* The same with the part below the seconds: 32768 per second */
+static uint64_t srtc_ticks(void)
+{
+    uint32_t high = SRTC_LPSCMR, low = SRTC_LPSCLR;
+
+    for (int i = 0; i < 10; i++)
+    {
+        uint32_t high2 = SRTC_LPSCMR, low2 = SRTC_LPSCLR;
+        if (high2 == high && low2 == low)
+            break;
+        high = high2;
+        low = low2;
+    }
+    return (uint64_t)high << 15 | low >> 17;
+}
+
+/* Comes after more than seconds - 1. At least 2: with 1 the second could be
+ * over before the alarm is set, and nothing would wake STOP any more. */
 static void srtc_alarm(unsigned int seconds)
 {
+    seconds = MAX(seconds, 2);
     SRTC_LPSAR = srtc_seconds() + seconds;
     srtc_sync();
     SRTC_LPSR = LPSR_ALP;
@@ -369,7 +440,8 @@ static void enable_wake_int(int irq)
     TZIC_ENSET(irq / 32) = 1u << (irq % 32);
 }
 
-static void prepare(struct saved *s, bool clock, bool timer)
+/* Everything but the two pins, see arm_pins() */
+static void prepare(struct saved *s, bool clock)
 {
     for (int i = 0; i < TZIC_NUM_INTS / 32; i++)
     {
@@ -379,23 +451,14 @@ static void prepare(struct saved *s, bool clock, bool timer)
 
     for (int i = 0; i < NUM_PINS; i++)
     {
-        int port = wake_pins[i].port, pin = wake_pins[i].pin;
-        int shift = (pin - 16) * 2;
-        s->icr[i] = PORT_REG(port, GPIO_ICR2);
-        s->imr[i] = PORT_REG(port, GPIO_IMR);
-        /* High level: unlike an edge that needs no clock to be noticed */
-        PORT_REG(port, GPIO_ICR2) = (s->icr[i] & ~(3u << shift)) |
-                                    (uint32_t)GPIO_INT_HIGH_LEVEL << shift;
-        PORT_REG(port, GPIO_ISR) = 1u << pin;
-        PORT_REG(port, GPIO_IMR) = 1u << pin;
-        enable_wake_int(INT_GPIO1_HIGH + (port - 1) * 2);
+        s->icr[i] = PORT_REG(wake_pins[i].port, GPIO_ICR2);
+        s->imr[i] = PORT_REG(wake_pins[i].port, GPIO_IMR);
     }
 
     s->gpt_ir = GPT_IR;
     s->gpt_ocr2 = GPT_OCR2;
     GPT_IR = 0; /* no tick */
-    if (timer)
-        enable_wake_int(INT_GPT);
+    enable_wake_int(INT_GPT);   /* in STOP it has no clock */
 
     s->alarm = SRTC_LPSAR;
     s->lpcr = SRTC_LPCR;
@@ -403,6 +466,24 @@ static void prepare(struct saved *s, bool clock, bool timer)
         enable_wake_int(INT_SRTC_NTZ);
 
     s->lp = lp_read();
+}
+
+/* From here on a press of Power is remembered until pin_woke() looks. So this
+ * is the last thing before sleep: what was pressed while the clock's alarm was
+ * tested is over, or seen by the caller. */
+static void arm_pins(const struct saved *s)
+{
+    for (int i = 0; i < NUM_PINS; i++)
+    {
+        int port = wake_pins[i].port, pin = wake_pins[i].pin;
+        int shift = (pin - 16) * 2;
+        /* High level: unlike an edge that needs no clock to be noticed */
+        PORT_REG(port, GPIO_ICR2) = (s->icr[i] & ~(3u << shift)) |
+                                    (uint32_t)GPIO_INT_HIGH_LEVEL << shift;
+        PORT_REG(port, GPIO_ISR) = 1u << pin;
+        PORT_REG(port, GPIO_IMR) = 1u << pin;
+        enable_wake_int(INT_GPIO1_HIGH + (port - 1) * 2);
+    }
 }
 
 static void put_back(const struct saved *s)
@@ -493,11 +574,62 @@ static void log_registers(const char *when)
     ramlog_printf("sleep: WCR %x CCDR %lx ESDCTL %lx %lx %lx", WDOG_WCR,
                   (unsigned long)CCM_CCDR, (unsigned long)ESDCTL0,
                   (unsigned long)ESDCFG0, (unsigned long)ESDMISC);
-    for (int i = 0; i < 6; i++)
-        ramlog_printf("sleep: CCGR%d %08lx", i,
-                      (unsigned long)REG32(CCM_BASE_ADDR + 0x88 + 4 * i));
+    ramlog_printf("sleep: CCGR %08lx %08lx %08lx %08lx %08lx %08lx",
+                  (unsigned long)REG32(CCM_BASE_ADDR + 0x88),
+                  (unsigned long)REG32(CCM_BASE_ADDR + 0x8c),
+                  (unsigned long)REG32(CCM_BASE_ADDR + 0x90),
+                  (unsigned long)REG32(CCM_BASE_ADDR + 0x94),
+                  (unsigned long)REG32(CCM_BASE_ADDR + 0x98),
+                  (unsigned long)REG32(CCM_BASE_ADDR + 0x9c));
 }
 
+static void log_probe(const char *when, const struct probe *p)
+{
+    ramlog_printf("sleep: %s: GPT %lu SRTC %lu+%lu Power %d %d cable %d %d "
+                  "pending %lx %lx %lx %lx core %lx", when,
+                  (unsigned long)p->gpt, (unsigned long)(p->clock >> 15),
+                  (unsigned long)(p->clock & 0x7fff),
+                  (int)(p->power_isr >> 16 & 1), (int)(p->power_psr >> 16 & 1),
+                  (int)(p->cable_isr >> 26 & 1), (int)(p->cable_psr >> 26 & 1),
+                  (unsigned long)p->pending[0], (unsigned long)p->pending[1],
+                  (unsigned long)p->pending[2], (unsigned long)p->pending[3],
+                  (unsigned long)p->core_status);
+}
+
+/* The first round and the last: two days have thousands */
+static void log_round(const char *which, uint64_t clock_after)
+{
+    ramlog_printf("sleep: %s round, asleep: LPC %lx CLPCR %lx PGR %lx SRPGC %lx "
+                  "EMPGC1 %lx", which, (unsigned long)while_asleep.lpc,
+                  (unsigned long)while_asleep.clpcr,
+                  (unsigned long)while_asleep.pgr,
+                  (unsigned long)while_asleep.srpgc,
+                  (unsigned long)while_asleep.empgc1);
+    log_probe("before", &before_wait);
+    log_probe("after", &after_wait);
+    ramlog_printf("sleep: SRTC 1 ms later %lu+%lu",
+                  (unsigned long)(clock_after >> 15),
+                  (unsigned long)(clock_after & 0x7fff));
+}
+
+/* The SRTC goes on in every level. The GPT stands still only when the clocks
+ * were off, so then it knows next to nothing of the time asleep. */
+static enum imx37_slept judge(enum imx37_sleep_level level, uint64_t clock_ms,
+                              uint64_t gpt_us, unsigned int rounds)
+{
+    if (clock_ms < SLEPT_LEAST_MS)
+        return SLEPT_TOO_SHORT;
+    if (level == SLEEP_STOP)
+        return gpt_us < (uint64_t)rounds * 100000 && gpt_us / 100 < clock_ms ?
+               SLEPT_YES : SLEPT_CLOCKS_RAN;
+
+    int64_t difference = (int64_t)(gpt_us / 1000) - (int64_t)clock_ms;
+    int64_t allowed = 1500 + clock_ms / 1000;
+    return difference < allowed && -difference < allowed ? SLEPT_YES :
+                                                           SLEPT_CLOCKS_DIFFER;
+}
+
+/* Adds to info->seconds, all else in info is about this level only */
 static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
                                     unsigned int max_seconds,
                                     bool (*check)(void),
@@ -506,80 +638,143 @@ static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
 {
     /* Half the watchdog's time. It can't be stopped, and brings the player
      * back if waking up fails. */
-    unsigned int period = watchdog_seconds(level) / 2;
-    uint32_t start = clock ? srtc_seconds() : 0;
-    unsigned int idle_rounds = 0, checked = 0, unchecked = 0;
-    uint64_t us = 0;
+    const unsigned int period = watchdog_seconds(level) / 2;
+    const unsigned int seconds_before = info->seconds;
+    unsigned int idle_rounds = 0, checked = info->seconds, unchecked = 0;
+    uint64_t gpt_us = 0, ticks = 0, last = clock ? srtc_ticks() : 0;
+    enum imx37_wake wake = 0;
 
-    while (1)
+    memset(info, 0, sizeof (*info));
+    info->seconds = seconds_before;
+    info->level = level;
+    info->late_us = -1;
+    memset(&before_wait, 0, sizeof (before_wait));
+    memset(&after_wait, 0, sizeof (after_wait));
+
+    while (!wake)
     {
         unsigned int left = period;
         if (max_seconds)
             left = MIN(left, max_seconds - info->seconds);
 
+        /* The timer is there in case the clock's alarm doesn't wake. In the
+         * first round it comes first: how late the core is back then tells if
+         * it was switched off. */
+        bool timer_first = level != SLEEP_STOP && (!clock || info->rounds == 0);
+
         wdt_feed();
-        uint32_t before = GPTCNT;
         if (clock)
-            srtc_alarm(left);
+            srtc_alarm(left + (timer_first ? 2 : 0));
         if (level != SLEEP_STOP)
         {
-            /* In case the clock's alarm doesn't wake */
-            GPT_OCR2 = before + (left + 1) * 1000000;
+            GPT_OCR2 = GPTCNT + (left + (timer_first ? 0 : 2)) * 1000000;
             GPT_SR = GPT_OF2;
             GPT_IR = GPT_OF2;
         }
 
         if (!sleep_once(level, lp))
-            return SLEEP_NOT_READY;
+        {
+            wake = SLEEP_NOT_READY;
+            break;
+        }
 
         wdt_feed();
-        us += GPTCNT - before;
+        uint32_t round_us = after_wait.gpt - before_wait.gpt;
+        gpt_us += round_us;
         info->rounds++;
-        info->timer_ms = us / 1000;
-        info->seconds = clock ? srtc_seconds() - start : us / 1000000;
+        info->timer_ms = gpt_us / 1000;
+
+        /* The clock's registers may be a few of its periods behind */
+        udelay(1000);
+        uint64_t now = clock ? srtc_ticks() : 0;
+        uint64_t step = now - last;
+        last = now;
+        /* A round can't be longer than its alarm, nor shorter than the timer
+         * says. The time decides about switching off, so don't believe it. */
+        if (!clock || step > (uint64_t)(left + 5) << 15 ||
+            step + (5 << 15) < ((uint64_t)round_us << 15) / 1000000)
+        {
+            info->clock_errors += clock;
+            step = level == SLEEP_STOP ? (uint64_t)left << 15 :
+                                         ((uint64_t)round_us << 15) / 1000000;
+        }
+        ticks += step;
+        info->seconds = seconds_before + (ticks >> 15);
+
+        bool clock_came = clock && srtc_alarm_came();
+        bool timer_came = level != SLEEP_STOP && (GPT_SR & GPT_OF2);
+        if (timer_came && !clock_came && info->late_us < 0)
+            info->late_us = after_wait.gpt - GPT_OCR2;
+        if (info->rounds == 1)
+            log_round("first", now);
 
         if (pin_woke(0))
-            return WAKE_BUTTON;
-        if (pin_woke(1))
-            return WAKE_EXTERNAL_POWER;
-
-        if (clock && srtc_alarm_came())
+            wake = WAKE_BUTTON;
+        else if (pin_woke(1))
+            wake = WAKE_EXTERNAL_POWER;
+        else if (clock_came)
             info->clock_alarms++, idle_rounds = 0;
-        else if (level != SLEEP_STOP && (GPT_SR & GPT_OF2))
+        else if (timer_came)
             info->timer_alarms++, idle_rounds = 0;
         else
         {
             info->spurious++;
             if (++idle_rounds >= 100)
-            {
-                ramlog_printf("sleep: pending %lx %lx %lx %lx",
-                              (unsigned long)TZIC_PND(0),
-                              (unsigned long)TZIC_PND(1),
-                              (unsigned long)TZIC_PND(2),
-                              (unsigned long)TZIC_PND(3));
-                return WAKE_UNKNOWN;
-            }
+                wake = WAKE_UNKNOWN;
         }
 
-        if (max_seconds && info->seconds >= max_seconds)
-            return WAKE_TIME;
+        if (!wake && max_seconds && info->seconds >= max_seconds)
+            wake = WAKE_TIME;
 
         /* A round is at most 64 s, so this is well within 10 minutes. The
          * clock could be wrong, the rounds can't. */
-        if (check && (info->seconds - checked >= SLEEP_CHECK_SECONDS ||
-                      ++unchecked >= SLEEP_CHECK_ROUNDS))
+        if (!wake && check && (info->seconds - checked >= SLEEP_CHECK_SECONDS ||
+                               ++unchecked >= SLEEP_CHECK_ROUNDS))
         {
             wdt_feed();
             checked = info->seconds;
             unchecked = 0;
             info->checks++;
             if (!check())
-                return WAKE_CHECK;
+                wake = WAKE_CHECK;
         }
     }
+
+    if (info->rounds > 1)
+        log_round("last", last);
+#ifdef BOOTLOADER
+    /* Set before already says nothing */
+    info->core_was_off = !(before_wait.core_status & 1) &&
+                         (after_wait.core_status & 1);
+#endif
+    info->slept = clock ? judge(level, ticks * 1000 >> 15, gpt_us, info->rounds)
+                        : SLEPT_NO_CLOCK;
+    ramlog_printf("sleep: level %d: %s, %u s, timer %u ms, %u rounds, %u clock, "
+                  "%u timer, %u spurious, %u checks", level,
+                  imx37_wake_name(wake), info->seconds, info->timer_ms,
+                  info->rounds, info->clock_alarms, info->timer_alarms,
+                  info->spurious, info->checks);
+    ramlog_printf("sleep: %s, core back after %d us, %u clock errors",
+                  imx37_slept_name(info->slept), info->late_us,
+                  info->clock_errors);
+    return wake;
 }
 
-enum imx37_wake imx37_sleep(enum imx37_sleep_level level,
+/* The level's own fault: another one may still work */
+static bool level_failed(enum imx37_wake wake)
+{
+    return wake == SLEEP_WATCHDOG || wake == SLEEP_RAM_SETUP ||
+           wake == SLEEP_NO_ALARM || wake == SLEEP_NOT_READY ||
+           wake == WAKE_UNKNOWN;
+}
+
+static enum imx37_wake button_or_cable(void)
+{
+    return gpio_read(1, 26) ? SLEEP_EXTERNAL_POWER :
+           button_read_device() != BUTTON_NONE ? SLEEP_BUTTON_HELD : 0;
+}
+
+enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
                             unsigned int max_seconds, bool (*check)(void),
                             struct imx37_sleep_info *info)
 {
@@ -591,6 +786,13 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level,
     memset(info, 0, sizeof (*info));
 
     enum imx37_wake wake = may_sleep(level);
+    if (fall_back && level > SLEEP_DOZE && level_failed(wake))
+    {
+        ramlog_printf("sleep: level %d refused: %s. Level 1 instead", level,
+                      imx37_wake_name(wake));
+        level = SLEEP_DOZE;
+        wake = may_sleep(level);
+    }
     if (wake < 0)
     {
         ramlog_printf("sleep: level %d refused: %s", level,
@@ -611,20 +813,40 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level,
     ascodec_lock();             /* no transfer may be under way */
     int oldlevel = disable_irq_save();
 
-    /* Switching the screen off took time */
-    wake = gpio_read(1, 26) ? SLEEP_EXTERNAL_POWER :
-           button_read_device() != BUTTON_NONE ? SLEEP_BUTTON_HELD : 0;
+    wake = button_or_cable();   /* switching the screen off took time */
     bool clock = SRTC_LPCR & LPCR_EN_LP;
     if (wake >= 0)
     {
-        prepare(&saved, clock, level != SLEEP_STOP);
+        prepare(&saved, clock);
         wdt_feed();
         if (level == SLEEP_STOP && !(clock && srtc_alarm_works()))
+        {
             wake = SLEEP_NO_ALARM;
+            /* The timer counts for level 1 then. A late alarm must not wake. */
+            clock = false;
+            TZIC_ENCLEAR(INT_SRTC_NTZ / 32) = 1u << (INT_SRTC_NTZ % 32);
+        }
+        log_registers("before");
+
+        /* The alarm's test took 2 seconds, so look at the buttons again. A tap
+         * that is over by now is forgotten. */
+        arm_pins(&saved);
+        enum imx37_wake now = button_or_cable();
+        if (now < 0)
+            wake = now;
         else
         {
-            log_registers("before");
-            wake = sleep_rounds(level, max_seconds, check, &saved.lp, clock, info);
+            if (wake >= 0)
+                wake = sleep_rounds(level, max_seconds, check, &saved.lp, clock,
+                                    info);
+            if (fall_back && level > SLEEP_DOZE && level_failed(wake))
+            {
+                ramlog_printf("sleep: level %d failed: %s. Level 1 instead",
+                              level, imx37_wake_name(wake));
+                level = SLEEP_DOZE;
+                wake = sleep_rounds(level, max_seconds, check, &saved.lp, clock,
+                                    info);
+            }
         }
         put_back(&saved);
     }
@@ -634,12 +856,9 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level,
     log_registers("after");     /* reads the GPC, so before its clock goes */
     ccm_gate(CG_GPC_DVFS, false);
     ccm_gate(CG_RTC, false);
-    ramlog_printf("sleep: %s, %u s, timer %u ms, %u rounds, %u clock, %u timer, "
-                  "%u spurious, %u checks", imx37_wake_name(wake), info->seconds,
-                  info->timer_ms, info->rounds, info->clock_alarms,
-                  info->timer_alarms, info->spurious, info->checks);
+    ramlog_printf("sleep: end: %s, %u s", imx37_wake_name(wake), info->seconds);
 
-    if (wake == WAKE_CHECK)
+    if (wake == WAKE_CHECK || wake == WAKE_TIME)
         return wake;
     backlight_hw_on();
 
@@ -653,6 +872,18 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level,
     sleep(HZ / 10);
     button_clear_queue();
     return wake;
+}
+
+const char *imx37_slept_name(enum imx37_slept slept)
+{
+    switch (slept)
+    {
+    case SLEPT_YES:             return "really slept";
+    case SLEPT_CLOCKS_RAN:      return "only waited, the clocks ran on";
+    case SLEPT_CLOCKS_DIFFER:   return "clock and timer differ";
+    case SLEPT_NO_CLOCK:        return "no clock to prove the sleep";
+    default:                    return "too short to prove a sleep";
+    }
 }
 
 const char *imx37_wake_name(enum imx37_wake wake)
@@ -680,11 +911,14 @@ const char *imx37_wake_name(enum imx37_wake wake)
 #include "backlight.h"
 #include "lcd.h"
 #include "lcd-target.h"
+#include "power.h"
 #include "powermgmt.h"
 #include "console-ypr0n.h"
 #include "../../../../bootloader/ypr0n-stages.h"
 
-#define TEST_SECONDS    90
+#define CLOCK_SECONDS   15  /* part 1: nobody presses anything */
+#define POWER_SECONDS   45  /* part 2: at most */
+#define OFF_SECONDS     90  /* instead of Rockbox's 2 days. Two rounds. */
 
 /* Half of the RAM, from behind the program on */
 #define TEST_RAM        ((uint32_t *)0x41000000)
@@ -693,14 +927,15 @@ const char *imx37_wake_name(enum imx37_wake wake)
 static const struct { const char *name, *what; } levels[] =
 {
     [SLEEP_DOZE] = { "1 Doze",
-        "Only the processor pauses. Safe: the\nother stages do this all the time.\n" },
+        "Only the processor pauses.\n" },
     [SLEEP_WAIT] = { "2 Wait",
-        "The processor is switched off, all\nelse runs on. Nobody has tried this on\nthis player. IT MAY NOT WAKE UP.\n"
-        "Nothing breaks then, a restart is\nenough.\n" },
+        "The processor is switched off, all\nelse runs on.\n" },
     [SLEEP_STOP] = { "3 Stop",
-        "All clocks off, memory keeps itself.\nNobody has tried this on this player.\n"
-        "IT MAY NOT WAKE UP. Nothing breaks\nthen, a restart is enough.\n" },
+        "All clocks off, memory keeps itself.\nIT MAY NOT WAKE UP. Nothing breaks\n"
+        "then, a restart is enough.\n" },
 };
+#define OFF_TEST    (SLEEP_STOP + 1)    /* in the menu, behind the levels */
+#define VOLT_TEST   (SLEEP_STOP + 2)
 
 static void show(void)
 {
@@ -738,99 +973,172 @@ static bool check(bool good, const char *what)
     return good;
 }
 
-/* Returns 1 passed, 0 failed, -1 not started */
-static int test_level(enum imx37_sleep_level level)
-{
-    struct imx37_sleep_info info;
+enum { NOT_TRIED, FAILED, NOT_PROVEN, PASSED };
+static const char * const words[] =
+    { "not tried", "FAILED", "NOT PROVEN", "PASSED" };
 
-    con_clear();
-    con_printf("Sleep test %s\n\n%s\n", levels[level].name, levels[level].what);
-    con_printf("The screen goes dark.\nWait 10 seconds, then TAP Power.\n"
-               "Do not hold it: that switches off.\n\n"
-               "It also wakes by itself after\n%d seconds. ", TEST_SECONDS);
-    con_printf("If it hangs, it restarts\nwithin 3 minutes. Then hold Power\n"
-               "for 2 seconds at once, or the log is\nlost.\n"
-               "Still dark after 3 minutes: use the\nreset hole.\n\n"
-               "Take the USB cable out.\n\n"
-               "Middle = start, other button = back\n");
+static const char how_to_restart[] =
+    "If it hangs, it restarts within 3\nminutes. Then hold Power for 2 seconds\n"
+    "at once, or the log is lost.\nStill dark after 3 minutes: use the\nreset hole.\n\n"
+    "Take the USB cable out.\n\n"
+    "Middle = start, other button = back\n";
+
+static bool start_wanted(void)
+{
     show();
     if (stage_wait_button(TIMEOUT_BLOCK) != BUTTON_SELECT)
-        return -1;
+        return false;
 
     con_printf("\nRelease the button...\n");
     show();
     for (int i = 0; i < 5*50 && button_read_device() != BUTTON_NONE; i++)
         sleep(HZ / 50);
+    return true;
+}
+
+/* One sleep and what it says. *failed: something is wrong. Returns NULL if it
+ * woke the way it should and really slept, else what is missing. */
+static const char *test_part(enum imx37_sleep_level level, int part,
+                             struct imx37_sleep_info *info, bool *failed)
+{
+    enum imx37_wake expected = part == 1 ? WAKE_TIME : WAKE_BUTTON;
+    enum imx37_wake wake = imx37_sleep(level, false, part == 1 ? CLOCK_SECONDS :
+                                       POWER_SECONDS, NULL, info);
+    wdt_feed();
+    backlight_hw_on();
+    con_clear();
+    con_printf("Part %d: %s, %u s, timer %u.%03u s\n%s\n", part,
+               imx37_wake_name(wake), info->seconds, info->timer_ms / 1000,
+               info->timer_ms % 1000, imx37_slept_name(info->slept));
+    show();
+    *failed |= level_failed(wake);
+    if (wake < 0)
+        return imx37_wake_name(wake);
+    if (info->slept == SLEPT_TOO_SHORT)
+        return "It woke at once";
+    if (info->slept != SLEPT_YES)
+        return imx37_slept_name(info->slept);
+    /* Time can also be over by waking for nothing again and again */
+    if (wake != expected ||
+        (part == 1 && !info->clock_alarms && !info->timer_alarms))
+        return part == 1 ? "Not woken by the clock" : "Power was not pressed";
+    return NULL;
+}
+
+static int test_level(enum imx37_sleep_level level)
+{
+    const char *name = lower_voltage ? "5 Stop, low voltage" : levels[level].name;
+    struct imx37_sleep_info info[2];
+    bool failed = false;
+
+    memset(info, 0, sizeof (info));
+    con_clear();
+    con_printf("Sleep test %s\n\n%s\n", name, levels[level].what);
+    con_printf("Part 1: the screen goes dark. Press\nNOTHING. It wakes by itself after\n"
+               "about %d seconds.\n\n", CLOCK_SECONDS + 2);
+    con_printf("Part 2: dark again. Wait 10 seconds,\nthen TAP Power. Do not hold it.\n\n");
+    con_printf("%s", how_to_restart);
+    if (!start_wanted())
+        return NOT_TRIED;
 
     wdt_feed();
     fill_ram();
     wdt_feed();
     int mv = _battery_voltage();
-    con_printf("Battery %d mV. Going to sleep.\n", mv);
+    con_printf("Battery %d mV. Part 1, press nothing.\n", mv);
     show();
     sleep(HZ);
 
-    enum imx37_wake wake = imx37_sleep(level, TEST_SECONDS, NULL, &info);
-    wdt_feed();
-
-    con_clear();
-    con_printf("Sleep test %s\n\n", levels[level].name);
-    if (wake < 0)
+    const char *missing = test_part(level, 1, &info[0], &failed);
+    if (!missing)
     {
-        con_printf("Did not sleep:\n%s\n\nAny button = back\n",
-                   imx37_wake_name(wake));
+        con_printf("\nNow part 2. When it is dark, wait 10\nseconds, then TAP Power.\n");
         show();
-        stage_wait_button(TIMEOUT_BLOCK);
-        return -1;
+        wdt_feed();
+        sleep(4*HZ);
+        missing = test_part(level, 2, &info[1], &failed);
     }
-
-    con_printf("Woken by: %s\n", imx37_wake_name(wake));
-    con_printf("Slept %u s (timer: %u.%03u s)\n", info.seconds,
-               info.timer_ms / 1000, info.timer_ms % 1000);
-    con_printf("%u rounds: %u clock, %u timer, %u odd\n\n", info.rounds,
-               info.clock_alarms, info.timer_alarms, info.spurious);
 
     unsigned int bad = bad_ram_words();
     wdt_feed();
     int status = pmu_read(AS3514_IRQ_ENRD0, 0);
     int mv_after = _battery_voltage();
     con_printf("Battery %d mV before, %d after\n", mv, mv_after);
-
-    bool good = check(wake != WAKE_UNKNOWN, "a known reason");
     if (bad)
         con_printf("%u words differ\n", bad);
-    good &= check(bad == 0, "32 MB of memory");
-    good &= check(status >= 0 && pmu_read(AS3514_SYSTEM, 0) == pmu_id &&
-                  pmu_identified() && mv_after > 3300 && mv_after < 4400,
-                  "I2C and power chip");
+    failed |= !check(bad == 0, "32 MB of memory");
+    failed |= !check(status >= 0 && pmu_read(AS3514_SYSTEM, 0) == pmu_id &&
+                     pmu_identified() && mv_after > 3300 && mv_after < 4400,
+                     "I2C and power chip");
 
     uint32_t errors = 0;
-    good &= check(lcd_active() && (lcd_get_path() == LCD_PATH_SPI ||
-                                   ipu_count_frames(200, &errors) > 0),
-                  "screen");
+    failed |= !check(lcd_active() && (lcd_get_path() == LCD_PATH_SPI ||
+                                      ipu_count_frames(200, &errors) > 0),
+                     "screen");
 
     long tick = current_tick;
     unsigned long start = usec_timer();
     sleep(HZ / 2);
     unsigned long us = usec_timer() - start;
-    good &= check(us > 480000 && us < 530000 && current_tick - tick >= HZ / 2,
-                  "tick");
+    failed |= !check(us > 480000 && us < 530000 && current_tick - tick >= HZ / 2,
+                     "tick");
 
-    con_printf("\n%s\n", good ? "PASSED" : "FAILED");
-    if (level != SLEEP_STOP && !info.clock_alarms && !info.timer_alarms)
-        con_printf("(To test the alarm as well, press\nnothing next time.)"
-                   "\n");
+    /* Not part of the result: the register is a guess, the time only a hint */
+    if (level >= SLEEP_WAIT)
+        con_printf("Processor without power: %s\n",
+                   info[0].core_was_off || info[1].core_was_off ? "shown" :
+                                                                  "not shown");
+    if (info[0].late_us >= 0)
+        con_printf("Back %d us after the alarm\n", info[0].late_us);
+
+    int result = failed ? FAILED : missing ? NOT_PROVEN : PASSED;
+    con_printf("\nRESULT: level %s: %s\n", name, words[result]);
+    if (missing)
+        con_printf("%s.\n%s", missing, failed ? "" : "Nothing is broken. Try again.\n");
+    else if (!failed)
+        con_printf("Slept %u and %u s, woken by the clock\nand by Power.\n",
+                   info[0].seconds, info[1].seconds);
     con_printf("\nAny button = back\n");
     show();
     stage_wait_button(TIMEOUT_BLOCK);
-    return good;
+    return result;
+}
+
+/* What system_suspend() in Rockbox does after 2 days */
+static void test_off(void)
+{
+    con_clear();
+    con_printf("Switch off while asleep\n\n"
+               "In Rockbox this comes after 2 days,\nhere after %d seconds.\n\n"
+               "The screen goes dark. Press nothing.\nWait 2 minutes, then TAP Power:\n"
+               "- nothing happens: it is off. Good.\n  Hold Power to start it.\n"
+               "- this program is back: BAD\n\n", OFF_SECONDS);
+    con_printf("%s", how_to_restart);
+    if (!start_wanted())
+        return;
+
+    struct imx37_sleep_info info;
+    enum imx37_wake wake = imx37_sleep(SLEEP_STOP, true, OFF_SECONDS, NULL,
+                                       &info);
+    wdt_feed();
+    if (wake == WAKE_TIME)
+    {
+        ramlog_puts("sleep: long enough, switching off");
+        power_off();
+    }
+
+    con_clear();
+    con_printf("NOT SWITCHED OFF, woken after %u s by\n%s\n\nAny button = back\n",
+               info.seconds, imx37_wake_name(wake));
+    show();
+    stage_wait_button(TIMEOUT_BLOCK);
 }
 
 int stage_sleep(void)
 {
-    static const char * const words[] = { "not tried", "FAILED", "passed" };
-    int result[SLEEP_STOP + 1] = { 0 }; /* index into words */
-    int selected = SLEEP_DOZE;
+    int result[SLEEP_STOP + 1] = { 0 };
+    int volt_result = NOT_TRIED;
+    int selected = SLEEP_STOP;
 
     con_printf("Starting our own screen driver...\n");
     lcd_init_device();
@@ -841,10 +1149,16 @@ int stage_sleep(void)
     while (1)
     {
         con_clear();
-        con_printf("Sleep tests\n\nDo them in this order.\n\n");
+        con_printf("Sleep tests\n\n");
         for (int i = SLEEP_DOZE; i <= SLEEP_STOP; i++)
             con_printf("%c %s: %s\n", i == selected ? '>' : ' ',
                        levels[i].name, words[result[i]]);
+        con_printf("%c 4 Switch off while asleep\n",
+                   selected == OFF_TEST ? '>' : ' ');
+        con_printf("%c 5 Stop, low voltage: %s\n",
+                   selected == VOLT_TEST ? '>' : ' ',
+                   result[SLEEP_STOP] == PASSED ? words[volt_result] :
+                                                  "first 3");
         con_printf("\nUp/Down = choose\nMiddle = read about it and start\n"
                    "Power = end\n");
         show();
@@ -854,24 +1168,39 @@ int stage_sleep(void)
             break;
         else if (button == BUTTON_UP && selected > SLEEP_DOZE)
             selected--;
-        else if (button == BUTTON_DOWN && selected < SLEEP_STOP)
+        else if (button == BUTTON_DOWN && selected < VOLT_TEST)
             selected++;
+        else if (button == BUTTON_SELECT && selected == OFF_TEST)
+            test_off();
+        else if (button == BUTTON_SELECT && selected == VOLT_TEST)
+        {
+            /* Without a good level 3 a failure here would say nothing */
+            if (result[SLEEP_STOP] != PASSED)
+                continue;
+            lower_voltage = true;
+            int rc = test_level(SLEEP_STOP);
+            lower_voltage = false;
+            if (rc != NOT_TRIED)
+                volt_result = rc;
+        }
         else if (button == BUTTON_SELECT)
         {
             int rc = test_level(selected);
-            if (rc >= 0)
-                result[selected] = rc + 1;
+            if (rc != NOT_TRIED)
+                result[selected] = rc;
         }
     }
 
     con_clear();
-    int passed = 0, failed = 0;
+    int passed = 0, others = 0;
     for (int i = SLEEP_DOZE; i <= SLEEP_STOP; i++)
     {
         con_printf("%s: %s\n", levels[i].name, words[result[i]]);
-        passed += result[i] == 2;
-        failed += result[i] == 1;
+        passed += result[i] == PASSED;
+        others += result[i] == FAILED || result[i] == NOT_PROVEN;
     }
-    return passed && !failed ? 0 : -1;
+    con_printf("5 Stop, low voltage: %s\n", words[volt_result]);
+    others += volt_result == FAILED || volt_result == NOT_PROVEN;
+    return passed && !others ? 0 : -1;
 }
 #endif /* BOOTLOADER */
