@@ -433,9 +433,15 @@ for reading only; writing always goes at 25 MHz or less, by the CPU.
 | `YPR0N_SD_WRITE_POLL` | asks every 0.1 ms, not every tick, if a write is stored, for the first 10 to 20 ms | - |
 
 What falls back stays off until the next start of Rockbox, and the read that failed
-is done again. Each time a card is started `esdhc_check_card()` reads its first
-128 kB at 25 MHz by the CPU, then by DMA, then faster, half of it to odd
-addresses, and compares CRC-32 and the bytes around the buffer.
+is done again. Each time a card is started `esdhc_check_card()` reads 128 kB at
+25 MHz by the CPU, then by DMA, then faster, both in 8 commands of 8 blocks and one
+of 256, partly to odd addresses. It compares the CRC-32 of each block and the bytes
+around the buffer. No two blocks may be equal, or swapped ones would not be seen:
+it takes the start of the FAT, else of the files, else one of five places further on.
+If all of those have equal blocks (an empty card) there is no DMA.
+
+DMA only goes to variables and to what is above the image (audio, codec and plugin
+buffer), other buffers are filled by the CPU.
 
 - Clock: Samsung's driver may go to 52 MHz (platform data 0xC022EA58) and puts the
   card in high speed mode (CMD6), but the clock before the controller is 18 MHz,

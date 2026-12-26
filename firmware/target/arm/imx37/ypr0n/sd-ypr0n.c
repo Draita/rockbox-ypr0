@@ -732,15 +732,25 @@ static void dma_init(void)
                 sdma_channel_init(DMA_CHANNEL, &dma_cd, &dma_bd[0].bd);
 }
 
+/* The variables, or all that is above the image: never code, the stack of the
+ * start, the frames or the page tables */
+static bool dma_may_write(uint32_t addr, uint32_t size)
+{
+    extern char _edata[], _end[];
+
+    return (addr >= (uint32_t)_edata && addr < (uint32_t)_end &&
+            size <= (uint32_t)_end - addr) ||
+           (addr >= RESERVED_END && addr < UNCACHED_TOP &&
+            size <= UNCACHED_TOP - addr);
+}
+
 static bool dma_can_read(const struct sdmmc_host_command *cmd)
 {
-    const uint32_t buf = (uint32_t)cmd->buffer;
 
     return esdhc.dma && SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_READ &&
            cmd->nr_blocks >= DMA_MIN_BLOCKS && cmd->nr_blocks <= MAX_BLOCKS &&
            cmd->block_len == SD_BLOCK_SIZE && irq_enabled() &&
-           buf >= DRAM_BASE && buf < DRAM_BASE + DRAM_SIZE &&
-           cmd->nr_blocks * SD_BLOCK_SIZE <= DRAM_BASE + DRAM_SIZE - buf;
+           dma_may_write((uint32_t)cmd->buffer, cmd->nr_blocks * SD_BLOCK_SIZE);
 }
 
 static void dma_piece(int i, uint32_t addr, uint32_t len, bool last)
@@ -1209,59 +1219,142 @@ bool sdmmc_host_can_restart(void)
 #ifdef SDMMC_HOST_CHECK_CARD
 /** The check of the fast ways **/
 
-/* The first 128 kB of the card: on one with a FAT32 also the start of the FAT,
- * which is not just zeroes. In pieces, not to need that much memory. */
-#define CHECK_PIECES        32
-#define CHECK_BLOCKS        8
+/* The same 128 kB of the card each time, in a few short commands and a long one.
+ * The CRC of every block is kept: no two may be equal, or blocks in the wrong
+ * place would not be seen. */
+#define CHECK_SHORT         8
+#define CHECK_SHORT_BLOCKS  8
 #define CHECK_GUARD         CACHEALIGN_SIZE
 
-static uint8_t check_buf[CHECK_GUARD + CHECK_BLOCKS * SD_BLOCK_SIZE +
+static uint8_t check_buf[CHECK_GUARD + MAX_BLOCKS * SD_BLOCK_SIZE +
                          CHECK_GUARD] CACHEALIGN_ATTR;
+static uint32_t check_crc[MAX_BLOCKS];
+static uint32_t check_start;
 
-/* Reads it, and says if that is what was there before. Each block has its own
- * CRC on the bus as well. Every other piece goes to an odd address. */
-static bool check_read(uint32_t *crc, bool first)
+/* To check_buf + CHECK_GUARD - odd, and not a byte beside it */
+static bool check_command(uint32_t start, int blocks, int odd)
 {
-    uint32_t value = 0xffffffff;
+    uint8_t *buf = check_buf + CHECK_GUARD - odd;
+    const size_t size = blocks * SD_BLOCK_SIZE;
+    uint8_t *end = check_buf + CHECK_GUARD + size + CHECK_GUARD;
     struct sdmmc_host_response resp;
-
-    for (int i = 0; i < CHECK_PIECES; i++)
+    struct sdmmc_host_command cmd =
     {
-        uint8_t *buf = check_buf + CHECK_GUARD - (i & 1);
-        const size_t size = CHECK_BLOCKS * SD_BLOCK_SIZE;
-        struct sdmmc_host_command cmd =
-        {
-            .command   = SD_READ_MULTIPLE_BLOCK,
-            .argument  = i * CHECK_BLOCKS *
-                         (sd_host.cardinfo.sd2plus ? 1 : SD_BLOCK_SIZE),
-            .flags     = SDMMC_RESP_SHORT | SDMMC_DATA_READ,
-            .nr_blocks = CHECK_BLOCKS,
-            .block_len = SD_BLOCK_SIZE,
-            .buffer    = buf,
-        };
-        const struct sdmmc_host_command stop =
-        {
-            .command = SD_STOP_TRANSMISSION,
-            .flags   = SDMMC_RESP_SHORT | SDMMC_RESP_BUSY,
-        };
+        .command   = blocks > 1 ? SD_READ_MULTIPLE_BLOCK
+                                : SD_READ_SINGLE_BLOCK,
+        /* as sdmmc_host_transfer(): is_hcs_card is also set for small cards */
+        .argument  = start * (sd_host.cardinfo.sd2plus ? 1 : SD_BLOCK_SIZE),
+        .flags     = SDMMC_RESP_SHORT | SDMMC_DATA_READ,
+        .nr_blocks = blocks,
+        .block_len = SD_BLOCK_SIZE,
+        .buffer    = buf,
+    };
+    const struct sdmmc_host_command stop =
+    {
+        .command = SD_STOP_TRANSMISSION,
+        .flags   = SDMMC_RESP_SHORT | SDMMC_RESP_BUSY,
+    };
 
-        memset(check_buf, 0xa5, sizeof(check_buf));
-        commit_discard_dcache_range(check_buf, sizeof(check_buf));
-        if (esdhc_submit_command(NULL, &cmd, &resp) ||
-            (resp.data[0] & SD_R1_CARD_ERROR) ||
-            esdhc_submit_command(NULL, &stop, &resp) ||
-            (resp.data[0] & SD_R1_CARD_ERROR))
+    memset(check_buf, 0xa5, end - check_buf);
+    commit_discard_dcache_range(check_buf, end - check_buf);
+    if (esdhc_submit_command(NULL, &cmd, &resp) ||
+        (resp.data[0] & SD_R1_CARD_ERROR))
+        return false;
+    if (blocks > 1 && (esdhc_submit_command(NULL, &stop, &resp) ||
+                       (resp.data[0] & SD_R1_CARD_ERROR)))
+        return false;
+
+    for (const uint8_t *p = check_buf; p < buf; p++)
+        if (*p != 0xa5)
             return false;
+    for (const uint8_t *p = buf + size; p < end; p++)
+        if (*p != 0xa5)
+            return false;
+    return true;
+}
 
-        for (const uint8_t *p = check_buf; p < check_buf + sizeof(check_buf); p++)
-            if ((p < buf || p >= buf + size) && *p != 0xa5)
-                return false;
-        value = crc_32r(buf, size, value);
+static uint32_t check_block(int block, int odd)
+{
+    return crc_32r(check_buf + CHECK_GUARD - odd + block * SD_BLOCK_SIZE,
+                   SD_BLOCK_SIZE, 0xffffffff);
+}
+
+/* Is that what was there before? */
+static bool check_same(int first, int blocks, int odd)
+{
+    if (!check_command(check_start + first, blocks, odd))
+        return false;
+    for (int i = 0; i < blocks; i++)
+        if (check_block(i, odd) != check_crc[first + i])
+            return false;
+    return true;
+}
+
+static bool check_read(int odd)
+{
+    for (int i = 0; i < CHECK_SHORT; i++)
+        if (!check_same(i * CHECK_SHORT_BLOCKS, CHECK_SHORT_BLOCKS, i & 1))
+            return false;
+    return check_same(0, MAX_BLOCKS, odd);
+}
+
+/* Where the first FAT starts, or 0. false if the card can't be read. */
+static bool check_find_fat(uint32_t *fat, uint32_t *data)
+{
+    const uint8_t *b = check_buf + CHECK_GUARD;
+    uint32_t start = 0;
+
+    *fat = *data = 0;
+    for (int i = 0; i < 2; i++)
+    {
+        if (!check_command(start, 1, 0))
+            return false;
+        if (!memcmp(b + 82, "FAT32", 5))
+        {
+            *fat = start + (b[14] | b[15] << 8);
+            *data = *fat + b[16] * load_le32(b + 36);
+            break;
+        }
+        start = load_le32(b + 446 + 8);     /* the first partition */
+        if (start >= sd_host.cardinfo.numblocks)
+            break;
     }
+    return true;
+}
 
-    if (first)
-        *crc = value;
-    return value == *crc;
+/* Reads the 128 kB for the first time, by the CPU at 25 MHz: the start of the
+ * FAT, or of the files, or somewhere on the card. *good if all blocks differ;
+ * without it the place is still good enough to try another clock. */
+static bool check_reference(bool *good, bool search)
+{
+    const uint32_t all = sd_host.cardinfo.numblocks;
+    uint32_t place[7];
+
+    *good = false;
+    if (!check_find_fat(&place[0], &place[1]))
+        return false;
+    for (int i = 2; i < 7; i++)
+        place[i] = all / 8 * (i - 1);
+
+    bool done = false;
+    for (int i = 0; i < 7 && !done; i++)
+    {
+        if (!place[i] || place[i] >= all || all - place[i] < MAX_BLOCKS)
+            continue;
+        check_start = place[i];
+        if (!check_command(check_start, MAX_BLOCKS, 0))
+            return false;
+        *good = true;
+        for (int j = 0; j < MAX_BLOCKS; j++)
+        {
+            check_crc[j] = check_block(j, 0);
+            for (int k = 0; k < j && *good; k++)
+                if (check_crc[k] == check_crc[j])
+                    *good = false;
+        }
+        done = *good || !search;
+    }
+    return true;
 }
 
 /* A new card, or one that was started over. First as always, then with the
@@ -1269,7 +1362,7 @@ static bool check_read(uint32_t *crc, bool first)
 static int esdhc_check_card(void *controller)
 {
     (void)controller;
-    uint32_t crc = 0;
+    bool good = false, search = false;
     int rc = SDMMC_STATUS_OK;
 #ifdef YPR0N_SD_HIGH_SPEED
     const bool fast = esdhc.bus_clock > SDMMC_BUS_CLOCK_DEFAULT;
@@ -1277,7 +1370,7 @@ static int esdhc_check_card(void *controller)
         set_clock(SDMMC_BUS_CLOCK_DEFAULT);
 #endif
 #ifdef YPR0N_SD_DMA
-    const bool dma = esdhc.dma;
+    const bool dma = search = esdhc.dma;
     esdhc.dma = false;
 #endif
 
@@ -1291,15 +1384,23 @@ static int esdhc_check_card(void *controller)
         };
         rc = esdhc_submit_command(NULL, &cmd, NULL);
     }
-    if (!rc && !check_read(&crc, true))
+    if (!rc && !check_reference(&good, search))
         rc = SDMMC_STATUS_ERROR;
 #ifdef YPR0N_SD_DMA
     esdhc.dma = dma;
-    if (!rc && dma && !check_read(&crc, false))
+    if (!rc && dma && !good)
+    {
+        ramlog_puts("sd: nothing to check the DMA with");
+        dma_stop(true);
+    }
+    else if (!rc && dma && !check_read(1))
     {
         rc = SDMMC_STATUS_ERROR;
         if (sd_ypr0n_inserted() && esdhc.dma)
+        {
+            ramlog_puts("sd: wrong data by DMA");
             dma_stop(true);
+        }
     }
 #endif
 #ifdef YPR0N_SD_HIGH_SPEED
@@ -1307,7 +1408,7 @@ static int esdhc_check_card(void *controller)
     {
         set_clock(SDMMC_BUS_CLOCK_HS);
         esdhc.fast = true;
-        if (!check_read(&crc, false))
+        if (!check_read(0))
         {
             rc = SDMMC_STATUS_ERROR;
             if (sd_ypr0n_inserted() && sd_host.config.bus_clock_hs)
