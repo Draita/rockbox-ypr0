@@ -40,8 +40,19 @@
 #define DRAM_BASE           0x40000000 /* physical and cached */
 #define DRAM_SIZE           (MEMORYSIZE * 0x100000)
 #define NOCACHE_BASE        0x10000000 /* add to a cached address */
+#ifdef YPR0N_MENU
+/* The start menu (bootloader/ypr0n-menu.c) keeps to 8 MB from here. Below is
+ * the image that MBoot loaded, above is memory that belongs to Linux. */
+#define IMAGE_BASE          0x41000000
+#define IMAGE_MAX_SIZE      0x00200000
+#define LOAD_BASE           0x41200000 /* files from the card */
+#define LOAD_MAX            0x00400000
+#define VECTORS_BASE        0x41700000 /* mapped at 0 */
+#else
 #define IMAGE_BASE          0x40008000 /* where MBoot and our loader start us */
 #define IMAGE_MAX_SIZE      0x00400000
+#define VECTORS_BASE        DRAM_BASE
+#endif
 
 /* For mmu-armv6.S: the cached map is one to one, this changes nothing */
 #define CSD0_BASE_ADDR      DRAM_BASE
@@ -49,16 +60,26 @@
 /* Not ours: the RAM log and what the loader leaves there (loader-info.h). It
  * is only accessed uncached. Image and .bss stay below, the audio buffer
  * starts above. */
+#ifdef YPR0N_MENU
+#define RESERVED_START      LOAD_BASE /* the end of image and .bss */
+#else
 #define RESERVED_START      0x40410000
 #define RESERVED_END        0x40420000
+#endif
 
 /* The last megabyte is only mapped uncached, at its physical address */
+#ifdef YPR0N_MENU
+#define UNCACHED_TOP        0x41600000
+#define TTB_BASE_ADDR       0x41704000 /* 16 kB, followed by the small tables */
+#define TTB_L2_BASE_ADDR    0x41708000
+#else
 #define UNCACHED_TOP        0x43f00000
+#define TTB_BASE_ADDR       0x43fe8000 /* 16 kB, followed by the small tables */
+#define TTB_L2_BASE_ADDR    0x43fec000
+#endif
 #define FRAME_BASE          UNCACHED_TOP
 #define FRAME_AREA_SIZE     0x000e0000 /* for the screen driver */
-#define TTB_BASE_ADDR       0x43fe8000 /* 16 kB, followed by the small tables */
 #define TTB_SIZE            0x4000
-#define TTB_L2_BASE_ADDR    0x43fec000
 
 #define IRAM_BASE_ADDR      0x10000000
 #define IRAM_SIZE           0x12000
@@ -114,7 +135,7 @@
 #define I2C1_BASE_ADDR      0xe3fc8000
 #define SSI1_BASE_ADDR      0xe3fcc000
 #define AUDMUX_BASE_ADDR    0xe3fd0000
-#define M4IF_BASE_ADDR      0xe3fd8000 /* mapped read only */
+#define M4IF_BASE_ADDR      0xe3fd8000 /* not mapped */
 #define ESDCTL_BASE_ADDR    0xe3fd9000 /* mapped read only */
 
 /** Interrupts (TZIC) **/

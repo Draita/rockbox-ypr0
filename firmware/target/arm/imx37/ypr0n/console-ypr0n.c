@@ -58,17 +58,27 @@ static const unsigned char *glyph_bits(unsigned char c)
 
 void con_big(int x, int y, int scale, const char *text)
 {
+    con_big_invert(x, y, scale, text, false);
+}
+
+void con_big_invert(int x, int y, int scale, const char *text, bool invert)
+{
     if (!con_fb || con_bpp != 24)
         return;
 
     for (; *text; text++, x += CHAR_W * scale)
     {
+        if (scale < 1 || x < 0 || y < 0 || x + CHAR_W * scale > LCD_WIDTH ||
+            y + CHAR_H * scale > LCD_HEIGHT)
+            return;
+
         const unsigned char *bits = glyph_bits(*text);
 
         for (int py = 0; py < CHAR_H * scale; py++)
             for (int px = 0; px < CHAR_W * scale * 3; px++)
                 con_fb[(y + py) * con_stride + x * 3 + px] =
-                    bits[px / 3 / scale] >> (py / scale) & 1 ? 0xff : 0;
+                    (bits[px / 3 / scale] >> (py / scale) & 1) != invert ?
+                    0xff : 0;
     }
 }
 

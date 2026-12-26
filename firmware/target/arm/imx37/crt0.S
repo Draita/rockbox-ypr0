@@ -43,7 +43,7 @@ start:
 newstart:
     msr     cpsr_c, #0xd3           @ SVC mode, no IRQ or FIQ
 
-#ifdef BOOTLOADER
+#if defined(BOOTLOADER) && !defined(YPR0N_MENU)
     @ Stage 0 stays without MMU and touches as little as possible
     ldr     r0, =LOADER_INFO_ADDR
     ldr     r1, [r0]
@@ -97,7 +97,7 @@ newstart:
     strhi   r3, [r2], #4
     bhi     1b
 
-#ifdef BOOTLOADER
+#if defined(BOOTLOADER) && !defined(YPR0N_MENU)
     cmp     r11, #0
     blne    stage_hello             @ does not return
 #endif
@@ -105,7 +105,7 @@ newstart:
     @ Vectors: the low ones, address 0 is mapped to the start of RAM. The
     @ first 256 bytes there are free, then come MBoot's ATAGs.
     ldr     r0, =vectors
-    mov     r1, #DRAM_BASE
+    ldr     r1, =VECTORS_BASE
     mov     r2, #16
 1:
     ldr     r3, [r0], #4
