@@ -329,3 +329,23 @@ builds compared), except for the following.
 | Card | seen as `/`, hosted as `/mnt/mmc` | playlists of the hosted build are understood, the settings go through the same tool |
 | CPU | always 532 MHz, but it stops when idle | rule 3. Under Linux 200 or 532 MHz, and it never stops (`mxc_jtag_enabled`) |
 | Directory cache, database in RAM | there | hosted Linux has its own cache |
+
+## The offline map (`aarhusmap.rock`)
+Its source is in its own repository, not here; `env/build-native.sh` there builds
+it against this tree. The plugin goes in `/.rocknative/rocks/apps`, the map files
+in `/aarhusmap` on the card, the same folder that the Linux version uses. Its
+last position is kept in `/.rocknative/aarhusmap.cfg` if writing is allowed.
+Its screens run in a thread with 64 kB of stack, because the search needs about
+12 kB and the main thread has 8.
+
+Finding the place by FM stations doesn't work yet: the plugin API has no tuner
+functions, and a plugin may not use the bus itself (see "Radio"). It would need:
+- open: fails if the radio is on or paused, or there is no chip. It powers the
+  chip up muted (`RADIO_SLEEP` 0, `RADIO_MUTE` 1, `RADIO_REGION`), leaves the
+  audio source alone so that music goes on, and keeps the radio screen out.
+- measure one frequency: tune, wait for the end of tuning (about 60 ms, with a
+  time limit) and give the RSSI. `RADIO_RSSI` as it is now can't be used: with
+  the backlight off `si4700_get()` returns the maximum without measuring.
+- close: chip off again. Also done by Rockbox itself at sleep, power off, USB
+  and when the plugin ends or the owner turns on the radio.
+All of them wait 60 to 210 ms, so the map calls them from a thread.
