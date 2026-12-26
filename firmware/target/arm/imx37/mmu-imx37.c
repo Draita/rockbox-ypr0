@@ -133,6 +133,12 @@ static const uint32_t small_mbs[MMU_DEVICE_TABLES] =
     AIPS1_BASE_ADDR, AIPS2_BASE_ADDR
 };
 
+/* The controller of the internal flash. MBoot leaves its write protection off,
+ * so these are closed whatever the lists above say. Nothing else is in this
+ * megabyte, nor in this page of 4 kB: the memory controller has its own two. */
+#define FLASH_BUFFER    0x7fff0000
+#define FLASH_SETTINGS  0xe3fdb000
+
 void mmu_fill_tables(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa)
 {
     for (int i = 0; i < 4096; i++)
@@ -159,7 +165,11 @@ void mmu_fill_tables(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa)
                 l2[t * 256 + addr % MB / 0x1000] = addr | P_SMALL | P_DEVICE |
                     (blocks[i].writable ? P_RW : P_RO);
         }
+
+        if (small_mbs[t] / MB == FLASH_SETTINGS / MB)
+            l2[t * 256 + FLASH_SETTINGS % MB / 0x1000] = 0;
     }
+    ttb[FLASH_BUFFER / MB] = 0;
 }
 
 void mmu_protect(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa,
