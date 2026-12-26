@@ -55,14 +55,16 @@ SECTIONS
         *(.icode*)
         *(.glue_7)
         *(.glue_7t)
-        . = ALIGN(0x4);
+        . = ALIGN(0x1000);
+        _textend = .;       /* read only up to here, see mmu_prepare */
     } > DRAM
 
     .rodata :
     {
         *(.rodata*)
         *(.irodata*)
-        . = ALIGN(0x4);
+        . = ALIGN(0x1000);
+        _rodataend = .;     /* read only and not executable */
     } > DRAM
 
     .data :

@@ -39,6 +39,39 @@ stage, battery mV, framebuffer address, flags. The image must also run without
 it. The 64 kB at 0x40410000 hold the RAM log: three copies of
 magic, length, checksum; not cleared at start.
 
+### What the MMU refuses
+Set up in `mmu_prepare()` before the MMU goes on, and never changed after that:
+there is no code to unlock anything. Everything runs privileged, so the scheme
+is APX=1, AP=01 (ARM1176 manual, table 6-1: privileged read only) and XN.
+
+| Memory | Write | Execute |
+|---|---|---|
+| vectors, loader data, Rockbox's code | no | yes |
+| constants, so also the list of the power chip (`pmu-list.c`) | no | no |
+| page tables | no | no |
+| variables, stacks, screen memory, hardware | yes | no |
+| audio, codec and plugin buffer | yes | yes: plugins, codecs, overlays, gpSP's translated code |
+| the same RAM through the uncached map | yes, but code and constants are not in it | no |
+| PLLs, memory controller | no | no |
+| flash controller, fuses, all that isn't used | not mapped | |
+
+A refused access ends on the crash screen with address and reason ("protected"
+or "not mapped"), and then in a restart: Power, or by itself after half a
+minute. If the report crashes too the restart comes at once.
+
+This is against mistakes, not against somebody who wants to get around it:
+- Plugins and codecs have full rights. Code that sets TTBR0, DACR or SCTLR on
+  purpose switches it off.
+- DMA doesn't go through the MMU. Two engines are mapped whose registers take any
+  address: the IPU's IDMAC (screen) and the DMA in eSDHC1 (not used, the card
+  goes through the data port; eSDHC2 and 3 are in the same megabyte, without a
+  clock). They reach all of RAM, page tables and code included. The SDMA too, but
+  it is only mapped in a build with `-DPCM_YPR0N_SDMA`. USB isn't mapped.
+- The registers that must be writable can still get wrong values. The list of
+  the power chip can't be changed, but code that drives I2C2 itself passes it by.
+- Before `crt0.S` switches the MMU on nothing is protected.
+- The RAM log, and the audio, codec and plugin buffers, can be overwritten.
+
 ## Layout
 SoC code in `firmware/target/arm/imx37/`, board code in
 `firmware/target/arm/imx37/ypr0n/`. Target name `samsungypr0n`, define

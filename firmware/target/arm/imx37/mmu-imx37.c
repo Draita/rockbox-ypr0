@@ -43,7 +43,6 @@
 #define P_RW            (1 << 4)
 #define P_RO            (1 << 9 | 1 << 4)
 #define P_DEVICE        (2 << 6 | P_XN)
-#define P_CACHED        (3 << 2)                /* same as S_CACHED */
 
 #define MB              0x100000
 
@@ -142,43 +141,62 @@ void mmu_fill_tables(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa)
     }
 }
 
-void mmu_add_guards(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa,
-                    const uint32_t guards[MMU_GUARDS])
+void mmu_protect(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa,
+                 const struct mmu_range *ranges, int count)
 {
     int used = MMU_DEVICE_TABLES;
 
-    for (int i = 0; i < MMU_GUARDS; i++)
-    {
-        uint32_t *entry = &ttb[guards[i] / MB];
-        uint32_t mb = guards[i] & -MB;
-
-        if ((*entry & 3) == SECTION)
+    for (const struct mmu_range *r = ranges; r < ranges + count; r++)
+        for (uint32_t addr = r->start; addr < r->end; addr += 0x1000)
         {
-            /* The same megabyte again, in pages */
-            for (int p = 0; p < 256; p++)
-                l2[used * 256 + p] =
-                    (mb + p * 0x1000) | P_SMALL | P_CACHED | P_RW;
-            *entry = (l2_pa + used * 1024) | TABLE;
-            used++;
-        }
+            uint32_t *entry = &ttb[addr / MB];
 
-        uint32_t table = ((*entry & ~0x3ffu) - l2_pa) / 4;
-        l2[table + guards[i] % MB / 0x1000] = 0;
-    }
+            if ((*entry & 3) == SECTION)
+            {
+                /* The same megabyte again, in pages */
+                uint32_t s = *entry;
+                for (int p = 0; p < 256; p++)
+                    l2[used * 256 + p] = ((s & -MB) + p * 0x1000) | P_SMALL |
+                        (s & S_CACHED) | (s >> 6 & 0x3f0) | (s >> 4 & P_XN);
+                *entry = (l2_pa + used++ * 1024) | TABLE;
+            }
+
+            if ((*entry & 3) != TABLE)
+                continue;
+
+            uint32_t *page = &l2[((*entry & ~0x3ffu) - l2_pa) / 4 +
+                                 addr % MB / 0x1000];
+            if (*page)
+                *page = r->flags ? *page | r->flags : 0;
+        }
 }
 
 void mmu_prepare(void)
 {
-    /* A page below each stack, from the linker script and crt0.S: a stack
-     * that grows too large stops there */
-    extern char stack_guard[], irq_guard[], exc_guard[];
-    const uint32_t guards[MMU_GUARDS] =
-        { (uint32_t)stack_guard, (uint32_t)irq_guard, (uint32_t)exc_guard };
+    /* From the linker script and crt0.S */
+    extern char _textend[], _rodataend[], stack_guard[], irq_guard[],
+                exc_guard[];
+#define PAGE(p)     (uint32_t)(p), (uint32_t)(p) + 0x1000
+#define IMAGE_MB    (IMAGE_BASE & -MB)
+    const struct mmu_range ranges[] =
+    {
+        /* Nothing writes here once the MMU is on, so nothing ever has to
+         * unlock it: the vectors and Rockbox's code, constants, page tables */
+        { IMAGE_MB, (uint32_t)_textend, P_RO },
+        { (uint32_t)_textend, (uint32_t)_rodataend, P_RO | P_XN },
+        { TTB_BASE_ADDR, UNCACHED_TOP + MB, P_RO },
+        /* and not through the uncached map either */
+        { IMAGE_MB + NOCACHE_BASE, (uint32_t)_rodataend + NOCACHE_BASE, 0 },
+        /* Variables and stacks. Codecs and plugins come after these. */
+        { (uint32_t)_rodataend, RESERVED_START, P_XN },
+        /* A page below each stack: one that grows too large stops there */
+        { PAGE(stack_guard), 0 }, { PAGE(irq_guard), 0 }, { PAGE(exc_guard), 0 },
+    };
 
     mmu_fill_tables((uint32_t *)TTB_BASE_ADDR, (uint32_t *)TTB_L2_BASE_ADDR,
                     TTB_L2_BASE_ADDR);
-    mmu_add_guards((uint32_t *)TTB_BASE_ADDR, (uint32_t *)TTB_L2_BASE_ADDR,
-                   TTB_L2_BASE_ADDR, guards);
+    mmu_protect((uint32_t *)TTB_BASE_ADDR, (uint32_t *)TTB_L2_BASE_ADDR,
+                TTB_L2_BASE_ADDR, ranges, ARRAYLEN(ranges));
 }
 
 bool l2_enable(void)
