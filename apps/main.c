@@ -516,6 +516,7 @@ static void init(void)
 #include "errno.h"
 #ifdef SAMSUNG_YPR0N
 #include "ascodec-target.h"
+#include "crash-ypr0n.h"
 #endif
 
 #ifdef HAVE_GUARDED_WRITES
@@ -815,6 +816,9 @@ static void init(void)
 
 #ifdef HAVE_GUARDED_WRITES
     allow_writes();
+#endif
+#ifdef SAMSUNG_YPR0N
+    crash_report();     /* if the last run ended in one */
 #endif
 
     CHART(">settings_load");

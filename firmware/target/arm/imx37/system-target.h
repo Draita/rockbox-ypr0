@@ -62,6 +62,10 @@ void wdt_feed(void);
 void wdt_set_main(void);
 /* The main thread waits for a button: whatever it did has ended */
 void wdt_main_waits(void);
+/* Every tick: logs where the main thread hangs, before the watchdog acts */
+void wdt_tick(void);
+/* The same now. Only from the tick. */
+void wdt_log_hang(void);
 /* Something the main thread does, or waits for, got a bit further. That feeds
  * too, but for a quarter of an hour at most: it can also go round in circles. */
 void wdt_work(void);

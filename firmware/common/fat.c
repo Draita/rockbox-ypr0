@@ -3277,8 +3277,14 @@ long fat_readwrite(struct fat_filestr *filestr, unsigned long sectorcount,
 
         if (newcluster)
         {
+            /* 0: a read error (-1) or a damaged chain. That is no sector of
+             * the file but the start of the partition. */
+            sector = cluster2sec(fat_bpb, newcluster);
+            if (!sector)
+                FAT_ERROR(-4);
+
             cluster = newcluster;
-            sector = cluster2sec(fat_bpb, cluster) - 1;
+            sector--;
 
         #ifdef HAVE_FAT16SUPPORT
             if (fat_bpb->is_fat16 && file->firstcluster < 0)
@@ -3309,8 +3315,15 @@ long fat_readwrite(struct fat_filestr *filestr, unsigned long sectorcount,
                                       get_next_cluster(fat_bpb, cluster);
             if (newcluster)
             {
+                sector_t first = cluster2sec(fat_bpb, newcluster);
+                if (!first)
+                {
+                    sectornum--;
+                    FAT_ERROR(-5);
+                }
+
                 cluster = newcluster;
-                sector = cluster2sec(fat_bpb, cluster) - 1;
+                sector = first - 1;
                 clusternum++;
                 sectornum = 0;
 
@@ -3441,6 +3454,9 @@ int fat_seek(struct fat_filestr *filestr, unsigned long seeksector)
                        "(sector %lu, cluster %ld)\n", seeksector, i);
                 FAT_ERROR(FAT_SEEK_EOF);
             }
+
+            if (!cluster2sec(fat_bpb, cluster))
+                FAT_ERROR(-2); /* as in fat_readwrite() */
         }
 
         sector = cluster2sec(fat_bpb, cluster) + sectornum;

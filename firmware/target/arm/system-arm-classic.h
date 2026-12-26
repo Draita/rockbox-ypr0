@@ -259,6 +259,9 @@ static inline int disable_interrupt_save(int mask)
 static inline void core_sleep(void)
 {
     asm volatile (
+#if CONFIG_CPU == IMX37
+        "mcr p15, 0, %0, c7, c10, 4 \n" /* First finish all writes, as Linux */
+#endif
         "mcr p15, 0, %0, c7, c0, 4 \n" /* Wait for interrupt */
 #if CONFIG_CPU == IMX31L
         "nop\n nop\n nop\n nop\n nop\n" /* Clean out the pipes */

@@ -832,6 +832,17 @@ static bool esdhc_clock_init(void)
     return true;
 }
 
+/* A bump can open the contact for a moment. Everything runs from the card, so
+ * it is only gone when it is gone twice in a row, 300 ms apart. */
+static bool poll_inserted(void)
+{
+    static bool last;
+    bool now = sd_ypr0n_inserted(), present = now || last;
+
+    last = now;
+    return present;
+}
+
 void sdmmc_host_target_init(void)
 {
     /* All as Samsung's gpio_sdhc_active() (c0026dd8) */
@@ -853,7 +864,7 @@ void sdmmc_host_target_init(void)
     sdmmc_host_init(&sd_host, &sd_config, &esdhc_ops, NULL);
     sdmmc_host_init_medium_present(&sd_host, sd_ypr0n_inserted());
 
-    sdmmc_poll_init(&sd_poll, &sd_host, sd_ypr0n_inserted);
+    sdmmc_poll_init(&sd_poll, &sd_host, poll_inserted);
     sdmmc_poll_start(&sd_poll);
 }
 
