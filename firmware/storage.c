@@ -785,6 +785,9 @@ void storage_get_info(int drive, struct storage_info *info)
 #endif /* STORAGE_GET_INFO */
 
 #ifdef HAVE_STORAGE_READONLY
+#if defined(HAVE_MULTI_SD_READONLY) && CONFIG_STORAGE_HAS(SD)
+bool sd_readonly(IF_MD_NONVOID(int drive));
+#endif
 /* a drive its driver can only read: USB reports it write protected */
 bool storage_readonly(int drive)
 {
@@ -794,6 +797,11 @@ bool storage_readonly(int drive)
 
     switch(driver)
     {
+#if CONFIG_STORAGE_HAS(SD) && defined(HAVE_MULTI_SD_READONLY)
+    case STORAGE_SD_BIT:
+        return sd_readonly(IF_MD(ldrive));
+#endif
+
 #if CONFIG_STORAGE_HAS(NAND)
     case STORAGE_NAND_BIT:
         return nand_readonly(IF_MD(ldrive));
@@ -867,7 +875,11 @@ bool storage_present(int drive)
 
 #if CONFIG_STORAGE_HAS(NAND)
     case STORAGE_NAND_BIT:
+#ifdef HAVE_NAND_PRESENT
+        return nand_present(IF_MD(ldrive));
+#else
         return true;
+#endif
 #endif
 
 #if CONFIG_STORAGE_HAS(RAMDISK)

@@ -48,6 +48,10 @@ void nand_get_info(IF_MD(int drive,) struct storage_info *info);
 #ifdef HAVE_STORAGE_READONLY
 bool nand_readonly(IF_MD_NONVOID(int drive));
 #endif
+#ifdef HAVE_NAND_PRESENT
+bool nand_present(IF_MD_NONVOID(int drive));
+void nand_set_led_enabled(bool enabled);
+#endif
 
 long nand_last_disk_activity(void);
 

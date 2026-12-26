@@ -33,9 +33,21 @@
 #define CPU_FREQ   532000000
 
 /* Everything is on the microSD card. The internal flash has no driver, on
- * purpose. */
+ * purpose, unless built with YPR0N_FLASH_VOLUME: then it is drive 1, only to
+ * read, see docs/YPR0-FLASH.md. */
+#if defined(YPR0N_FLASH_VOLUME) && defined(YPR0N_FLASH_READ) && \
+    !defined(YPR0N_FLASH_PROBE) && !defined(BOOTLOADER)
+#define CONFIG_STORAGE (STORAGE(0, SD) | STORAGE(1, NAND))
+#define NUM_DRIVES 2
+#define HAVE_NAND_PRESENT           /* drive 1 is there once the flash is open */
+#define HAVE_STORAGE_READONLY       /* drive 1 can only be read */
+#ifdef YPR0N_USB
+#define HAVE_MULTI_SD_READONLY      /* sd_readonly(), for the card as drive 0 */
+#endif
+#else
 #define CONFIG_STORAGE STORAGE(0, SD)
 #define NUM_DRIVES 1
+#endif
 #define HAVE_HOTSWAP
 #define HAVE_MULTIVOLUME
 #define HAVE_HOTSWAP_STORAGE_AS_MAIN    /* the card is all there is */
@@ -161,7 +173,8 @@
 /* Internal storage, only to read: docs/YPR0-FLASH.md. Off unless Rockbox is
  * built with YPR0N_FLASH_READ and YPR0N_USB. Rockbox itself doesn't use it, a
  * PC sees it as a second drive. */
-#if defined(YPR0N_FLASH_READ) && defined(YPR0N_USB_HW) && !defined(BOOTLOADER)
+#if defined(YPR0N_FLASH_READ) && defined(YPR0N_USB_HW) && !defined(BOOTLOADER) \
+    && !defined(YPR0N_FLASH_VOLUME) /* then drive 1 is the flash's LUN */
 #define USB_STORAGE_FLASH_LUN
 #endif
 

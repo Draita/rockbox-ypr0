@@ -121,6 +121,11 @@ static uint8_t card_buf[SECTOR] CACHEALIGN_ATTR;
 static uint8_t out_buf[SECTOR] CACHEALIGN_ATTR;
 static uint8_t check_buf[SECTOR] CACHEALIGN_ATTR;
 
+/* Every read here is of the card, which is drive 0 (SDGUARD_VOLUME) also when
+ * internal storage is drive 1 */
+#define card_read(start, count, buf) \
+    storage_read_sectors(IF_MD(0,) (start), (count), (buf))
+
 static inline bool get(int map, uint32_t c)
 {
     return (g.map[map][c >> 5] >> (c & 31)) & 1;
@@ -246,7 +251,7 @@ static bool new_dir_is_sane(uint32_t c, bool first)
 
     for (uint32_t s = 0; s < g.l.cluster_sectors; s++)
     {
-        if (storage_read_sectors(cluster_sector(c) + s, 1, check_buf))
+        if (card_read(cluster_sector(c) + s, 1, check_buf))
             return false;
 
         if (first && s == 0 &&
@@ -463,7 +468,7 @@ static bool free_on_card(uint32_t start, uint32_t count)
         if (sector != c / FAT_ENTRIES)
         {
             sector = c / FAT_ENTRIES;
-            if (storage_read_sectors(g.l.start + g.l.fat + sector, 1, buf))
+            if (card_read(g.l.start + g.l.fat + sector, 1, buf))
                 return false;
         }
         if (le32(buf + c % FAT_ENTRIES * 4) & ENTRY_MASK)
@@ -475,7 +480,7 @@ static bool free_on_card(uint32_t start, uint32_t count)
 /* Is this change of one of the file system's own sectors all right? */
 static bool change_ok(enum kind kind, uint32_t start)
 {
-    if (storage_read_sectors(start, 1, card_buf))
+    if (card_read(start, 1, card_buf))
         return false;
 
     switch (kind)
@@ -484,13 +489,13 @@ static bool change_ok(enum kind kind, uint32_t start)
         return dir_write_ok(out_buf, card_buf);
     case FAT_1:
         /* last: everybody reads this one, so the other has to be good */
-        return !storage_read_sectors(start + g.l.fat_sectors, 1, check_buf) &&
+        return !card_read(start + g.l.fat_sectors, 1, check_buf) &&
                !memcmp(check_buf, out_buf, SECTOR) &&
                fat_write_ok(start - g.l.start - g.l.fat, out_buf, card_buf);
     case FAT_2:
         /* what the first one holds: the repair at the start. Otherwise both
          * must be the same still. */
-        if (storage_read_sectors(start - g.l.fat_sectors, 1, check_buf))
+        if (card_read(start - g.l.fat_sectors, 1, check_buf))
             return false;
         return !memcmp(check_buf, out_buf, SECTOR) ||
                (!memcmp(check_buf, card_buf, SECTOR) &&
@@ -532,7 +537,7 @@ static int write_locked(uint32_t start, int count, const void *buf)
             break;
         if (rc)
             continue;
-        if (system && (storage_read_sectors(start, 1, check_buf) ||
+        if (system && (card_read(start, 1, check_buf) ||
                        memcmp(check_buf, buf, SECTOR)))
             continue;
 
@@ -596,7 +601,7 @@ int sdguard_write(uint32_t start, int count, const void *buf)
 
 static bool add_sector(uint32_t sector, uint32_t *crc)
 {
-    if (storage_read_sectors(sector, 1, card_buf))
+    if (card_read(sector, 1, card_buf))
         return false;
     *crc = crc_32r(card_buf, SECTOR, *crc);
     return true;
@@ -731,7 +736,7 @@ static uint32_t next_of(uint32_t c)
     if (sector < chain_at || sector >= chain_at + CHAIN_CHUNK)
     {
         chain_at = MIN(sector, g.l.fat_sectors - CHAIN_CHUNK);
-        if (storage_read_sectors(g.l.start + g.l.fat + chain_at, CHAIN_CHUNK,
+        if (card_read(g.l.start + g.l.fat + chain_at, CHAIN_CHUNK,
                                  chain_buf))
         {
             chain_at = ~0u - CHAIN_CHUNK;
@@ -746,7 +751,7 @@ static const char * read_layout(void)
     struct sdguard_layout *l = &g.l;
     uint8_t *b = card_buf;
 
-    if (storage_read_sectors(0, 1, b))
+    if (card_read(0, 1, b))
         return reading;
     if (le16(b + 510) != 0xaa55)
         return other_fs;
@@ -772,7 +777,7 @@ static const char * read_layout(void)
         }
         if (!l->start || l->start + limit < limit)
             return broken;
-        if (storage_read_sectors(l->start, 1, b))
+        if (card_read(l->start, 1, b))
             return reading;
     }
 
@@ -802,8 +807,8 @@ static const char * read_layout(void)
         l->clusters + 2 > l->fat_sectors * FAT_ENTRIES || !in_range(l->root))
         return other_fs;
 
-    if (storage_read_sectors(l->start + total - 1, 1, b) ||
-        storage_read_sectors(l->start + l->fsinfo, 1, b))
+    if (card_read(l->start + total - 1, 1, b) ||
+        card_read(l->start + l->fsinfo, 1, b))
         return reading;
     if (le32(b) != 0x41615252 || le32(b + 484) != 0x61417272 ||
         le32(b + 508) != 0xaa550000)
@@ -869,8 +874,8 @@ static const char * check_fats(uint32_t *differs)
         uint32_t n = MIN(l->fat_sectors - s, FAT_CHUNK);
         uint32_t *fat = whole_fat ? whole_fat + s * FAT_ENTRIES
                                   : (uint32_t *)(void *)chunk;
-        if (storage_read_sectors(l->start + l->fat + s, n, fat) ||
-            storage_read_sectors(l->start + l->fat + l->fat_sectors + s, n,
+        if (card_read(l->start + l->fat + s, n, fat) ||
+            card_read(l->start + l->fat + l->fat_sectors + s, n,
                                  (void *)copy))
             return reading;
         sdguard_progress();
@@ -1040,7 +1045,7 @@ static const char * check_folder(uint32_t c, int *twins, uint32_t *sector,
         {
             if (end && !ours)
                 break;
-            if (storage_read_sectors(cluster_sector(c) + s, n, chunk))
+            if (card_read(cluster_sector(c) + s, n, chunk))
                 return reading;
 
             for (const uint8_t *e = chunk; e < chunk + n * SECTOR; e += 32)
@@ -1130,7 +1135,7 @@ static const char * drop_twin(void)
         /* first clusters only: the others follow from them */
         if (!get(DIRS, c))
             continue;
-        if (storage_read_sectors(cluster_sector(c), 1, chunk))
+        if (card_read(cluster_sector(c), 1, chunk))
             return reading;
         if (!sdguard_is_root(c) &&
             (memcmp(chunk, ".          ", 11) || slot_cluster(chunk) != c))
@@ -1142,7 +1147,7 @@ static const char * drop_twin(void)
 
     if (twins != 2)
         return broken;
-    if (storage_read_sectors(sector, 1, chunk))
+    if (card_read(sector, 1, chunk))
         return reading;
     chunk[slot * 32] = 0xe5;
     return sdguard_write(sector, 1, chunk) ? not_taken : NULL;
@@ -1159,8 +1164,8 @@ static const char * copy_fat_sector(uint32_t s)
             for (uint32_t c = h; in_range(c) && !get(TODO, c); c = next_of(c))
                 set(TODO, c, true);
 
-    if (storage_read_sectors(at, 1, chunk) ||
-        storage_read_sectors(at + g.l.fat_sectors, 1, chunk + SECTOR))
+    if (card_read(at, 1, chunk) ||
+        card_read(at + g.l.fat_sectors, 1, chunk + SECTOR))
         return reading;
 
     for (int i = 0; i < FAT_ENTRIES; i++)
@@ -1190,8 +1195,8 @@ static const char * try_card(uint32_t differs)
         return "the card is full";
 
     const uint32_t fat = g.l.start + g.l.fat + c / FAT_ENTRIES;
-    if (storage_read_sectors(fat, 1, chunk) ||
-        storage_read_sectors(fat + g.l.fat_sectors, 1, back))
+    if (card_read(fat, 1, chunk) ||
+        card_read(fat + g.l.fat_sectors, 1, back))
         return reading;
     if ((le32(chunk + c % FAT_ENTRIES * 4) & ENTRY_MASK) ||
         (le32(back + c % FAT_ENTRIES * 4) & ENTRY_MASK))
@@ -1208,7 +1213,7 @@ static const char * try_card(uint32_t differs)
 
     if (sdguard_write(cluster_sector(c), count, chunk))
         return not_taken;
-    if (storage_read_sectors(cluster_sector(c), count, back))
+    if (card_read(cluster_sector(c), count, back))
         return reading;
     return memcmp(chunk, back, count * SECTOR) ? not_taken : NULL;
 }
