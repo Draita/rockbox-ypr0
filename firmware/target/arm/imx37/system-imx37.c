@@ -188,15 +188,17 @@ void NORETURN_ATTR USED_ATTR exception_handler(unsigned int num,
     if (num == 1)
     {
         asm volatile ("mrc p15, 0, %0, c5, c0, 1" : "=r"(status));
-        con_printf("status %lx\n", (unsigned long)status);
+        con_printf("%s, status %lx\n", mmu_fault_name(status),
+                   (unsigned long)status);
     }
     else if (num == 2)
     {
         asm volatile ("mrc p15, 0, %0, c5, c0, 0" : "=r"(status));
         asm volatile ("mrc p15, 0, %0, c6, c0, 0" : "=r"(address));
-        con_printf("%s %08lx, status %lx\n",
+        con_printf("%s %08lx: %s, status %lx\n",
                    status & (1 << 11) ? "writing" : "reading",
-                   (unsigned long)address, (unsigned long)status);
+                   (unsigned long)address, mmu_fault_name(status),
+                   (unsigned long)status);
     }
 
     con_printf("psr %08lx sp %08lx\n", (unsigned long)psr,

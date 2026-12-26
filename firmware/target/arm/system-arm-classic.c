@@ -26,6 +26,9 @@
 
 #include <get_sp.h>
 #include <backtrace.h>
+#ifdef SAMSUNG_YPR0N
+#include "mmu-imx37.h"
+#endif
 
 static const char* const uiename[] = {
     "Undefined instruction",
@@ -128,6 +131,9 @@ void NORETURN_ATTR UIE(unsigned int pc, unsigned int num)
         fault |= (status & (1<<10)) >> 6; /* fault is 5 bits on armv6 */
 #endif
         lcd_putsf(0, line++, "(domain %d, fault %d)", domain, fault);
+#ifdef SAMSUNG_YPR0N
+        lcd_puts(0, line++, mmu_fault_name(status));
+#endif
 
         if(num == 2) /* data abort */
         {
