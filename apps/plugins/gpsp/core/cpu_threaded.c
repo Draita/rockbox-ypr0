@@ -2661,6 +2661,14 @@ static bool defer_external_exit(u8 *branch_source, u32 branch_target,
    queue its exits. Entries must be popped before looking up their target
    since the lookup can grow (and thus move) the worklist. */
 
+#ifdef ROCKBOX_NATIVE
+/* Where branches to an address without code go, instead of to ~0 */
+static void wild_branch(void)
+{
+  gpsp_bad_jump(reg[REG_PC]);
+}
+#endif
+
 static bool process_deferred_exits(void)
 {
   while(deferred_exit_count)
@@ -2684,6 +2692,10 @@ static bool process_deferred_exits(void)
 
     if(!translation_target)
       return false;
+#ifdef ROCKBOX_NATIVE
+    if(translation_target == (u8 *)(~0))
+      translation_target = (u8 *)wild_branch;
+#endif
 
     generate_branch_patch_unconditional(branch_source, translation_target);
   }
@@ -2826,6 +2838,8 @@ u8 function_cc *block_lookup_address_arm(u32 pc)
   jit_write_enable();
   for (i = 0; i < 4; i++) {
     u8 *ret = block_lookup_translate_arm(pc);
+    if (ret == (u8 *)(~0)) /* about to run it: a bad jump as well */
+      break;
     if (ret) {
       translate_icache_sync();
       jit_exec_enable();
@@ -2849,6 +2863,8 @@ u8 function_cc *block_lookup_address_thumb(u32 pc)
   jit_write_enable();
   for (i = 0; i < 4; i++) {
     u8 *ret = block_lookup_translate_thumb(pc);
+    if (ret == (u8 *)(~0)) /* about to run it: a bad jump as well */
+      break;
     if (ret) {
       translate_icache_sync();
       jit_exec_enable();

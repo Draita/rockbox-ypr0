@@ -471,8 +471,14 @@ int do_menu(const struct menu_item_ex *start_menu, int *start_selected,
 #ifdef HAVE_QUICKSCREEN
         else if (action == ACTION_STD_QUICKSCREEN)
         {
-            if (global_settings.shortcuts_replaces_qs ||
-                quickscreen_show(action) == QUICKSCREEN_GOTO_SHORTCUTS_MENU)
+            int qs = global_settings.shortcuts_replaces_qs ?
+                     QUICKSCREEN_GOTO_SHORTCUTS_MENU : quickscreen_show(action);
+            if (qs == QUICKSCREEN_IN_USB)
+            {   /* or a plugin with this menu was asked to quit */
+                ret = MENU_ATTACHED_USB;
+                done = true;
+            }
+            else if (qs == QUICKSCREEN_GOTO_SHORTCUTS_MENU)
             {
                 int last_screen = global_status.last_screen;
                 global_status.last_screen = GO_TO_SHORTCUTMENU;

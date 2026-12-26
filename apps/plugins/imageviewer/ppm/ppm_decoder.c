@@ -129,6 +129,15 @@ static int read_ppm_init_rest(int fd, struct ppm_info *ppm)
     ppm->x = ppm_getuint(fd);
     ppm->y = ppm_getuint(fd);
 
+    /* Not only for the memory: the size has to fit in 32 bits */
+    if (ppm->x <= 0 || ppm->y <= 0) {
+        ppm_error("No size in this image");
+        return PLUGIN_ERROR;
+    }
+    if ((size_t)ppm->x > ppm->buf_size / FB_DATA_SZ / ppm->y) {
+        return PLUGIN_OUTOFMEM;
+    }
+
 #ifdef HAVE_LCD_COLOR
     ppm->native_img_size = ppm->x * ppm->y * FB_DATA_SZ;
 #endif

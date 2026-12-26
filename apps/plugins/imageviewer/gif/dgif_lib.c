@@ -135,6 +135,8 @@ DGifOpenFileHandle(int FileHandle, int *Error)
     }
 
     if (DGifGetScreenDesc(GifFile) == GIF_ERROR) {
+        if (Error != NULL)
+            *Error = GifFile->Error;
         (void)fclose(f);
         free((char *)Private);
         free((char *)GifFile);

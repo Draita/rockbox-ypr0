@@ -1726,6 +1726,8 @@ static int load_game( void )
     return retval;
 }
 
+static bool dealt; /* there are cards to save */
+
 /**
  * The main game loop
  *
@@ -1756,6 +1758,7 @@ static int solitaire( int skipmenu )
                 return SOLITAIRE_USB;
         }
         solitaire_init();
+        dealt = true;
     }
 
     while( true )
@@ -2266,6 +2269,7 @@ enum plugin_status plugin_start(const void* parameter )
     {
         rb->splash( HZ, "Resuming saved game." );
         result = SOLITAIRE_QUIT;
+        dealt = true;
     }
     else
         result = SOLITAIRE_WIN;
@@ -2275,7 +2279,7 @@ enum plugin_status plugin_start(const void* parameter )
      * winning instead of quiting) */
     while( ( result = solitaire( result ) ) == SOLITAIRE_WIN );
 
-    if( result != SOLITAIRE_QUIT )
+    if( result != SOLITAIRE_QUIT && dealt )
         /* result == SOLITAIRE_USB || result == SOLITAIRE_SAVE_AND_QUIT */
         save_game();
 

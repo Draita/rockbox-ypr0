@@ -201,6 +201,11 @@ void viewportmanager_theme_undo(enum screen_type screen, bool force_redraw)
 }
 
 
+int viewportmanager_theme_depth(enum screen_type screen)
+{
+    return theme_stack_top[screen];
+}
+
 static bool is_theme_enabled(enum screen_type screen)
 {
     int top = theme_stack_top[screen];

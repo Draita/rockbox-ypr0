@@ -111,9 +111,10 @@ void * my_malloc(int size)
 
 unsigned char readChar(int file)
 {
-    char buf[2];
-    rb->read(file, &buf, 1);
-    return buf[0];
+    unsigned char buf;
+    if (rb->read(file, &buf, 1) != 1)
+        return 0; /* at the end nothing may count on more to come */
+    return buf;
 }
 
 void * readData(int file, int len)
@@ -131,7 +132,7 @@ int eof(int fd)
     int size = rb->lseek(fd, 0, SEEK_END);
 
     rb->lseek(fd, curPos, SEEK_SET);
-    return size+1 == rb->lseek(fd, 0, SEEK_CUR);
+    return curPos >= size;
 }
 
 /* Here is a hacked up printf command to get the output from the game. */
