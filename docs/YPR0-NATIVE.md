@@ -17,11 +17,21 @@ brings back the normal system.
    itself, not in the menu or test program, only if register 0x20 was read
    twice as 0x61, and written only if it is different.
    One more, in the menu and Rockbox but not in the test program: the charging
-   current. `charger_write()` changes 0x19.1 from 0x5c (MBoot: 4.20 V, 350 mA)
-   to 0x0c (Linux without a cable: 4.20 V, 55 mA), once at the start, on chip
-   0x61 only. It isn't on the list, so anything else for 0x19 is still refused.
-   Any other old value is left alone, and nothing is tried again. A cable
-   plugged in later charges with 55 mA; Linux would go back to 350 mA.
+   current, 0x19.1, on chip 0x61 only. `charger_write()` takes three values, all
+   4.20 V and all written by Samsung's r0pmu.ko: 0x0c (55 mA), 0x5c (350 mA) and
+   0x5d (off). It isn't on the list, so anything else for 0x19 is refused. An old
+   value that isn't one of the three is left alone (after a write of ours that
+   went wrong: 0x5d or 0x0c over it), and each write is read back.
+   - Both start with 0x0c (MBoot leaves 0x5c). The menu writes nothing else.
+   - Rockbox (`charger_step()`, powermgmt-ypr0n.c): 0x5c when the cable is in for
+     about 3 s, a PC or a charger, as Samsung does; at most once in 10 s.
+   - 0x5d when the chip says "full" for a minute without a break, after 3 h 48 min
+     of charging (CHARGE_LIMIT), or when something can't be read or written. The
+     chip doesn't stop by itself (AS3543 datasheet 1.11, page 40). 0x5c again only
+     after the cable was out; the time starts again after a minute without it.
+   - 0x0c when the cable is out, and before switching off while it charges.
+   - If 0x5d or 0x0c fails it is tried again every 10 s. 0x5c never is.
+   - A restart goes through MBoot, which writes 0x5c. LightROM leaves it so.
 3. PLLs, CPU speed and voltage (GPIO1_9), and the memory controller (ESDCTL)
    are left as found. Clock gates may be switched on, and off only for clocks
    a driver switched on itself.

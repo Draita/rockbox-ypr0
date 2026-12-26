@@ -30,15 +30,12 @@
 #define PMU_SELECT      0x1c
 #define PMU_SELECT_GATE (1 << 3)
 
-/* The charger's one exception, not on the list in pmu-list.c: 0x19.1 from 0x5c,
- * as MBoot leaves it (4.20 V, 350 mA), to 0x0c, as Linux does without a cable
- * (4.20 V, 55 mA: pmu_chg_getstatus in r0pmu.ko clears the current, bits 4 to
- * 6). Only in the menu and Rockbox, not in the test program. */
+/* The charger's one exception, not on the list in pmu-list.c: the three values
+ * of 0x19.1 in ascodec-target.h, and only from one of them to another. In the
+ * menu only CHARGER_LOW. Not in the test program. */
 #if !defined(BOOTLOADER) || defined(YPR0N_MENU)
 #define CHARGER_WRITE
 #endif
-#define CHARGER_MBOOT   0x5c
-#define CHARGER_LINUX   0x0c
 
 unsigned int pmu_refused;
 
@@ -72,7 +69,7 @@ void ascodec_init(void)
                       pmu_id, pmu_id_expected);
 #ifdef CHARGER_WRITE
     else
-        pmu_write(AS3543_CHARGER, 1, CHARGER_LINUX);
+        pmu_write(AS3543_CHARGER, 1, CHARGER_LOW);  /* MBoot: CHARGER_FULL */
 #endif
 }
 
@@ -141,17 +138,29 @@ int pmu_read(int reg, int sub)
 }
 
 #ifdef CHARGER_WRITE
-/* From pmu_write(). Once, whatever happens: any other old value stays, and
- * after an error nothing is tried again. */
-static int charger_write(void)
+static bool charger_value(int value)
 {
+    return value == CHARGER_LOW || value == CHARGER_FULL ||
+           value == CHARGER_OFF;
+}
+
+/* From pmu_write(). Any other old value stays, unless it came after one of the
+ * three: then a write of ours went wrong, and less or off is still written.
+ * After an error nothing is tried again here. */
+static int charger_write(int value)
+{
+    static int logged;
+    static bool known;
     int rc = 0, now = 0;
     /* Nothing in between. I2C is polled and has time limits. */
     int irq = disable_interrupt_save(IRQ_FIQ_STATUS);
 
     ascodec_lock();
     int old = pmu_read(AS3543_CHARGER, 1);
-    if (old == CHARGER_MBOOT)
+    known = known || charger_value(old);
+    bool change = old >= 0 && old != value &&
+                  (charger_value(old) || (known && value != CHARGER_FULL));
+    if (change)
     {
         int gate = rc = select_sub(1);
         if (rc >= 0)
@@ -159,7 +168,7 @@ static int charger_write(void)
         /* 0x19.2 is something else: only if 0x19.1 is really selected */
         if (rc >= 0)
             rc = (rc & (PMU_SELECT_GATE | 7)) == (gate | 1) ?
-                 i2c_write_pmu(AS3543_CHARGER, CHARGER_LINUX) : PMU_REFUSED;
+                 i2c_write_pmu(AS3543_CHARGER, value) : PMU_REFUSED;
         if (rc >= 0 && !gate)
             rc = i2c_write_pmu(PMU_SELECT, 1 | PMU_SELECT_GATE);
         now = pmu_read(AS3543_CHARGER, 1);
@@ -167,17 +176,21 @@ static int charger_write(void)
     ascodec_unlock();
     restore_interrupt(irq);
 
-    if (old == CHARGER_LINUX)
+    if (old == value)
         return 0;
-    if (old != CHARGER_MBOOT)
+    bool log = logged < 200;    /* a loose cable, for days */
+    logged += log;
+    if (!change)
     {
-        ramlog_printf("charger: 19.1 is %x (%d), left alone", old, old);
+        if (log)
+            ramlog_printf("charger: 19.1 is %x (%d), left alone", old, old);
         return old < 0 ? old : PMU_REFUSED;
     }
-    if (rc >= 0 && now != CHARGER_LINUX)
+    if (rc >= 0 && now != value)
         rc = now < 0 ? now : PMU_REFUSED;
-    ramlog_printf("charger: 19.1 was %x, now %x, %s (%d)", old, now,
-                  rc < 0 ? "FAILED" : "good", rc);
+    if (log)
+        ramlog_printf("charger: 19.1 was %x, now %x, %s (%d)", old, now,
+                      rc < 0 ? "FAILED" : "good", rc);
     return rc < 0 ? rc : 0;
 }
 #endif
@@ -188,8 +201,13 @@ int pmu_write(int reg, int sub, int value)
 {
 #ifdef CHARGER_WRITE
     if (identified && pmu_id == 0x61 &&
-        reg == AS3543_CHARGER && sub == 1 && value == CHARGER_LINUX)
-        return charger_write();
+        reg == AS3543_CHARGER && sub == 1 &&
+#ifdef YPR0N_MENU
+        value == CHARGER_LOW)
+#else
+        charger_value(value))
+#endif
+        return charger_write(value);
 #endif
     /* The codec's supply only on the chip version it was seen on. `identified`:
      * read twice. */
