@@ -18,6 +18,7 @@
  *
  ****************************************************************************/
 #include "plugin.h"
+#include "lib/pluginlib_exit.h"
 #include "lib/playback_control.h"
 
 
@@ -120,6 +121,12 @@ static bool save_changes(void)
     rb->close(fd);
 
     return true;
+}
+
+static void save_at_exit(void)
+{
+    if (changed)
+        save_changes();
 }
 
 static void create_view(struct gui_synclist *lists)
@@ -300,6 +307,7 @@ enum plugin_status plugin_start(const void* parameter)
 #ifdef HAVE_ADJUSTABLE_CPU_FREQ
     rb->cpu_boost(0);
 #endif
+    atexit(save_at_exit);
     /* now dump it in the list */
     rb->gui_synclist_init(&lists,list_get_name_cb,0, false, 1, NULL);
     rb->gui_synclist_set_icon_callback(&lists, list_get_icon_cb);
@@ -397,14 +405,13 @@ enum plugin_status plugin_start(const void* parameter)
                             case 6:
                             {
                                 /* Quit without saving */
+                                changed = false;
                                 exit = 1;
                                 break;
                             }
                             case 7:
                             {
                                 /* Save and quit */
-                                if (changed)
-                                    save_changes();
                                 exit = 1;
                                 break;
                             }
@@ -473,14 +480,13 @@ enum plugin_status plugin_start(const void* parameter)
                             case 5:
                             {
                                 /* Quit without saving */
+                                changed = false;
                                 exit = 1;
                                 break;
                             }
                             case 6:
                             {
                                 /* Save and quit */
-                                if (changed)
-                                    save_changes();
                                 exit = 1;
                                 break;
                             }
@@ -496,8 +502,6 @@ enum plugin_status plugin_start(const void* parameter)
             }
             case ACTION_STD_CANCEL:
             {
-                if (changed)
-                    save_changes();
                 exit = 1;
                 break;
             }

@@ -19,6 +19,7 @@
  ****************************************************************************/
 
 #include "plugin.h"
+#include "lib/pluginlib_exit.h"
 #include "pluginbitmaps/card_deck.h"
 #include "pluginbitmaps/card_back.h"
 #include "lib/display_text.h"
@@ -760,6 +761,7 @@ typedef struct game_context {
 
 static bool resume = false;
 static bool resume_file = false;
+static bool playing = false;
 static struct highscore highscores[NUM_SCORES];
 
 /*****************************************************************************
@@ -1537,6 +1539,7 @@ static int blackjack(struct game_context* bj) {
     ********************/
 
     resume_file = false;
+    playing = true;
     /* check for resumed game */
     if(resume) {
         resume = false;
@@ -1752,12 +1755,24 @@ static int blackjack(struct game_context* bj) {
     return PLUGIN_OK;
 }
 
+static struct game_context bj;
+
+static void save_at_exit(void)
+{
+    /* made to quit with the cards on the table */
+    if (playing && !bj.end_hand && bj.player_total > 0)
+    {
+        resume = true;
+        blackjack_savegame(&bj);
+    }
+    highscore_save(SCORE_FILE, highscores, NUM_SCORES);
+}
+
 /*****************************************************************************
 * plugin entry point.
 ******************************************************************************/
 enum plugin_status plugin_start(const void* parameter)
 {
-    struct game_context bj;
     bool exit = false;
 
     (void)parameter;
@@ -1770,11 +1785,14 @@ enum plugin_status plugin_start(const void* parameter)
     highscore_load(SCORE_FILE, highscores, NUM_SCORES);
     resume = blackjack_loadgame(&bj);
     resume_file = resume;
+    atexit(save_at_exit);
 
     rb->lcd_setfont(FONT_SYSFIXED);
 
     while(!exit) {
-        switch(blackjack(&bj)){
+        int result = blackjack(&bj);
+        playing = false;
+        switch(result){
             case BJ_LOSE:
                 rb->splash(HZ, "Not enough money to continue");
                 /* fall through to BJ_END */
@@ -1794,7 +1812,6 @@ enum plugin_status plugin_start(const void* parameter)
                 break;
 
             case BJ_USB:
-                highscore_save(SCORE_FILE, highscores, NUM_SCORES);
                 return PLUGIN_USB_CONNECTED;
 
             case BJ_QUIT:
@@ -1810,6 +1827,5 @@ enum plugin_status plugin_start(const void* parameter)
                 break;
         }
     }
-    highscore_save(SCORE_FILE, highscores, NUM_SCORES);
     return PLUGIN_OK;
 }

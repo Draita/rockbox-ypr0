@@ -18,6 +18,7 @@
  *
  ****************************************************************************/
 #include "plugin.h"
+#include "lib/pluginlib_exit.h"
 #include "lib/playback_control.h"
 #include "lib/md5.h"
 
@@ -539,9 +540,29 @@ static int enter_pw(char *pw_buf, size_t buflen, bool new_pw)
     return 0;
 }
 
+static int save_list(void)
+{
+    if (data_changed)
+    {
+        int fd = rb->open(KEYBOX_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (fd < 0)
+            return FILE_OPEN_ERROR;
+        write_output(fd);
+        rb->close(fd);
+        data_changed = false;
+    }
+
+    return 0;
+}
+
+static void save_at_exit(void)
+{
+    save_list();
+}
+
 static int keybox(void)
 {
-    int button, fd;
+    int button;
     bool new_file = !rb->file_exists(KEYBOX_FILE);
     bool done = false;
 
@@ -551,7 +572,7 @@ static int keybox(void)
     /* Read the existing file */
     if (!new_file)
     {
-        fd = rb->open(KEYBOX_FILE, O_RDONLY);
+        int fd = rb->open(KEYBOX_FILE, O_RDONLY);
         if (fd < 0)
             return FILE_OPEN_ERROR;
         bytes_read = rb->read(fd, &buffer, sizeof(buffer));
@@ -584,16 +605,7 @@ static int keybox(void)
         rb->yield();
     }
 
-    if (data_changed)
-    {
-        fd = rb->open(KEYBOX_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-        if (fd < 0)
-            return FILE_OPEN_ERROR;
-        write_output(fd);
-        rb->close(fd);
-    }
-
-    return 0;
+    return save_list();
 }
 
 static void reset(void)
@@ -660,6 +672,7 @@ enum plugin_status plugin_start(const void *parameter)
     rb->gui_synclist_select_item(&kb_list, 0);
 
     init_ll();
+    atexit(save_at_exit);
     ret = main_menu();
 
     switch (ret)

@@ -24,6 +24,7 @@
  ***************************************************************************/
 
 #include "plugin.h"
+#include "lib/pluginlib_exit.h"
 #include "lib/pluginlib_actions.h"
 
 const struct button_mapping *plugin_contexts[] = { pla_main_ctx };
@@ -1392,10 +1393,9 @@ int menu(void)
         case 10:     /* save+quit */
             exit_menu = true;
             if (ingame) {
-                if (save_game())
-                    status = 0;
-                else
+                if (!save_game())
                     rb->splash(HZ*3, ID2P(LANG_ERROR_WRITING_CONFIG));
+                status = 0; /* trying again won't help */
             }
             else {
                 if(loaded)
@@ -1587,6 +1587,14 @@ bool load_prefs(char *filename)
     return true;
 }
 
+static bool in_maze; /* it can be saved */
+
+static void save_at_exit(void)
+{
+    if (in_maze)
+        save_game();
+}
+
 enum plugin_status plugin_start(const void *parameter)
 {
     (void) parameter;
@@ -1610,7 +1618,10 @@ enum plugin_status plugin_start(const void *parameter)
     ret = menu();
     if (ret) {
         ingame = true;
+        atexit(save_at_exit);
+        in_maze = true;
         amaze();
+        in_maze = false; /* saved, or not wanted */
     }
 
     rb->lcd_setfont(FONT_UI);
