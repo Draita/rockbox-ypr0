@@ -42,15 +42,17 @@ void cold_clocks(void)
         CCM_CSCMR1 = (sel & ~CSCMR1_PER_IPG) | CSCMR1_PER_24M;
 }
 
-/* r0Btn.ko: GPIO with a pull-up. In MBoot only Power is a GPIO. */
-static const struct { uint8_t port, pin; uint32_t pad; } keys[] =
+/* The buttons as GPIO, for the menu and Rockbox. In MBoot only Power is one.
+ * The pad settings are what the player had in them under Linux, while the
+ * buttons worked. r0Btn.ko writes 0x1f0 to all eight; why the first four read
+ * differently is not known. */
+static const struct { uint8_t port, pin; uint16_t ctl; uint32_t pad; } keys[] =
 {
-    { 3,  5, PAD_CSPI2_MOSI }, { 3,  7, PAD_CSPI2_SS0 },
-    { 3,  8, PAD_CSPI2_SS1  }, { 3,  9, PAD_CSPI2_SCLK },
-    { 2, 28, PAD_UART1_DTR  }, { 2, 29, PAD_UART1_DSR },
-    { 2, 30, PAD_UART1_RI   }, { 2, 31, PAD_UART1_DCD },
+    { 3,  5, 0x070, PAD_CSPI2_MOSI }, { 3,  7, 0x040, PAD_CSPI2_SS0 },
+    { 3,  8, 0x080, PAD_CSPI2_SS1  }, { 3,  9, 0x170, PAD_CSPI2_SCLK },
+    { 2, 28, 0x1f0, PAD_UART1_DTR  }, { 2, 29, 0x1f0, PAD_UART1_DSR },
+    { 2, 30, 0x1f0, PAD_UART1_RI   }, { 2, 31, 0x1f0, PAD_UART1_DCD },
 };
-#define KEY_PAD_CTL     0x1f0
 
 #define MUX(pad)        REG32(IOMUXC_BASE_ADDR + ((pad) >> 16))
 #define CTL(pad)        REG32(IOMUXC_BASE_ADDR + ((pad) & 0xffff))
@@ -67,7 +69,7 @@ void cold_board(void)
         if ((MUX(keys[i].pad) & MUX_MODE) != IOMUX_ALT4)
         {
             gpio_dir(keys[i].port, keys[i].pin, false);
-            iomux_set(keys[i].pad, IOMUX_ALT4, KEY_PAD_CTL);
+            iomux_set(keys[i].pad, IOMUX_ALT4, keys[i].ctl);
             pads++;
         }
 
