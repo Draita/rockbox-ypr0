@@ -550,6 +550,10 @@ static enum imx37_wake may_sleep(enum imx37_sleep_level level)
 {
     if (level < SLEEP_DOZE || level > SLEEP_STOP)
         return SLEEP_BAD_LEVEL;
+#if !defined(BOOTLOADER) && !defined(YPR0N_DEEPSLEEP)
+    if (level == SLEEP_STOP)    /* failed its test on the player */
+        return SLEEP_BAD_LEVEL;
+#endif
 
     int status = pmu_read(AS3514_IRQ_ENRD0, 0);
     if (status < 0 || !pmu_identified())
