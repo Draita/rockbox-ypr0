@@ -147,9 +147,8 @@
 /* As this player always had: from its g_file_storage.ko */
 #define USB_VENDOR_ID           0x04e8
 #define USB_PRODUCT_ID          0x5124
-#ifndef YPR0N_USB_AUDIO
-#define USB_STORAGE_ONLY        /* no other class: keys, sound, clock */
-#endif /* else the PC can have the card as a sound card instead, see usb_audio.c */
+#define USB_STORAGE_ONLY        /* the drive's own checks; no keys, no clock. With YPR0N_USB_AUDIO the sound card
+                                   comes back in config.h: the PC can have the card as a sound card instead */
 #define USB_FAIL_SOFT          /* what goes wrong ends USB, not Rockbox */
 #define USB_STORAGE_OWN_BUFFER  /* 128 kB: a plugin may hold all other memory */
 #define USB_EXTRA_STACK         0x800 /* checks the card after a PC had it */
