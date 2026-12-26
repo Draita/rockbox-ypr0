@@ -123,7 +123,7 @@ static inline void button_queue_wait(struct queue_event *evp, int timeout)
     do
     {
         int ticks = timeout < 0 ? HZ*30 : MIN(timeout, HZ*30);
-        wdt_feed();
+        wdt_main_waits();
         queue_wait_w_tmo(&button_queue, evp, ticks);
         if (timeout > 0)
             timeout -= ticks;

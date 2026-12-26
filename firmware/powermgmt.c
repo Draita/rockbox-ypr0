@@ -1173,6 +1173,9 @@ void set_suspend_on_power(bool enable)
  * backlight thread, take SYS_POWEROFF as final. */
 void sys_power_button(bool first)
 {
+#ifdef SAMSUNG_YPR0N
+    marker_clear(); /* as in sys_shutdown_common() */
+#endif
     if (!suspend_on_power)
         sys_poweroff();
     else {

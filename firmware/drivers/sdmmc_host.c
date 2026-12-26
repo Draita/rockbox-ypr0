@@ -1619,7 +1619,14 @@ int sd_read_sectors(IF_MD(int drive,) sector_t start, int count, void* buf)
 
     sdmmc_sd_last_activity = current_tick;
 
+#if defined(SAMSUNG_YPR0N) && !defined(BOOTLOADER)
+    int rc = sdmmc_host_transfer(host, start, count, buf, SDMMC_DATA_READ);
+    if (rc == 0)
+        wdt_card_read();
+    return rc;
+#else
     return sdmmc_host_transfer(host, start, count, buf, SDMMC_DATA_READ);
+#endif
 }
 
 int sd_write_sectors(IF_MD(int drive,) sector_t start, int count, const void* buf)

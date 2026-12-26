@@ -51,6 +51,34 @@ void wdt_feed(void)
     restore_irq(oldlevel);
 }
 
+#ifndef BOOTLOADER
+static unsigned int main_thread;
+static long main_waited;
+
+void wdt_set_main(void)
+{
+    main_thread = thread_self();
+}
+
+void wdt_main_waits(void)
+{
+    main_waited = current_tick;
+    wdt_feed();
+}
+
+void wdt_work(void)
+{
+    if (TIME_BEFORE(current_tick, main_waited + HZ*60*15))
+        wdt_feed();
+}
+
+void wdt_card_read(void)
+{
+    if (thread_self() == main_thread)
+        wdt_work();
+}
+#endif
+
 void wdt_require(void)
 {
     if (!(WDOG_WCR & WDOG_WCR_WDE))

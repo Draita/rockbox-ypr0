@@ -1272,6 +1272,9 @@ static void sab_process_sub(struct sab *sabp)
             }
             /* else an immediate-contents directory scan */
 
+#ifdef SAMSUNG_YPR0N
+            wdt_work(); /* the main thread may wait for this */
+#endif
             int rc = uncached_readdir_internal(streamp, infop, fatentp);
             if (rc <= 0)
             {

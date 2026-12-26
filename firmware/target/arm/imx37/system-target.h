@@ -58,6 +58,15 @@ void wdt_require(void);
 void wdt_arm(unsigned int seconds);
 /* Only for the main loop: never from an interrupt or another thread */
 void wdt_feed(void);
+/* The caller is the main thread */
+void wdt_set_main(void);
+/* The main thread waits for a button: whatever it did has ended */
+void wdt_main_waits(void);
+/* Something the main thread does, or waits for, got a bit further. That feeds
+ * too, but for a quarter of an hour at most: it can also go round in circles. */
+void wdt_work(void);
+/* The same after each read from the card, ignored from other threads */
+void wdt_card_read(void);
 
 /* Interrupts keep the core clocked and powered in WFI, as Linux's mode
  * WAIT_CLOCKED. Linux itself idles with power off. */
