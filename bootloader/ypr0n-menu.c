@@ -40,8 +40,8 @@
  * running Linux, for now, and later by MBoot before Linux. Only the hand-over
  * data tell them apart. See utils/ypr0tools/startmenu. */
 
-#define MENU_TIME       10          /* seconds without a key: LightROM */
-#define MENU_MAX        60          /* with keys, e.g. one that bounces */
+#define MENU_TIME       55          /* seconds without a key: switch off */
+#define MENU_MAX        300         /* in all, e.g. for a pin that floats */
 #define POWER_TIME      20          /* to hold Power for the restart */
 #define PAGE_TIME       20
 #define HANG_TIME       45          /* less than the loader's watchdog, 60 */
@@ -262,11 +262,12 @@ static void draw_item(int i, int selected)
     draw_line(ITEM_Y(i), ITEM_HEIGHT, items[i], i == selected);
 }
 
-/* LightROM when nobody chooses */
+/* Switches off when nobody chooses, as the buttons may not work: the next short
+ * press then starts LightROM. A restart would need Power held. */
 static int menu(void)
 {
     int selected = 0, shown = -1;
-    long start = current_tick, last = start;
+    long last = current_tick;
 
     draw_page("START MENU", "");
     for (unsigned int i = 0; i < ARRAYLEN(items); i++)
@@ -280,15 +281,15 @@ static int menu(void)
     while (1)
     {
         int left = MENU_TIME - (current_tick - last) / HZ;
-        if (left <= 0 || TIME_AFTER(current_tick, start + MENU_MAX * HZ))
+        if (left <= 0 || current_tick >= MENU_MAX * HZ)
         {
             ramlog_puts("menu: nobody chose");
-            return 0;
+            return 2;
         }
         if (left != shown)
         {
             char text[COLUMNS + 1];
-            snprintf(text, sizeof (text), "LightROM in %d s", left);
+            snprintf(text, sizeof (text), "Switch off in %d s", left);
             draw_line(COUNT_Y, LINE, text, false);
             send(COUNT_Y, LINE);
             shown = left;

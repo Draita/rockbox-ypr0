@@ -28,6 +28,7 @@
 #include "guarded_writes.h"
 #ifndef BOOTLOADER
 #include "backlight.h"
+#include "button.h"
 #include "font.h"
 #include "gpio-imx37.h"
 #include "kernel.h"
@@ -177,10 +178,51 @@ static void battery_tick(void)
     system_reboot();
 }
 
+/* If the buttons don't work, nobody can switch off. So without one press in the
+ * first minute this does. A press is: up, down, up again, each for 50 ms. That
+ * leaves out a button that is stuck and most of what a floating pin does. */
+static void no_press_tick(void)
+{
+    static struct { unsigned char down, ticks, step; } keys[9];
+    static bool pressed;
+
+    if (pressed)
+        return;
+
+    int now = button_read_device();
+    for (unsigned int i = 0; i < ARRAYLEN(keys); i++)
+    {
+        if (keys[i].down != (now >> i & 1))
+        {
+            keys[i].down ^= 1;
+            keys[i].ticks = 0;
+        }
+        else if (++keys[i].ticks == HZ/20 &&
+                 keys[i].down == (keys[i].step & 1) && ++keys[i].step == 3)
+        {
+            ramlog_printf("button %x pressed, stays on", 1 << i);
+            pressed = true;
+            return;
+        }
+    }
+    if (current_tick < HZ * 60)
+        return;
+
+    if (current_tick >= HZ * 180)
+        power_off();        /* from an interrupt: restarts to LightROM */
+    /* Again, because a busy database cancels it */
+    if (current_tick % (HZ * 10) == 0)
+    {
+        ramlog_puts("no button pressed, switching off");
+        sys_poweroff();
+    }
+}
+
 void battery_watch_init(void)
 {
     last_measured = current_tick;
     tick_add_task(battery_tick);
+    tick_add_task(no_press_tick);
 }
 
 int _battery_voltage(void)
