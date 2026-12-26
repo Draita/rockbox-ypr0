@@ -37,6 +37,7 @@
 #include "lcd.h"
 #include "marker-ypr0n.h"
 #include "ramlog.h"
+#include "usb.h"
 #endif
 
 /* Voltages as in the build for Linux, powermgmt-ypr0.c */
@@ -218,6 +219,9 @@ static void no_press_tick(void)
     }
     /* Music can go on by itself after a start, and so can the database */
     if (audio_status() == AUDIO_STATUS_PLAY ||
+#ifdef YPR0N_USB_HW
+        usb_inserted() ||   /* a PC, not a charger */
+#endif
 #ifdef HAVE_GUARDED_WRITES
         tagcache_gets_on() ||
 #endif

@@ -124,7 +124,26 @@
 #define CURRENT_NORMAL           24 /* measured under Linux */
 #define CURRENT_BACKLIGHT        62
 
+/* The card as a drive for a PC, see usb-ypr0n.c. Off unless Rockbox is built
+ * with `make EXTRA_DEFINES=-DYPR0N_USB`. YPR0N_USB_PROBE is for the test
+ * program: it only looks if the USB block answers. */
+#if defined(YPR0N_USB) && !defined(BOOTLOADER)
+#define YPR0N_USB_HW
+#define HAVE_USBSTACK
+#define CONFIG_USBOTG           USBOTG_ARC
+/* As this player always had: from its g_file_storage.ko */
+#define USB_VENDOR_ID           0x04e8
+#define USB_PRODUCT_ID          0x5124
+#define USB_STORAGE_ONLY        /* no other class: keys, sound, clock */
+#define USB_FAIL_SOFT           /* what goes wrong ends USB, not Rockbox */
+#define USB_EXTRA_STACK         0x800 /* checks the card after a PC had it */
+#define HAVE_STORAGE_READONLY   /* the PC is told so */
+#else
+#if defined(YPR0N_USB_PROBE) && defined(BOOTLOADER)
+#define YPR0N_USB_HW
+#endif
 #define USB_NONE
+#endif
 
 /** Memory **/
 #define CODEC_SIZE         0x80000

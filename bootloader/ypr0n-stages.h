@@ -32,6 +32,10 @@ int stage_sd(void);
 int stage_audio(void);
 int stage_sleep(void);
 
+#ifdef YPR0N_USB_PROBE
+int stage_usb(void);
+#endif
+
 int stage_not_built(void);
 
 /* Feeds the watchdog until a key goes down and returns it (BUTTON_x), or

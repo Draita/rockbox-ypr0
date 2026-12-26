@@ -394,7 +394,13 @@ int main(void)
     }
     button_clear_queue();
 
+#ifdef YPR0N_USB_PROBE
+    /* This build is only for that, whatever the loader asked for */
+    con_printf("USB probe instead\n");
+    int rc = stage_usb();
+#else
     int rc = stages[stage].run();
+#endif
 
     con_printf("\nStage %u %s (%d)\n" HOW_TO_RESTART, stage,
                rc == 0 ? "PASSED" : "FAILED", rc);

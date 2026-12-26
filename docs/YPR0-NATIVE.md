@@ -31,6 +31,8 @@ brings back the normal system.
    the bit cleared (0xC002591C); clock off (0xC0023E90), then the bit set
    (0xC0025944). Only `ccm_ipu_handshake()` writes CCDR, and it can't change
    another bit.
+   One more, only in a build with `-DYPR0N_USB` (or `_PROBE`): bit 5 of PLL3's
+   control register, by `pll3_run()` in `usb-ypr0n.c`, see "USB".
 4. SD card: read only, unless `/.rocknative/allow-writes` is on the card at the
    start. Without it no write command is sent. The write path is not in the
    test program, and a build with `-DYPR0N_SD_READONLY` has none at all. See
@@ -112,8 +114,8 @@ This is against mistakes, not against somebody who wants to get around it:
 - DMA doesn't go through the MMU. Two engines are mapped whose registers take any
   address: the IPU's IDMAC (screen) and the DMA in eSDHC1 (not used, the card
   goes through the data port; eSDHC2 and 3 are in the same megabyte, without a
-  clock). They reach all of RAM, page tables and code included. The SDMA too, but
-  it is only mapped in a build with `-DPCM_YPR0N_SDMA`. USB isn't mapped.
+  clock). In a build with `-DYPR0N_USB` the USB core is a third. They reach all of RAM, page tables and code included. The SDMA too, but
+  it is only mapped in a build with `-DPCM_YPR0N_SDMA`.
 - The registers that must be writable can still get wrong values. The list of
   the power chip can't be changed, but code that drives I2C2 itself passes it by.
 - Before `crt0.S` switches the MMU on nothing is protected.
@@ -171,6 +173,9 @@ Each is a separate start menu entry and proves only itself.
    (0xC0023B50) returns at once and the CPU spins. So level 2 (wait mode with
    the core's power off) is code that Samsung wrote but never ran here.
 6. Rockbox.
+
+A test program built with `-DYPR0N_USB_PROBE` does something else instead of any
+stage from 1 on: see "USB".
 
 Every stage writes its results to the RAM log. The next Linux start copies it
 to `/mnt/media0/native-log.txt`.
@@ -241,6 +246,7 @@ In the order of the first access:
 | AUDMUX | 0xE3FD0000 | none | - | - |
 | SSI2 | 0xC0014000 | CCGR3.CG9, CG10, CCGR5.CG1 | 0, 0, 3 | `audio_ypr0n_init()` |
 | SDMA | 0xC3FB4000 | CCGR5.CG0, CG1 | 3, 3 | `sdma_init()` |
+| USB OTG, only with `-DYPR0N_USB` | 0xC3FD4000 | CCGR0.CG6 (PHY), CCGR2.CG11, CCGR1.CG0, CCGR2.CG12 (first 0.1 s) | 0, 0, 1, 0 | `core_on()` in `usb-ypr0n.c` |
 | ESDCTL, only read, sleep level 3 | 0xE3FD9000 | none | - | - |
 | SRTC, sleep | 0xC3FA4000 | CCGR4.CG13 | 3 | `imx37_sleep()` |
 
@@ -315,7 +321,8 @@ receiving side of SSI2 with its own SDMA channel, and card writes.
 
 ## Writing to the card
 Only if the file `/.rocknative/allow-writes` is there at the start. Otherwise no
-write command is sent. The test program can't write, nor can a build with
+write command is sent. A PC has the same condition, but then the whole card, see
+"USB". The test program can't write, nor can a build with
 `-DYPR0N_SD_READONLY`.
 
 What may change: files and folders in `/.rocknative`, and in `/Playlists` if
@@ -401,6 +408,49 @@ After two builds that were cut off (`database_tries.tcd` has a byte for each) it
 says so once and leaves it to the user. A press leaves the screen that counts the
 files, also at the start. The build then goes on in the background.
 
+## USB
+**Not tried on a player yet.** Off unless built with
+`make EXTRA_DEFINES=-DYPR0N_USB`. Without that define nothing of it is in the
+image. The card is then a drive for a PC; keyboard, sound, serial and setting the
+clock from the PC are left out.
+
+What happens:
+1. The cable (GPIO1_26, 0.15 s without a change). Then chip 0x25 is asked for its
+   register 0x0A, nothing else, and nothing is written to it: 0x40 is a charger,
+   and that is all. 0x04 is a PC. Anything else after 2 s: it is tried, and given
+   up if no PC resets the bus in 10 s.
+2. Clocks and PHY (`usb-ypr0n.c`), in the order recorded from Samsung's kernel.
+   Music plays on until the PC wants the drive.
+3. Rockbox saves what waits, closes its files and lets go of the card
+   (`sdguard_lend()`). Only then the PC gets its first answer.
+4. The PC may write if Rockbox itself may: `/.rocknative/allow-writes` is there
+   and the card was good at the start. Otherwise the drive is write protected.
+   What the PC writes isn't looked at, it is the whole card.
+5. When the PC ejects it, or the cable goes: the card is mounted again. If the PC
+   wrote anything it is checked as at the start (`sdguard_take_back()`), and if
+   it isn't good Rockbox saves nothing any more and says why. A cable pulled
+   without ejecting often leaves the "not removed safely" flag.
+
+Whatever goes wrong ends in `usb_drv_failed()`: as if the cable was pulled, until
+it is plugged in again. All waits have a limit. The port's test modes, host mode
+and port power aren't there: a request for a test mode is refused.
+
+Written outside the USB block, all put back: PLL3 control 0xE3F88000 bit 5 and the
+four clock gates above. PLL3 is off when Rockbox starts, and CCGR2.CG12 runs from
+it. It is on for the first 0.1 s, as in Samsung's kernel, which also does that
+around each access to the card. Nothing can be running from a PLL that is off, so
+its going off again takes nothing away; if it is found on it is left alone. The
+card can't be hit: `esdhc_clock_init()` chose PLL2 because PLL3 was off. If the
+PHY isn't on the crystal (CSCMR1 bit 26, as MBoot leaves it), USB stays off.
+
+`EXTRA_DEFINES=-DYPR0N_USB_PROBE` with a bootloader build gives the first thing to
+run on a player: clocks on, registers +0x000, +0x124 and +0x600 to +0x60C into the
+log, clocks off. It writes nothing to the USB block. PLL3 is part of it: without it
+CCGR2.CG12 would have no clock, and an access could hang.
+
+Lists for the core are in uncached RAM and it gets physical addresses; the data
+buffer is used through the uncached map only.
+
 ## Compared with Rockbox under Linux
 The codecs, menus, keys and settings are the same (`settings_list.c` of both
 builds compared), except for the following.
@@ -411,7 +461,7 @@ builds compared), except for the following.
 | Wake-up alarm | none | needs registers of the power chip that aren't on the list |
 | Database | the same if writing is allowed, else it can be used but not built | see "Writing to the card". `utils/ypr0tools/hosted2native.py` takes the one of the hosted build over |
 | Music in the internal memory | not there | rule 1 |
-| USB | none | needs PLL3 and the PHY |
+| USB | none, unless built with `-DYPR0N_USB` | see "USB" |
 | Card | seen as `/`, hosted as `/mnt/mmc` | playlists of the hosted build are understood, the settings go through the same tool |
 | CPU | always 532 MHz, but it stops when idle | rule 3. Under Linux 200 or 532 MHz, and it never stops (`mxc_jtag_enabled`) |
 | Directory cache, database in RAM | there | hosted Linux has its own cache |

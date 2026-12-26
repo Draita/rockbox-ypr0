@@ -109,7 +109,12 @@ static const struct block
 
     { PLL1_BASE_ADDR,   4, false },
     { PLL2_BASE_ADDR,   4, false },
+#ifdef YPR0N_USB_HW /* pll3_run() in usb-ypr0n.c */
+    { PLL3_BASE_ADDR,   1, true },
+    { OTG_BASE_ADDR,    1, true },
+#else
     { PLL3_BASE_ADDR,   4, false },
+#endif
     { CCM_BASE_ADDR,    4, true },
     { GPC_BASE_ADDR,    4, true },
     { CSPI3_BASE_ADDR,  4, true },

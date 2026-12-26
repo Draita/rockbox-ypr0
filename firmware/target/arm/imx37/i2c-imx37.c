@@ -327,4 +327,15 @@ int i2c_radio_write(const uint8_t *buf, int n)
 {
     return transfer(&radio_bus, RADIO_I2C_ADDR, buf, n, NULL, 0);
 }
+
+#ifdef YPR0N_USB_HW
+int i2c_cable_type(void)
+{
+    /* The only register that is ever asked for */
+    static const uint8_t reg = 0x0a;
+    uint8_t type;
+    int rc = transfer(&radio_bus, CABLE_I2C_ADDR, &reg, 1, &type, 1);
+    return rc < 0 ? rc : type;
+}
+#endif
 #endif

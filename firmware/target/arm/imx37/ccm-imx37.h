@@ -25,11 +25,15 @@
 /* Clock gates: register CCGRn * 16 + field, as in the BSP's clock.c. Only
  * clocks that drivers here need are listed. */
 #define CCM_GATE(reg, cg)   ((reg) * 16 + (cg))
+#define CG_USB_PHY          CCM_GATE(0, 6)
+#define CG_TMAX1            CCM_GATE(1, 0)  /* USB's way to the bus */
 #define CG_TMAX2            CCM_GATE(1, 1)  /* eSDHC's way to the bus */
 #define CG_I2C1             CCM_GATE(1, 14)
 #define CG_I2C2             CCM_GATE(1, 15)
 #define CG_GPT_IPG          CCM_GATE(2, 7)
 #define CG_GPT              CCM_GATE(2, 8)
+#define CG_USB_AHB          CCM_GATE(2, 11)
+#define CG_USB              CCM_GATE(2, 12) /* runs from PLL3 */
 #define CG_SDHC1_IPG        CCM_GATE(2, 13)
 #define CG_SDHC1            CCM_GATE(2, 14)
 #define CG_SSI1_IPG         CCM_GATE(3, 7)

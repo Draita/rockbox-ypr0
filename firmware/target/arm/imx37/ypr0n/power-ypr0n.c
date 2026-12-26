@@ -27,6 +27,7 @@
 #include "gpio-imx37.h"
 #include "marker-ypr0n.h"
 #include "ramlog.h"
+#include "usb.h"
 #ifndef BOOTLOADER
 #include "pcm-ypr0n.h"
 #include "radio-ypr0n.h"
@@ -57,6 +58,9 @@ void power_off(void)
     }
 #ifdef HAVE_GUARDED_WRITES
     sdguard_finish();
+#endif
+#if defined(YPR0N_USB_HW) && !defined(BOOTLOADER)
+    usb_ypr0n_disconnect();
 #endif
 #ifndef BOOTLOADER
     audio_ypr0n_close();        /* mutes first, so that nothing pops */

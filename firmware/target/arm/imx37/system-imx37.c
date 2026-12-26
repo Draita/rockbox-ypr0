@@ -30,6 +30,9 @@
 #include "console-ypr0n.h"
 #include "ramlog.h"
 #include "cold-ypr0n.h"
+#ifdef YPR0N_USB_HW
+#include "usb.h"
+#endif
 #ifndef BOOTLOADER
 #include "crash-ypr0n.h"
 #endif
@@ -122,6 +125,9 @@ void system_reboot(void)
 {
 #ifdef HAVE_GUARDED_WRITES
     sdguard_finish();
+#endif
+#if defined(YPR0N_USB_HW) && !defined(BOOTLOADER)
+    usb_ypr0n_disconnect();
 #endif
     disable_interrupt(IRQ_FIQ_STATUS);
 #ifndef BOOTLOADER
