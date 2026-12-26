@@ -19,6 +19,7 @@
  ****************************************************************************/
 #ifndef SLEEP_IMX37_H
 #define SLEEP_IMX37_H
+#include "srtc-imx37.h"
 
 /* Sleep with the RAM kept, woken by the power button. See stage_sleep() for
  * the tests. Each level includes the ones before it:
@@ -100,11 +101,10 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
 const char *imx37_wake_name(enum imx37_wake wake);
 const char *imx37_slept_name(enum imx37_slept slept);
 
-/* The clock in the chip. 0 if it ran already, 1 if it was started, -1 if it
- * doesn't run: then there is no deep sleep. */
-int srtc_start(void);
-#ifdef YPR0N_MENU
-void srtc_stop(void);
+/* For test/test-sleep.c, which is also the only one to set lower_voltage */
+bool level_failed(enum imx37_wake wake);
+#ifdef BOOTLOADER
+extern bool lower_voltage;
 #endif
 
 #endif /* SLEEP_IMX37_H */
