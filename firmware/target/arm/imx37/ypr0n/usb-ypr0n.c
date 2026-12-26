@@ -158,7 +158,7 @@ static const char *clocks_on(void)
     return NULL;
 }
 
-#ifndef BOOTLOADER
+#if !defined(BOOTLOADER) || defined(HAVE_BOOTLOADER_USB_MODE) /* menu: usb-ypr0n.c's cable part */
 
 #include <stdio.h>
 #include <string.h>
@@ -356,7 +356,7 @@ void usb_ypr0n_look(void)
 /* Each different line once. Only a few are possible, but it has a limit. */
 void usb_ypr0n_save_clocks(void)
 {
-#ifdef HAVE_GUARDED_WRITES
+#if defined(HAVE_GUARDED_WRITES) && !defined(BOOTLOADER) /* a file: not in the menu */
     static const char name[] = ROCKBOX_DIR "/usb-clocks.txt";
     char old[1000];
     int len = 0;

@@ -590,7 +590,7 @@ static int usb_storage_init_connection(void)
 void usb_storage_disconnect(void)
 {
     out_data = false;
-#ifdef USB_STORAGE_OWN_BUFFER
+#if defined(USB_STORAGE_OWN_BUFFER) && !defined(USB_STATIC_ALLOC)
     usb_handle = 0;
 #elif !defined(USB_STATIC_ALLOC)
     usb_handle = core_free(usb_handle);
