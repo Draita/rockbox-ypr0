@@ -368,8 +368,10 @@ void usb_ypr0n_save_clocks(void)
     int fd = open(name, O_RDONLY);
     if (fd >= 0)
     {
-        len = MAX(read(fd, old, sizeof(old) - 1), 0);
+        len = read(fd, old, sizeof(old) - 1);
         close(fd);
+        if (len < 0)
+            return;
     }
     old[len] = 0;
     if (strstr(old, clocks) || len + sizeof(clocks) > sizeof(old))
