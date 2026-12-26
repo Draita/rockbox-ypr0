@@ -52,7 +52,11 @@ magic, length, checksum; not cleared at start.
 
 `0x4041f800` holds the start marker (`marker-ypr0n.h`, 16 bytes): how far a
 start came. A step that is still there at the next start has failed. Rockbox
-wipes it after half a minute, when it goes to sleep or when it switches off.
+wipes it after half a minute, when it goes to sleep or when somebody asks for a
+restart or for power off.
+
+The buttons may not work after a cold start. So Rockbox switches off after a
+minute without sound if no button has been pressed since the start.
 
 ## Start from the menu
 The start menu (`YPR0N_MENU`, at 0x41000000) calls `native_start()`. That reads
@@ -376,7 +380,10 @@ Before sleep, power off and restart (`sdguard_pause()`, `sdguard_finish()`):
 - Panic, exceptions and a restart from an interrupt can't wait. They leave what
   a power cut leaves.
 
-Not saved: the database, see below.
+The database is built and saved like the rest. A power cut while files are
+looked for costs nothing, the next start goes on. One while they are added to it
+(`dirty` in `database_idx.tcd`) leaves half changed files: the next start builds
+it again, also without being asked. Ratings and play counts in it are then gone.
 
 ## Compared with Rockbox under Linux
 The codecs, menus, keys and settings are the same (`settings_list.c` of both
@@ -386,7 +393,7 @@ builds compared), except for the following.
 |---|---|---|
 | Recording, also from the radio | none, with its 24 settings and 4 encoders | needs the codec's ADC, a second SDMA channel and values for the power chip |
 | Wake-up alarm | none | needs registers of the power chip that aren't on the list |
-| Database | can be used, not built | building writes several MB in many steps to the card. `utils/ypr0tools/hosted2native.py` takes the one of the hosted build over |
+| Database | the same if writing is allowed, else it can be used but not built | see "Writing to the card". `utils/ypr0tools/hosted2native.py` takes the one of the hosted build over |
 | Music in the internal memory | not there | rule 1 |
 | USB | none | needs PLL3 and the PHY |
 | Card | seen as `/`, hosted as `/mnt/mmc` | playlists of the hosted build are understood, the settings go through the same tool |

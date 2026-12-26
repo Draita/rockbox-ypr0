@@ -10,7 +10,7 @@ new one. Copy what it makes into /.rocknative on the card:
 config.cfg      the same settings. Paths are changed, settings which don't exist
                 there are left out. The volume is the last one used.
 shortcuts.txt   the same with other paths
-database_*.tcd  the music database, which can't be built without Linux
+database_*.tcd  the music database, so that it doesn't have to be built again
 
 --check looks whether the theme, font and so on that the settings name are in
 that folder; it can be given more than once.

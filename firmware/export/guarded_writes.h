@@ -24,8 +24,8 @@
  * HAVE_GUARDED_WRITES: storage which is read only until sdguard_start() has
  * checked the whole file system, and which then takes writes in a few folders
  * only. See sd-guard.c for the sector side and docs/YPR0-NATIVE.md for all of
- * it. HAVE_READONLY_STORAGE stays defined: what needs much writing (the
- * database) stays off.
+ * it. HAVE_READONLY_STORAGE stays defined, for what has to work without
+ * writing.
  */
 
 #include "config.h"
