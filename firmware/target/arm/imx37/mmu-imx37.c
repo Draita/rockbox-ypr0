@@ -42,7 +42,8 @@
 #define P_SMALL         (1 << 1)
 #define P_RW            (1 << 4)
 #define P_RO            (1 << 9 | 1 << 4)
-#define P_DEVICE        (2 << 6 | P_XN)
+#define P_DEVICE        (2 << 6 | P_XN)         /* non-shared: TEX 2, C 0, B 0 */
+#define P_SHARED_DEVICE (1 << 2 | P_XN)         /* shared: TEX 0, C 0, B 1 */
 
 #define MB              0x100000
 
@@ -178,7 +179,7 @@ void mmu_fill_tables(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa)
     ttb[NFC_AXI_BASE_ADDR / MB] = (l2_pa + f * 1024) | 1 << 5 | TABLE;
     for (int p = 0; p < 2; p++)
         l2[f * 256 + page + p] = (NFC_AXI_BASE_ADDR + p * 0x1000) | P_SMALL |
-            P_DEVICE | P_RW;
+            P_SHARED_DEVICE | P_RW;
     l2[f * 256 + NFC_IP_MAP_ADDR % MB / 0x1000] = NFC_IP_BASE_ADDR | P_SMALL |
         P_DEVICE | P_RW;
 #endif
