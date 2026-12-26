@@ -192,7 +192,11 @@ static inline void usb_handle_hotswap(long id)
     {
     case SYS_HOTSWAP_INSERTED:
     case SYS_HOTSWAP_EXTRACTED:
+#ifdef HAVE_HOTSWAP_STORAGE_AS_MAIN /* the only drive */
+        usb_core_hotswap_event(0, id == SYS_HOTSWAP_INSERTED);
+#else
         usb_core_hotswap_event(1, id == SYS_HOTSWAP_INSERTED);
+#endif
         break;
     }
     /* Note: No MMC storage handling is needed with the stack atm. */
@@ -274,14 +278,22 @@ static inline void usb_slave_mode(bool on)
 
     if(on)
     {
+#ifdef YPR0N_USB_HW
+        usb_card_lend();
+#endif
         disk_unmount_all();
     }
     else
     {
         /* Entered exclusive mode */
         rc = disk_mount_all();
+#ifdef YPR0N_USB_HW
+        /* The card can be out, or formatted in a way Rockbox doesn't know */
+        usb_card_back(rc > 0);
+#else
         if(rc <= 0) /* no partition */
             panicf("mount: %d",rc);
+#endif
     }
 }
 

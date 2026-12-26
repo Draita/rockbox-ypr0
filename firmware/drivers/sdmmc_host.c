@@ -1569,7 +1569,9 @@ void sd_get_info(IF_MD(int drive,) struct storage_info *info)
     info->sector_size = SD_BLOCK_SIZE;
     info->num_sectors = sdmmc_host_num_sectors(host);
     info->vendor = "Rockbox";
-#if CONFIG_STORAGE == STORAGE(0, SD)
+#ifdef YPR0N_USB_HW
+    info->product = "YP-R0 SD card";    /* what a PC shows */
+#elif CONFIG_STORAGE == STORAGE(0, SD)
     info->product = (IF_MD_DRV(drive) == 0) ? "Internal Storage"
                                             : "SD Card Slot";
 #else   /* Internal storage is not SD */

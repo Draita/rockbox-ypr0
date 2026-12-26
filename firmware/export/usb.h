@@ -301,6 +301,15 @@ void usb_set_skip_first_drive(bool skip);
  * is necessary to do proper USB detection, and it should call usb_drv_startup()
  * to do the one-time initialisation of the USB driver */
 void usb_init_device(void);
+#ifdef YPR0N_USB_HW
+/* Before the file system lets go of the card, and once it has it back (or
+ * not, if there was nothing to mount) */
+void usb_card_lend(void);
+void usb_card_back(bool mounted);
+/* Last thing before the power goes: the PC sees the cable pulled. Also from an
+ * interrupt. */
+void usb_ypr0n_disconnect(void);
+#endif
 #endif
 
 #endif

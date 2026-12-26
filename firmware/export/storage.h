@@ -225,6 +225,10 @@ static inline void storage_sleep(void) {};
             #define storage_present(drive) sd_present(IF_MD(drive))
         #endif
         #define storage_driver_type(drive) (STORAGE_SD_NUM)
+        #ifdef HAVE_STORAGE_READONLY
+            #define storage_readonly(drive) sd_readonly(IF_MD(drive))
+            bool sd_readonly(IF_MD_NONVOID(int drive));
+        #endif
      #elif CONFIG_STORAGE_HAS(MMC)
         #define STORAGE_FUNCTION(NAME) (mmc_## NAME)
         #define storage_spindown(sec) mmc_spindown(sec)

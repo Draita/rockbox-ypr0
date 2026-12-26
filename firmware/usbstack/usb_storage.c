@@ -30,7 +30,12 @@
 /* Needed to get at the audio buffer */
 #include "audio.h"
 #include "usb_storage.h"
-#if CONFIG_RTC
+/* iTunes and libgpod set the clock with a SCSI command. Not where only storage
+ * is wanted. */
+#if CONFIG_RTC && !defined(USB_STORAGE_ONLY)
+#define USB_STORAGE_SETS_CLOCK
+#endif
+#ifdef USB_STORAGE_SETS_CLOCK
 #include "timefuncs.h"
 #endif
 #include "core_alloc.h"
@@ -337,7 +342,7 @@ static void account_data_transfer(int dir, int status, int length);
 static void send_command_result(void *data,int size);
 static void send_block_data(void *data,int size);
 static void receive_block_data(void *data,int size);
-#if CONFIG_RTC
+#ifdef USB_STORAGE_SETS_CLOCK
 static void receive_time(void);
 #endif
 static void fill_inquiry(IF_MD_NONVOID(int lun));
@@ -386,7 +391,7 @@ static enum {
     SENDING_BLOCKS,
     SENDING_RESULT,
     RECEIVING_BLOCKS,
-#if CONFIG_RTC
+#ifdef USB_STORAGE_SETS_CLOCK
     RECEIVING_TIME,
 #endif
     WAITING_FOR_CSW_COMPLETION_OR_COMMAND,
@@ -398,7 +403,7 @@ static enum {
  * must not be set up on top of it. */
 static bool out_data = false;
 
-#if CONFIG_RTC
+#ifdef USB_STORAGE_SETS_CLOCK
 static void yearday_to_daymonth(int yd, int y, int *d, int *m)
 {
     static char t[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
@@ -413,7 +418,7 @@ static void yearday_to_daymonth(int yd, int y, int *d, int *m)
     *d = yd+1;
     *m = i;
 }
-#endif /* CONFIG_RTC */
+#endif /* USB_STORAGE_SETS_CLOCK */
 
 static bool check_disk_present(IF_MD_NONVOID(int volume))
 {
@@ -515,8 +520,10 @@ static void start_receiving_commands(void)
     // Add 31 to handle worst-case misalignment
     usb_handle = core_alloc_ex(ALLOCATE_BUFFER_SIZE + MAX_CBW_SIZE + 31,
                                &buflib_ops_locked);
-    if (usb_handle < 0)
-        panicf("%s(): OOM", __func__);
+    if (usb_handle < 0) {
+        usb_panicf("%s(): OOM", __func__);
+        return;
+    }
 
     buffer = core_get_data(usb_handle);
 #if defined(UNCACHED_ADDR) && CONFIG_CPU != AS3525
@@ -573,7 +580,7 @@ static void usb_storage_transfer_complete(int ep,int dir,int status,int length)
 {
     (void)ep;
     struct command_block_wrapper* cbw = (void*)cbw_buffer;
-#if CONFIG_RTC
+#ifdef USB_STORAGE_SETS_CLOCK
     struct tm tm;
 #endif
 
@@ -739,7 +746,7 @@ static void usb_storage_transfer_complete(int ep,int dir,int status,int length)
                 cur_sense_data.ascq=0;
             }
             break;
-#if CONFIG_RTC
+#ifdef USB_STORAGE_SETS_CLOCK
         case RECEIVING_TIME:
             tm.tm_year=(tb.transfer_buffer[0]<<8)+tb.transfer_buffer[1] - 1900;
             tm.tm_yday=(tb.transfer_buffer[2]<<8)+tb.transfer_buffer[3];
@@ -751,7 +758,7 @@ static void usb_storage_transfer_complete(int ep,int dir,int status,int length)
             set_time(&tm);
             send_csw(UMS_STATUS_GOOD);
             break;
-#endif /* CONFIG_RTC */
+#endif /* USB_STORAGE_SETS_CLOCK */
     }
 }
 
@@ -1195,6 +1202,9 @@ static void handle_scsi_ready(struct command_block_wrapper* cbw)
                     {
                         logf("scsi eject");
                         ejected[lun]=true;
+#ifdef USB_FAIL_SOFT
+                        usb_ejected_by_host();
+#endif
                     }
                 }
             }
@@ -1504,7 +1514,7 @@ static void handle_scsi_ready(struct command_block_wrapper* cbw)
             break;
 #endif
 
-#if CONFIG_RTC
+#ifdef USB_STORAGE_SETS_CLOCK
         case SCSI_WRITE_BUFFER:
             if(cbw->command_block[1]==1 /* mode = vendor specific */
             && cbw->command_block[2]==0 /* buffer id = 0 */
@@ -1526,7 +1536,7 @@ static void handle_scsi_ready(struct command_block_wrapper* cbw)
             else
                 reject_command(cbw);
             break;
-#endif /* CONFIG_RTC */
+#endif /* USB_STORAGE_SETS_CLOCK */
 
 #if CONFIG_STORAGE_HAS(ATA)
     case SAT_ATA_PASSTHROUGH_12:
@@ -1609,7 +1619,7 @@ static void account_data_transfer(int dir, int status, int length)
 {
     bool data_in = state == SENDING_RESULT || state == SENDING_BLOCKS;
     bool data_out = state == RECEIVING_BLOCKS;
-#if CONFIG_RTC
+#ifdef USB_STORAGE_SETS_CLOCK
     data_out |= state == RECEIVING_TIME;
 #endif
     if(status == 0 && length > 0 &&
@@ -1665,14 +1675,14 @@ static void send_command_result(void *data,int size)
     state = SENDING_RESULT;
 }
 
-#if CONFIG_RTC
+#ifdef USB_STORAGE_SETS_CLOCK
 static void receive_time(void)
 {
     usb_drv_recv_nonblocking(EP_OUT, tb.transfer_buffer, 12);
     out_data = true;
     state = RECEIVING_TIME;
 }
-#endif /* CONFIG_RTC */
+#endif /* USB_STORAGE_SETS_CLOCK */
 
 static void receive_block_data(void *data,int size)
 {
