@@ -180,6 +180,15 @@ void gif_decode(struct gif_decoder *d,
     /* initialize struct */
     memset(&bm, 0, sizeof(struct bitmap));
 
+    /* the sizes below would not fit in 32 bits */
+    if (GifFile->SWidth <= 0 || GifFile->SHeight <= 0 ||
+        GifFile->SWidth > INT_MAX / 4 / GifFile->SHeight)
+    {
+        d->error = D_GIF_ERR_NOT_ENOUGH_MEM;
+        DGifCloseFile(GifFile);
+        return;
+    }
+
     Size = GifFile->SWidth * sizeof(GifPixelType); /* Size in bytes one row.*/
     Line = (GifPixelType *)malloc(Size);
     if (Line == NULL)
@@ -267,6 +276,12 @@ void gif_decode(struct gif_decoder *d,
 
                      if (pixels_buffer[buf_idx] == NULL)
                          pixels_buffer[buf_idx] = (pixel_t *)malloc(PIXELS_SZ);
+
+                     if (pixels_buffer[buf_idx] == NULL)
+                     {
+                         d->error = D_GIF_ERR_NOT_ENOUGH_MEM;
+                         goto free_and_return;
+                     }
                 }
 
                 if (GifFile->Image.Interlace)
@@ -285,7 +300,7 @@ void gif_decode(struct gif_decoder *d,
                             }
 
                             gif2pixels(Line, pixels_buffer[buf_idx],
-                                       Row + j, Col, Width);
+                                       j, Col, Width);
                         }
 
                         if (pf_progress != NULL)
@@ -365,11 +380,12 @@ void gif_decode(struct gif_decoder *d,
                         GifFile->Image.GCB = (GraphicsControlBlock *)
                             malloc(sizeof(GraphicsControlBlock));
 
-                    if (DGifExtensionToGCB(Extension[0],
+                    if (Extension == NULL ||
+                        DGifExtensionToGCB(Extension[0],
                                            Extension + 1,
                                            GifFile->Image.GCB) == GIF_ERROR)
                     {
-                        d->error = GifFile->Error;
+                        d->error = D_GIF_ERR_IMAGE_DEFECT;
                         goto free_and_return;
                     }
                     d->delay = GifFile->Image.GCB->DelayTime;
@@ -392,6 +408,13 @@ void gif_decode(struct gif_decoder *d,
         }
 
     } while (RecordType != TERMINATE_RECORD_TYPE);
+
+    /* there was no image in it */
+    if (out == NULL)
+    {
+        d->error = D_GIF_ERR_NO_IMAG_DSCR;
+        goto free_and_return;
+    }
 
     /* free all internal allocated data */
     if (DGifCloseFile(GifFile) == GIF_ERROR)
