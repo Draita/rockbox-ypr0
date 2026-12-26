@@ -82,6 +82,10 @@ static const struct section
     { IPU_REG_BASE_ADDR + 0x1000000,
       IPU_REG_BASE_ADDR + 0x1000000,        1, S_DEVICE | S_RW },
 #endif
+#ifdef YPR0N_FLASH_READ
+    { NFC_AXI_BASE_ADDR / MB * MB, NFC_AXI_BASE_ADDR / MB * MB,
+                                            1, S_DEVICE | S_RW },
+#endif
     { L2CC_BASE_ADDR,   L2CC_BASE_ADDR,     1, S_DEVICE | S_RW },
     { PLATFORM_BASE_ADDR, PLATFORM_BASE_ADDR, 1, S_DEVICE | S_RW },
     { TZIC_BASE_ADDR,   TZIC_BASE_ADDR,     1, S_DEVICE | S_RW },
@@ -125,6 +129,9 @@ static const struct block
     { AUDMUX_BASE_ADDR, 4, true },
 #ifndef YPR0N_MENU /* only for sleep */
     { ESDCTL_BASE_ADDR, 1, false },
+#endif
+#ifdef YPR0N_FLASH_READ
+    { NFC_IP_BASE_ADDR, 1, true },
 #endif
 };
 

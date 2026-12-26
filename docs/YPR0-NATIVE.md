@@ -5,7 +5,9 @@ brings back the normal system.
 
 ## Safety rules (no exceptions)
 1. No code for the internal flash: no access to the NFC at 0x7FFF0000 or
-   0xE3FDB000, no driver, no "disabled" code.
+   0xE3FDB000, no driver, no "disabled" code. One exception, off by default and
+   only for reading: `-DYPR0N_FLASH_READ`, see YPR0-FLASH.md. Nothing that
+   programs or erases, in any build.
 2. Power chip (AS3543): every write goes through `pmu_write()` in
    `ascodec-ypr0n.c`, which has a fixed list of register, sub-register and
    allowed values. Everything else is refused and logged. Never on the list:

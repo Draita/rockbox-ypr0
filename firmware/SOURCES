@@ -1349,6 +1349,11 @@ target/arm/imx37/ypr0n/sd-guard.c
 #ifdef YPR0N_USB_HW
 target/arm/imx37/ypr0n/usb-ypr0n.c
 #endif
+#ifdef YPR0N_FLASH_READ
+target/arm/imx37/nfc-imx37.c
+target/arm/imx37/ypr0n/flash-ypr0n.c
+target/arm/imx37/ypr0n/ftl-ypr0n.c
+#endif
 #ifdef YPR0N_MENU
 target/arm/imx37/ypr0n/native-jump.S
 target/arm/imx37/ypr0n/native-start.c

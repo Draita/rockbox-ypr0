@@ -23,8 +23,8 @@
 /* Freescale i.MX37. Addresses, interrupt numbers and clock gates as in
  * Freescale's Linux 2.6.24 BSP (mx37.h, crm_regs.h, clock.c, mx37_pins.h).
  *
- * The internal flash controller is left out on purpose: no driver may touch
- * it, and it is not mapped either (mmu-imx37.c). */
+ * The internal flash controller is only here and mapped (mmu-imx37.c) in a build
+ * with YPR0N_FLASH_READ: only nfc-imx37.c may touch it, and only to read. */
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>
@@ -137,6 +137,10 @@
 #define AUDMUX_BASE_ADDR    0xe3fd0000
 #define M4IF_BASE_ADDR      0xe3fd8000 /* not mapped */
 #define ESDCTL_BASE_ADDR    0xe3fd9000 /* mapped read only */
+#ifdef YPR0N_FLASH_READ
+#define NFC_AXI_BASE_ADDR   0x7fff0000 /* page buffer and commands */
+#define NFC_IP_BASE_ADDR    0xe3fdb000 /* settings */
+#endif
 
 /** Interrupts (TZIC) **/
 #define INT_SDHC1           1
