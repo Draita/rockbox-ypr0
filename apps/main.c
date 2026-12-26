@@ -634,6 +634,12 @@ static void write_trouble_file(void)
 /* SYS_WRITES_CHECKED, in the main thread: the check is over */
 void sdguard_checked(void)
 {
+    static bool done;
+
+    /* Also asked for after USB, which swallows the event; only once */
+    if (done || !sdguard_check_over())
+        return;
+    done = true;
     sdguard_reclaim();
     /* Not sdguard_on(): the answer is no for as long as the check is on */
     if (sdguard_on_nowait())

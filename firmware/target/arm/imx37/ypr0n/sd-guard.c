@@ -1796,6 +1796,12 @@ void sdguard_launch(void)
         check_body(false);
 }
 
+/* The check is over, whatever it said: the main thread may do what waited */
+bool sdguard_check_over(void)
+{
+    return g.finished;
+}
+
 /* For sdguard_progress(): this thread must not feed the watchdog, a main
  * thread which hangs has to be seen */
 bool sdguard_background(void)

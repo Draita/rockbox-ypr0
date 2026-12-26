@@ -80,6 +80,7 @@ void sdguard_reclaim(void);
 bool sdguard_background(void);
 /* apps/main.c, for SYS_WRITES_CHECKED in the main thread */
 void sdguard_checked(void);
+bool sdguard_check_over(void);
 /* Until init() is done the check only reads while nobody else does: the theme
  * and the music database come first. Then it reads as fast as it can. */
 void sdguard_init_done(void);

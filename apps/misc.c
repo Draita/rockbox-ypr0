@@ -898,6 +898,9 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
 #endif
 #endif
             system_restore();
+#ifdef YPR0N_BACKGROUND_CHECK
+            sdguard_checked();  /* what the screen swallowed */
+#endif
             return SYS_USB_CONNECTED;
         }
 
