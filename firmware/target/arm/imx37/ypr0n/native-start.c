@@ -39,6 +39,9 @@
 #include "marker-ypr0n.h"
 #include "native-start.h"
 #include "ramlog.h"
+#ifdef YPR0N_USB_HW
+#include "usb.h"
+#endif
 
 /* The checks are those of nativeboot.c, which does the same from Linux */
 #define ROCKBOX_FILE    "/.rocknative/rockbox.r0n"
@@ -206,6 +209,14 @@ const char *native_start(void)
         cold_put_back();
     }
     wdt_arm(WATCHDOG_S);                /* from here on a hang is a reset */
+#ifdef YPR0N_USB_HW
+    /* The menu stopped USB for good; if it is on anyway, stop it now */
+    if (!usb_ypr0n_is_off())
+    {
+        ramlog_puts("usb: on at the jump, stopped");
+        usb_enable(false);
+    }
+#endif
     disable_interrupt(IRQ_FIQ_STATUS);
     native_jump(image, image_size, &info);
 }

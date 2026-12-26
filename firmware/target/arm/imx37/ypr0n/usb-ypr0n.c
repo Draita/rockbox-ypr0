@@ -181,6 +181,8 @@ static const char *clocks_on(void)
 
 /* running: clocks are on, the core may be touched */
 static volatile bool running, failed, host_seen, ejected, announced;
+/* Set by the menu's usb_drive_stop(): USB stays off until the program ends */
+static volatile bool final_stop;
 static volatile long running_since, ejected_at;
 
 static bool cmd_clears(uint32_t bit)
@@ -295,6 +297,17 @@ void usb_drv_int_enable(bool enable)
         tzic_disable_int(INT_USB_OTG);
 }
 
+/* The menu's last word on USB: off, and nothing switches it on again */
+void usb_ypr0n_final_stop(void)
+{
+    final_stop = true;
+}
+
+bool usb_ypr0n_is_off(void)
+{
+    return !running;
+}
+
 void usb_ypr0n_disconnect(void)
 {
     if (!running)
@@ -306,6 +319,8 @@ void usb_ypr0n_disconnect(void)
 /* From the USB thread */
 void usb_enable(bool on)
 {
+    if (on && final_stop)
+        return;
     if (on == running)
         return;
 
@@ -459,7 +474,7 @@ static void cable_thread(void)
             ramlog_printf("usb: cable %s", cable ? "in" : "out");
         }
 
-        if (state == ASK && !running)
+        if (state == ASK && !running && !final_stop)
         {
             type = i2c_cable_type();
             if (type != TYPE_PC && type != TYPE_CHARGER &&

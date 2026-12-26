@@ -50,8 +50,9 @@ void usb_drive_stop(void)
 {
     if (!inited)
         return;
-    /* Controller stopped and its DMA off; the gates go back as ccm_gate()
-     * counted them. CSCMR1 bit 26 is not put back, see docs/YPR0-NATIVE.md. */
+    /* Controller stopped, DMA off, gates as ccm_gate() counted them.
+     * CSCMR1 bit 26 stays cleared (docs/YPR0-NATIVE.md, audited). */
+    usb_ypr0n_final_stop();
     usb_enable(false);
     ramlog_puts("usb: drive stopped");
 }
