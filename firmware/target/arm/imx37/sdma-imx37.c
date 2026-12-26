@@ -385,10 +385,11 @@ void sdma_channel_close(unsigned int channel)
     enabled_ints &= ~(1u << channel);
     restore_irq(old);
 
+    /* First, or it could run once the overrides let it */
+    SDMA_CHNPRI(channel) = 0;
     if (cd->per_type != SDMA_PER_MEMORY)
         set_bits(0x200 + 4 * cd->event_id1, 1u << channel, false);
     set_owner(channel, false, false);
-    SDMA_CHNPRI(channel) = 0;
     ccb_array[channel].status = 0;
     channels[channel].cd = NULL;
 }
