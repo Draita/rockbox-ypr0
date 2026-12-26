@@ -253,10 +253,16 @@ static void wait_check(long ticks, void *caller)
         sleep(1);
     }
     if (current_tick - from > HZ / 10)
+    {
+        struct thread_debug_info di;
+
+        di.name[0] = 0;
+        thread_get_debug_info(thread_self(), &di);
         ramlog_printf("check: %s waited %d ms for it, asked at %08lx",
-                      thread_self() == g.main ? "main" : "a thread",
+                      thread_self() == g.main ? "main" : di.name,
                       (int)((current_tick - from) * 1000 / HZ),
                       (unsigned long)caller);
+    }
 }
 
 /* The memory goes back, from the main thread and only then: nothing may be
