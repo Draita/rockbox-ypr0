@@ -306,6 +306,9 @@ int main(void)
     sdguard_init_done();    /* from here the check reads as fast as it can */
 #endif
     CHART(">root_menu");
+#ifdef HAVE_NAND_PRESENT
+    nand_open_background();     /* the menu comes first, then the flash */
+#endif
     root_menu();
 }
 
@@ -932,6 +935,12 @@ static void init(void)
         CHART(">disk_mount_all");
         rc = disk_mount_all();
         CHART("<disk_mount_all");
+#ifdef HAVE_DRIVE_VOLUME_RANGES
+        /* Only the card counts: that Rockbox can go on without it is not for
+         * the other drive to say */
+        if (volume_drive(0) < 0)
+            rc = 0;
+#endif
         if (rc<=0)
         {
             int line=0;

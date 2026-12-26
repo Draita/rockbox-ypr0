@@ -112,6 +112,11 @@ extern uint8_t sdg_card_buf[SECTOR] CACHEALIGN_ATTR;
 extern uint8_t sdg_out_buf[SECTOR] CACHEALIGN_ATTR;
 extern uint8_t sdg_check_buf[SECTOR] CACHEALIGN_ATTR;
 
+/* Every read here is of the card, which is drive 0 (SDGUARD_VOLUME) also when
+ * internal storage is drive 1 */
+#define card_read(start, count, buf) \
+    storage_read_sectors(IF_MD(0,) (start), (count), (buf))
+
 static const char reading[] = "the card can not be read";
 static const char not_taken[] = "the card did not take a write";
 static const char broken[] = "the file system has errors";

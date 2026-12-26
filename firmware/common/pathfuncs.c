@@ -121,7 +121,12 @@ void init_volume_names(void)
         const char *voldec = "";
         char *buffer = vol_dec_strings[volume];
 
+#ifdef HAVE_DRIVE_VOLUME_RANGES
+        /* before the first mount every volume says it is on drive 0 */
+        int type = storage_driver_type(volume / NUM_VOLUMES_PER_DRIVE);
+#else
         int type = storage_driver_type(volume_drive(volume));
+#endif
         if (type < 0 || type > STORAGE_NUM_TYPES)
             type = STORAGE_NUM_TYPES;
         voldec = storage_dec_names[storage_dec_indexes[type]];

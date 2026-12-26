@@ -488,6 +488,10 @@ static int open_internal_inner1(const char *path, int oflag,
 #ifdef HAVE_READONLY_STORAGE
 #ifdef HAVE_GUARDED_WRITES
     const bool wants = (oflag & (O_CREAT | O_TRUNC | O_ACCMODE)) != 0;
+    /* A volume that is only read (internal storage) takes no write at all,
+     * not even opened for both ways: that is for the card's playlist files */
+    if (wants && path_in_read_only_volume(path))
+        FILE_ERROR_RETURN(EROFS, -1);
     if (!wants || !path_is_writable_internal(path))
 #endif
     {

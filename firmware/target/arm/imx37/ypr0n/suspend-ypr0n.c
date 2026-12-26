@@ -43,6 +43,9 @@
 #include "sd-target.h"
 #include "sleep-imx37.h"
 #include "suspend.h"
+#ifdef HAVE_NAND_PRESENT
+#include "nand.h"
+#endif
 
 /* Names as in the test program. < 0: no such level */
 static int level_by_name(const char *mode)
@@ -117,6 +120,9 @@ enum suspend_result system_suspend(const char *mode)
     else
     {
         marker_clear();     /* it ran, whatever ends the sleep */
+#ifdef HAVE_NAND_PRESENT
+        nand_hold(true);    /* no read of the internal storage under way */
+#endif
         sd_ypr0n_suspend();
         battery = SLEEP_BATTERY_GOOD;
         cpu_boost(true);    /* sleep is only known from 532 MHz and 1.05 V */
@@ -143,6 +149,9 @@ enum suspend_result system_suspend(const char *mode)
                  (wake > 0 && (wake != WAKE_UNKNOWN || info.seconds > 0)))
             result = SUSPEND_OK;
         sd_ypr0n_resume();
+#ifdef HAVE_NAND_PRESENT
+        nand_hold(false);
+#endif
     }
 
     backlight_hw_on();

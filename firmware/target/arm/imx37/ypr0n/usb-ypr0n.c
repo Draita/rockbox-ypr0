@@ -59,6 +59,12 @@
 #include "usb.h"
 #include "usb_core.h"
 #include "usb_drv.h"
+#ifdef HAVE_NAND_PRESENT
+#include "nand.h"
+#endif
+#ifdef USB_STORAGE_FLASH_LUN
+#include "flash-ypr0n.h"
+#endif
 
 /* running: clocks are on, the core may be touched */
 static volatile bool running, failed, host_seen, ejected, announced;
@@ -209,6 +215,9 @@ void usb_card_lend(void)
 
 void usb_card_back(bool mounted)
 {
+#ifdef HAVE_DRIVE_VOLUME_RANGES
+    mounted = volume_drive(0) >= 0;     /* not: the other drive is mounted */
+#endif
     ramlog_printf("usb: card back, %s", mounted ? "mounted" : "no volume");
 #ifdef HAVE_GUARDED_WRITES
     sdguard_take_back(mounted);
@@ -279,7 +288,18 @@ static void cable_thread(void)
             state = type == TYPE_CHARGER ? DONE : USB;
             failed = ejected = false;
             if (state == USB)
+            {
+#ifdef USB_STORAGE_FLASH_LUN
+                /* Before the PC is told of anything: it asks only once how
+                 * many drives there are. ftl_open() has a limit of 5 s, then
+                 * the PC gets the card alone. The reason is in the RAM log. */
+                flash_ypr0n_open();
+#elif defined(HAVE_NAND_PRESENT)
+                /* As above, for the drive Rockbox has too. It stays open. */
+                nand_open();
+#endif
                 announce(true);
+            }
         }
         else if (state == USB &&
                  (failed ||
@@ -290,6 +310,10 @@ static void cable_thread(void)
             announce(false);
             state = DONE;       /* until the cable is out */
         }
+#ifdef USB_STORAGE_FLASH_LUN
+        if (state != USB && !running)
+            flash_ypr0n_close();
+#endif
     }
 }
 

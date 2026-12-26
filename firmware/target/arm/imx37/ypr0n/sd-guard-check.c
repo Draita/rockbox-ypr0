@@ -66,9 +66,10 @@ int sdg_check_read(uint32_t sector, uint32_t n, void *buf)
         }
     }
     own_reads++;
-    return storage_read_sectors(sector, n, buf);
+    return card_read(sector, n, buf);
 }
-#define storage_read_sectors(sector, n, buf)    sdg_check_read(sector, n, buf)
+#undef card_read
+#define card_read(sector, n, buf)    sdg_check_read(sector, n, buf)
 #endif
 
 static uint32_t chain_at;       /* first FAT sector in chain_buf */
@@ -91,7 +92,7 @@ uint32_t sdg_next_of(uint32_t c)
     if (sector < chain_at || sector >= chain_at + CHAIN_CHUNK)
     {
         chain_at = MIN(sector, sdg.l.fat_sectors - CHAIN_CHUNK);
-        if (storage_read_sectors(sdg.l.start + sdg.l.fat + chain_at, CHAIN_CHUNK,
+        if (card_read(sdg.l.start + sdg.l.fat + chain_at, CHAIN_CHUNK,
                                  chain_buf))
         {
             chain_at = ~0u - CHAIN_CHUNK;
@@ -106,7 +107,7 @@ static const char * read_layout(void)
     struct sdguard_layout *l = &sdg.l;
     uint8_t *b = sdg_card_buf;
 
-    if (storage_read_sectors(0, 1, b))
+    if (card_read(0, 1, b))
         return reading;
     if (le16(b + 510) != 0xaa55)
         return other_fs;
@@ -132,7 +133,7 @@ static const char * read_layout(void)
         }
         if (!l->start || l->start + limit < limit)
             return broken;
-        if (storage_read_sectors(l->start, 1, b))
+        if (card_read(l->start, 1, b))
             return reading;
     }
 
@@ -162,8 +163,8 @@ static const char * read_layout(void)
         l->clusters + 2 > l->fat_sectors * FAT_ENTRIES || !in_range(l->root))
         return other_fs;
 
-    if (storage_read_sectors(l->start + total - 1, 1, b) ||
-        storage_read_sectors(l->start + l->fsinfo, 1, b))
+    if (card_read(l->start + total - 1, 1, b) ||
+        card_read(l->start + l->fsinfo, 1, b))
         return reading;
     if (le32(b) != 0x41615252 || le32(b + 484) != 0x61417272 ||
         le32(b + 508) != 0xaa550000)
@@ -228,7 +229,7 @@ static int read_long(uint32_t sector, uint32_t n, void *buf)
     {
         uint32_t k = MIN(n, READ_STEP);
 
-        if (storage_read_sectors(sector, k, buf))
+        if (card_read(sector, k, buf))
             return -1;
         sector += k;
         n -= k;
@@ -240,7 +241,7 @@ static int read_long(uint32_t sector, uint32_t n, void *buf)
     return 0;
 }
 #else
-#define read_long(sector, n, buf)   storage_read_sectors(sector, n, buf)
+#define read_long(sector, n, buf)   card_read(sector, n, buf)
 #endif
 
 /* Both FATs. *differs: the one sector which is not the same in both. */
@@ -428,7 +429,7 @@ const char * sdg_check_folder(uint32_t c, int *twins, uint32_t *sector,
         {
             if (end && !ours)
                 break;
-            if (storage_read_sectors(cluster_sector(c) + s, n, sdg_chunk))
+            if (card_read(cluster_sector(c) + s, n, sdg_chunk))
                 return reading;
 
             for (const uint8_t *e = sdg_chunk; e < sdg_chunk + n * SECTOR; e += 32)
@@ -853,7 +854,7 @@ bool sdguard_background(void)
 {
     return sdg.threaded && is_checker();
 }
-#undef storage_read_sectors
+#undef card_read
 #endif /* YPR0N_BACKGROUND_CHECK */
 
 #endif /* HAVE_GUARDED_WRITES */

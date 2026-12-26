@@ -1360,6 +1360,18 @@ target/arm/imx37/usb-phy-imx37.c
 target/arm/imx37/ypr0n/usb-ypr0n.c
 target/arm/imx37/ypr0n/test/test-usb.c
 #endif
+#ifdef YPR0N_FLASH_READ
+target/arm/imx37/nfc-imx37.c
+#ifdef YPR0N_FLASH_PROBE
+target/arm/imx37/ypr0n/flash-probe.c
+#else
+target/arm/imx37/ypr0n/flash-ypr0n.c
+target/arm/imx37/ypr0n/ftl-ypr0n.c
+#endif
+#ifdef YPR0N_FLASH_VOLUME
+target/arm/imx37/ypr0n/nand-ypr0n.c
+#endif
+#endif
 #ifdef YPR0N_MENU
 target/arm/imx37/ypr0n/native-jump.S
 target/arm/imx37/ypr0n/native-start.c

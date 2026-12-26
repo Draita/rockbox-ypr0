@@ -59,7 +59,7 @@ static bool new_dir_is_sane(uint32_t c, bool first)
 
     for (uint32_t s = 0; s < sdg.l.cluster_sectors; s++)
     {
-        if (storage_read_sectors(cluster_sector(c) + s, 1, sdg_check_buf))
+        if (card_read(cluster_sector(c) + s, 1, sdg_check_buf))
             return false;
 
         if (first && s == 0 &&
@@ -274,7 +274,7 @@ bool sdg_free_on_card(uint32_t start, uint32_t count)
         if (sector != c / FAT_ENTRIES)
         {
             sector = c / FAT_ENTRIES;
-            if (storage_read_sectors(sdg.l.start + sdg.l.fat + sector, 1, buf))
+            if (card_read(sdg.l.start + sdg.l.fat + sector, 1, buf))
                 return false;
         }
         if (le32(buf + c % FAT_ENTRIES * 4) & ENTRY_MASK)
@@ -286,7 +286,7 @@ bool sdg_free_on_card(uint32_t start, uint32_t count)
 /* Is this change of one of the file system's own sectors all right? */
 bool sdg_change_ok(enum kind kind, uint32_t start)
 {
-    if (storage_read_sectors(start, 1, sdg_card_buf))
+    if (card_read(start, 1, sdg_card_buf))
         return false;
 
     switch (kind)
@@ -295,13 +295,13 @@ bool sdg_change_ok(enum kind kind, uint32_t start)
         return dir_write_ok(sdg_out_buf, sdg_card_buf);
     case FAT_1:
         /* last: everybody reads this one, so the other has to be good */
-        return !storage_read_sectors(start + sdg.l.fat_sectors, 1, sdg_check_buf) &&
+        return !card_read(start + sdg.l.fat_sectors, 1, sdg_check_buf) &&
                !memcmp(sdg_check_buf, sdg_out_buf, SECTOR) &&
                fat_write_ok(start - sdg.l.start - sdg.l.fat, sdg_out_buf, sdg_card_buf);
     case FAT_2:
         /* what the first one holds: the repair at the start. Otherwise both
          * must be the same still. */
-        if (storage_read_sectors(start - sdg.l.fat_sectors, 1, sdg_check_buf))
+        if (card_read(start - sdg.l.fat_sectors, 1, sdg_check_buf))
             return false;
         return !memcmp(sdg_check_buf, sdg_out_buf, SECTOR) ||
                (!memcmp(sdg_check_buf, sdg_card_buf, SECTOR) &&

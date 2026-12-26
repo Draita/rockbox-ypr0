@@ -28,6 +28,9 @@
 #include "marker-ypr0n.h"
 #include "ramlog.h"
 #include "usb.h"
+#ifdef HAVE_NAND_PRESENT
+#include "nand.h"
+#endif
 #ifndef BOOTLOADER
 #include "pcm-ypr0n.h"
 #include "radio-ypr0n.h"
@@ -60,6 +63,9 @@ void power_off(void)
     set_cpu_frequency(0);
 #ifdef HAVE_GUARDED_WRITES
     sdguard_finish();
+#endif
+#ifdef HAVE_NAND_PRESENT
+    nand_hold(true);            /* never let go: no read is under way, none starts */
 #endif
 #if defined(YPR0N_USB_HW) && !defined(BOOTLOADER)
     usb_ypr0n_disconnect();

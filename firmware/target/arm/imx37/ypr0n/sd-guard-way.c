@@ -30,7 +30,8 @@
 
 #ifdef YPR0N_BACKGROUND_CHECK
 /* the check's own reads, see sd-guard-check.c */
-#define storage_read_sectors(sector, n, buf)    sdg_check_read(sector, n, buf)
+#undef card_read
+#define card_read(sector, n, buf)    sdg_check_read(sector, n, buf)
 #endif
 
 /* The two repairs, both of what a power cut in our own writes leaves. They
@@ -45,7 +46,7 @@ const char * sdg_drop_twin(void)
         /* first clusters only: the others follow from them */
         if (!get(DIRS, c))
             continue;
-        if (storage_read_sectors(cluster_sector(c), 1, sdg_chunk))
+        if (card_read(cluster_sector(c), 1, sdg_chunk))
             return reading;
         if (!sdguard_is_root(c) &&
             (memcmp(sdg_chunk, ".          ", 11) || slot_cluster(sdg_chunk) != c))
@@ -57,7 +58,7 @@ const char * sdg_drop_twin(void)
 
     if (twins != 2)
         return broken;
-    if (storage_read_sectors(sector, 1, sdg_chunk))
+    if (card_read(sector, 1, sdg_chunk))
         return reading;
     sdg_chunk[slot * 32] = 0xe5;
     return sdguard_write(sector, 1, sdg_chunk) ? not_taken : NULL;
@@ -80,8 +81,8 @@ const char * sdg_copy_fat_sector(uint32_t s)
                 set(TODO, c, true);
     }
 
-    if (storage_read_sectors(at, 1, sdg_chunk) ||
-        storage_read_sectors(at + sdg.l.fat_sectors, 1, sdg_chunk + SECTOR))
+    if (card_read(at, 1, sdg_chunk) ||
+        card_read(at + sdg.l.fat_sectors, 1, sdg_chunk + SECTOR))
         return reading;
 
     for (int i = 0; i < FAT_ENTRIES; i++)
@@ -111,8 +112,8 @@ static const char * try_card(uint32_t differs)
         return "the card is full";
 
     const uint32_t fat = sdg.l.start + sdg.l.fat + c / FAT_ENTRIES;
-    if (storage_read_sectors(fat, 1, sdg_chunk) ||
-        storage_read_sectors(fat + sdg.l.fat_sectors, 1, back))
+    if (card_read(fat, 1, sdg_chunk) ||
+        card_read(fat + sdg.l.fat_sectors, 1, back))
         return reading;
     if ((le32(sdg_chunk + c % FAT_ENTRIES * 4) & ENTRY_MASK) ||
         (le32(back + c % FAT_ENTRIES * 4) & ENTRY_MASK))
@@ -129,7 +130,7 @@ static const char * try_card(uint32_t differs)
 
     if (sdguard_write(cluster_sector(c), count, sdg_chunk))
         return not_taken;
-    if (storage_read_sectors(cluster_sector(c), count, back))
+    if (card_read(cluster_sector(c), count, back))
         return reading;
     return memcmp(sdg_chunk, back, count * SECTOR) ? not_taken : NULL;
 }
@@ -155,6 +156,6 @@ const char * sdg_find_way(uint32_t differs)
         sd_ypr0n_set_write_way(0);  /* reading can be fast again */
     return why;
 }
-#undef storage_read_sectors
+#undef card_read
 
 #endif /* HAVE_GUARDED_WRITES */

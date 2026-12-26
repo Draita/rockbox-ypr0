@@ -282,7 +282,7 @@ static int write_locked(uint32_t start, int count, const void *buf)
             break;
         if (rc)
             continue;
-        if (system && (storage_read_sectors(start, 1, sdg_check_buf) ||
+        if (system && (card_read(start, 1, sdg_check_buf) ||
                        memcmp(sdg_check_buf, buf, SECTOR)))
             continue;
 
@@ -346,7 +346,7 @@ int sdguard_write(uint32_t start, int count, const void *buf)
 
 static bool add_sector(uint32_t sector, uint32_t *crc)
 {
-    if (storage_read_sectors(sector, 1, sdg_card_buf))
+    if (card_read(sector, 1, sdg_card_buf))
         return false;
     *crc = crc_32r(sdg_card_buf, SECTOR, *crc);
     return true;
