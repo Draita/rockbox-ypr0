@@ -27,8 +27,10 @@
 #include "ata_idle_notify.h"
 #include "guarded_writes.h"
 #ifndef BOOTLOADER
+#include "audio.h"
 #include "backlight.h"
 #include "button.h"
+#include "fmradio.h"
 #include "font.h"
 #include "gpio-imx37.h"
 #include "kernel.h"
@@ -178,13 +180,15 @@ static void battery_tick(void)
     system_reboot();
 }
 
-/* If the buttons don't work, nobody can switch off. So without one press in the
- * first minute this does. A press is: up, down, up again, each for 50 ms. That
- * leaves out a button that is stuck and most of what a floating pin does. */
+/* If the buttons don't work, nobody can switch off. So after a minute without
+ * sound, and without one press since the start, this does. A press is: up,
+ * down, up again, each for 50 ms. That leaves out a button that is stuck and
+ * most of what a floating pin does. */
 static void no_press_tick(void)
 {
     static struct { unsigned char down, ticks, step; } keys[9];
     static bool pressed;
+    static long quiet;          /* ticks without sound */
 
     if (pressed)
         return;
@@ -203,26 +207,37 @@ static void no_press_tick(void)
             ramlog_printf("button %x pressed, stays on", 1 << i);
             pressed = true;
 #ifdef HAVE_GUARDED_WRITES
-            if (current_tick >= HZ * 180)
+            if (quiet >= HZ * 180)
                 sdguard_hold(false);    /* held below, but it stays on */
 #endif
             return;
         }
     }
-    if (current_tick < HZ * 60)
+    /* Music can go on by itself after a start */
+    if (audio_status() == AUDIO_STATUS_PLAY ||
+        (get_radio_status() & FMRADIO_PLAYING))
+    {
+#ifdef HAVE_GUARDED_WRITES
+        if (quiet >= HZ * 180)
+            sdguard_hold(false);
+#endif
+        quiet = 0;
+        return;
+    }
+    if (++quiet < HZ * 60)
         return;
 
-    if (current_tick >= HZ * 180)
+    if (quiet >= HZ * 180)
     {
 #ifdef HAVE_GUARDED_WRITES
         /* a write which is under way gets some time, as in battery_tick() */
-        if (sdguard_hold(true) && current_tick < HZ * 185)
+        if (sdguard_hold(true) && quiet < HZ * 185)
             return;
 #endif
         power_off();        /* from an interrupt: restarts to LightROM */
     }
     /* Again, because a busy database cancels it */
-    if (current_tick % (HZ * 10) == 0)
+    if (quiet % (HZ * 10) == 0)
     {
         ramlog_puts("no button pressed, switching off");
         sys_poweroff();

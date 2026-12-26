@@ -33,6 +33,9 @@
 #include "usb.h"
 #include "powermgmt.h"
 #include "guarded_writes.h"
+#ifdef SAMSUNG_YPR0N
+#include "marker-ypr0n.h"
+#endif
 #include "backlight.h"
 #include "lcd.h"
 #include "rtc.h"
@@ -1114,6 +1117,10 @@ void reset_poweroff_timer(void)
 #ifndef BOOTLOADER
 static void sys_shutdown_common(void)
 {
+#ifdef SAMSUNG_YPR0N
+    /* Now already: the chip cuts the power when Power is held on */
+    marker_clear();
+#endif
     /* If the main thread fails to shut down the system, we will force a
        power off after an 20 second timeout - 28 seconds if recording */
     if (shutdown_timeout == 0) {
