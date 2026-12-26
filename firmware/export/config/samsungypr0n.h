@@ -29,8 +29,14 @@
 
 #define CONFIG_CPU IMX37
 #define CONFIG_I2C I2C_IMX37
-/* As the previous system leaves it, this is never changed */
+/* As the previous system leaves it. Only changed in a build with
+ * -DYPR0N_CPUFREQ, see cpufreq-imx37.c: 200 MHz at a lower voltage when there
+ * is little to do. */
 #define CPU_FREQ   532000000
+#ifdef YPR0N_CPUFREQ
+#define HAVE_ADJUSTABLE_CPU_FREQ
+#define HAVE_GUI_BOOST  /* the first button already, 200 MHz is slow for lists */
+#endif
 
 /* Everything is on the microSD card. The internal flash has no driver, on
  * purpose. */

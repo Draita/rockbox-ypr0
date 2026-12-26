@@ -25,6 +25,9 @@ brings back the normal system.
 3. PLLs, CPU speed and voltage (GPIO1_9), and the memory controller (ESDCTL)
    are left as found. Clock gates may be switched on, and off only for clocks
    a driver switched on itself.
+   The other exception is a build with `-DYPR0N_CPUFREQ`, see "CPU speed and
+   voltage": there `cpufreq-imx37.c`, and nothing else, switches between the
+   two points of Samsung's kernel.
    The one exception among the CCM's shared registers: CCDR bit 17 only (IPU
    handshake mask), when the display clock goes on or off and in sleep levels
    2 and 3, in the same order as Samsung's kernel: clock on (0xC0023E64), then
@@ -92,7 +95,7 @@ is APX=1, AP=01 (ARM1176 manual, table 6-1: privileged read only) and XN.
 | variables, stacks, screen memory, hardware | yes | no |
 | audio, codec and plugin buffer | yes | yes: plugins, codecs, overlays, gpSP's translated code |
 | the same RAM through the uncached map | yes, but code and constants are not in it | no |
-| PLLs, memory controller | no | no |
+| PLLs (but PLL1 with `-DYPR0N_CPUFREQ`), memory controller | no | no |
 | flash controller, fuses, all that isn't used | not mapped | |
 
 A refused access ends on the crash screen with address and reason ("protected"
@@ -181,6 +184,37 @@ stage from 1 on: see "USB".
 Every stage writes its results to the RAM log. The next Linux start copies it
 to `/mnt/media0/native-log.txt`.
 
+## CPU speed and voltage
+Off by default: only a build with `make EXTRA_DEFINES=-DYPR0N_CPUFREQ` has it.
+It needs its own plugins and refuses those of another build. Rockbox then runs
+at 200 MHz and 0.85 V, and at 532 MHz and 1.05 V while it is boosted: while it
+starts, for a second after a button, when it reads from the card, and when the
+decoded sound runs low. `cpufreq-imx37.c`:
+- Up: voltage, 200 us, PLL1. Down: PLL1, voltage. Never fast unless GPIO1
+  has the pin set, never the low voltage unless the CPU is at 200 MHz.
+- The CPU has 24 MHz while the PLL locks, about 0.1 ms. Interrupts are off then,
+  or they would come too late for the sound's FIFO, which it fills itself.
+- Only the CPU runs from PLL1. If any clock is not as expected it does nothing.
+- A PLL that doesn't lock within 10 ms: back to 532 MHz, and no more switching.
+  If that doesn't lock either the CPU stays on the 24 MHz crystal.
+- Crash, restart, power off, and 7 seconds before the watchdog restarts the
+  player: high point first. A hang with interrupts off can't do that.
+- Sleep starts from the high point.
+
+On the player the test program passed: 200 MHz at 0.85 V for 25 seconds and 200
+times down and up. Rockbox itself has only run this way in the emulator.
+
+Read in the kernel, and seen when it ran in the emulator:
+- Two points (table at 0xC022E578): 532 MHz at 1.05 V and 200 MHz at 0.85 V.
+  `mx37_set_gp_voltage` (0xC00281B0) only drives GPIO1_9: low up to 0.85 V.
+- `set_cpu_freq` (0xC0036084). Up: GPIO1_9 high, wait 100 us, then the speed.
+  Down: the speed, then GPIO1_9 low, no wait.
+- The speed (`_clk_cpu_set_rate`, 0xC0025CAC to 0xC0025D1C): CCSR bit 2 on,
+  PLL1 DP_CTL, DP_OP, DP_MFD and DP_MFN written, restart, wait for the lock
+  without a limit, CCSR bit 2 off. No divider, bus or L2 register.
+- 200 MHz by a divider of the 532 MHz isn't something this kernel does, so it
+  is not known to be safe at 0.85 V.
+
 ## Sleep in Rockbox
 Off by default: Settings, General Settings, System, "Sleep Instead of Power
 Off". Then holding Power sleeps, a tap on Power wakes, and System gets a Power
@@ -188,8 +222,18 @@ Off item. The shared part is `sleep_player()` in `apps/misc.c`, the same as in
 the hosted version. Idle power off, the sleep timer and a low battery still
 switch the player off.
 - Levels, `sleep mode` in config.cfg: `doze` (level 1, the default), `wait`
-  (2) and `stop` (3). They are `imx37_sleep()`'s levels. Use 2 and 3 only
-  after stage 5 has proved them on the player.
+  (2) and `stop` (3, deep sleep). They are `imx37_sleep()`'s levels. Level 3
+  failed its test on the player on 2026-12-26, so only a build with
+  `-DYPR0N_DEEPSLEEP` has it. In any other `sleep mode: stop` means `doze`.
+- If level 2 or 3 is refused or fails, it sleeps at level 1 and logs why.
+- After 2 days asleep, counted by the SRTC, the player switches off. A round in
+  which the SRTC makes an impossible jump counts as the time its alarm was set
+  for. If the alarm never comes in level 3, the watchdog restarts the player
+  within 128 s.
+- Playback stops before the sleep and doesn't start by itself afterwards:
+  "Resume Playback" goes on at the same place.
+- The log says "really slept" only if the clocks prove it: in level 3 the GPT
+  must stand still while the SRTC runs, for at least 5 seconds.
 - Order: radio and playback stop, settings saved, button released (at most
   15 s, else refused), card, sound and screen off, sleep. Back in reverse.
 - The hardware watchdog keeps running. The CPU wakes about every minute to feed

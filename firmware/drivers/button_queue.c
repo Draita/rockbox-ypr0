@@ -70,6 +70,9 @@ static void button_queue_wait(struct queue_event *evp, int timeout)
         {
             if (button_boosted && ticks > BUTTON_UNBOOST_TMO)
                 ticks = BUTTON_UNBOOST_TMO;
+#ifdef SAMSUNG_YPR0N
+            ticks = MIN(ticks, HZ*30);
+#endif
 
             timeout -= ticks;
         }
@@ -77,6 +80,11 @@ static void button_queue_wait(struct queue_event *evp, int timeout)
         {
             ticks = BUTTON_UNBOOST_TMO;
         }
+#if defined(SAMSUNG_YPR0N) && !defined(BOOTLOADER)
+        else
+            ticks = HZ*30;
+        wdt_main_waits(); /* as in the other button_queue_wait() */
+#endif
 
         queue_wait_w_tmo(&button_queue, evp, ticks);
         if (evp->id != SYS_TIMEOUT)

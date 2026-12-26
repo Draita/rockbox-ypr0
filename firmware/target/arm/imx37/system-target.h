@@ -26,8 +26,13 @@
 #include "cpucache-arm.h"
 #include "mmu-imx37.h"
 
+#ifdef YPR0N_CPUFREQ
+#define CPUFREQ_DEFAULT     200000000
+#define CPUFREQ_NORMAL      200000000
+#else
 #define CPUFREQ_DEFAULT     CPU_FREQ
 #define CPUFREQ_NORMAL      CPU_FREQ
+#endif
 #define CPUFREQ_MAX         CPU_FREQ
 
 /* From gpt_start() on, which system_init() calls first */
