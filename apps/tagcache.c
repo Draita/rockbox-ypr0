@@ -640,9 +640,13 @@ static int open_tag_fd(struct tagcache_header *hdr, int tag, bool write)
         return fd;
     }
 
-    /* Check the header. */
+    /* Check the header. Memory is taken for as much as it says, so that has
+     * to be in the file. */
+    off_t size = ffilesize(fd);
     if (read_tagcache_header(fd, hdr) != sizeof(struct tagcache_header) ||
-        hdr->magic != TAGCACHE_MAGIC)
+        hdr->magic != TAGCACHE_MAGIC ||
+        hdr->datasize < 0 || hdr->datasize > size ||
+        hdr->entry_count < 0 || hdr->entry_count > size)
     {
         logf("header error");
         close(fd);
