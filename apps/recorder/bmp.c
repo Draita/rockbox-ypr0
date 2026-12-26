@@ -178,6 +178,16 @@ enum color_order {
  * row would cost a system call or two. Read the pixel data in large pieces. */
 #define BMP_BUFFERED_READ
 #define BMP_READ_BUFSIZE (32*1024)
+#elif defined(SAMSUNG_YPR0N) && !defined(PLUGIN)
+/* Here each costs a command to the card, for a few sectors. There is one
+ * buffer: who comes while it is in use reads row by row. */
+#define BMP_BUFFERED_READ
+#define BMP_READ_BUFSIZE (32*1024)
+static unsigned char bmp_read_buf[BMP_READ_BUFSIZE] CACHEALIGN_ATTR;
+static bool bmp_read_buf_used;
+#endif
+
+#ifdef BMP_BUFFERED_READ
 struct bmp_reader {
     unsigned char *data; /* NULL: not buffered */
     int pos, len;
@@ -226,7 +236,9 @@ static int read_pixels(struct bmp_args *ba, unsigned char *dest, int count)
         if (r->pos == r->len)
         {
             r->pos = 0;
-            r->len = read(ba->fd, r->data, BMP_READ_BUFSIZE);
+            /* up to where a sector ends */
+            r->len = read(ba->fd, r->data, BMP_READ_BUFSIZE -
+                          (lseek(ba->fd, 0, SEEK_CUR) & 511));
             if (r->len <= 0)
             {
                 r->len = 0;
@@ -574,10 +586,21 @@ int read_bmp_fd(int fd,
                 const struct custom_format *cformat)
 {
     struct bmp_reader reader = { NULL, 0, 0 };
+#ifdef SAMSUNG_YPR0N
+    if (!(format & FORMAT_RETURN_SIZE) && !bmp_read_buf_used)
+    {
+        bmp_read_buf_used = true;
+        reader.data = bmp_read_buf;
+    }
+    int ret = do_read_bmp_fd(fd, bm, maxsize, format, cformat, &reader);
+    if (reader.data)
+        bmp_read_buf_used = false;
+#else
     if (!(format & FORMAT_RETURN_SIZE))
         reader.data = malloc(BMP_READ_BUFSIZE);
     int ret = do_read_bmp_fd(fd, bm, maxsize, format, cformat, &reader);
     free(reader.data);
+#endif
     return ret;
 }
 
