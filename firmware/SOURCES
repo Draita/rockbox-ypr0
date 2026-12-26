@@ -1348,6 +1348,9 @@ target/arm/imx37/ypr0n/ramlog.c
 target/arm/imx37/ypr0n/sd-ypr0n.c
 #ifdef HAVE_GUARDED_WRITES
 target/arm/imx37/ypr0n/sd-guard.c
+target/arm/imx37/ypr0n/sd-guard-rules.c
+target/arm/imx37/ypr0n/sd-guard-check.c
+target/arm/imx37/ypr0n/sd-guard-way.c
 #endif
 #ifdef YPR0N_USB_HW
 target/arm/imx37/usb-phy-imx37.c
