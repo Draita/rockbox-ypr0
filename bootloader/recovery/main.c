@@ -74,7 +74,10 @@ int main(void)
             break;
         if (choice == ITEM_OFF)
             switch_off();
-        start_rockbox();
+        if (choice == ITEM_WHY)
+            what_went_wrong();
+        else
+            start_rockbox();
     }
     start_lightrom();
 }

@@ -73,3 +73,21 @@ void start_rockbox(void)
     wait_button(0);     /* forget what was pressed meanwhile */
     wait_button(PAGE_TIME * HZ);
 }
+
+/* The reason the menu showed, and the start marker's step and count */
+void what_went_wrong(void)
+{
+    volatile uint32_t *m = MARKER;
+    bool valid = m[0] == MARKER_MAGIC && m[3] == ~(m[0] ^ m[1] ^ m[2]);
+    char info[40], text[200];
+
+    if (valid)
+        snprintf(info, sizeof (info), "Step %lu, count %lu",
+                 (unsigned long)m[2], (unsigned long)m[1]);
+    else
+        snprintf(info, sizeof (info), "The start marker is not valid");
+    snprintf(text, sizeof (text), "%s\n\n%s", why_menu ? why_menu : "", info);
+    show_page("What went wrong", text);
+    wait_button(0);
+    wait_button(PAGE_TIME * HZ);
+}

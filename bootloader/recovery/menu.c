@@ -74,13 +74,13 @@ void NORETURN_ATTR switch_off(void)
 /** Menu **/
 
 const char * const items[] =
-    { "Rockbox, no Linux", "LightROM", "Switch off" };
+    { "Rockbox, no Linux", "What went wrong", "LightROM", "Switch off" };
 
 const char *why_menu;
 
-#define ITEM_Y(i)       (52 + (i) * 44)
-#define ITEM_HEIGHT     36
-#define COUNT_Y         200
+#define ITEM_Y(i)       (52 + (i) * 40)
+#define ITEM_HEIGHT     34
+#define COUNT_Y         212
 
 static void draw_item(int i, int selected)
 {

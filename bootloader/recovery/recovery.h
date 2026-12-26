@@ -67,7 +67,7 @@ extern bool from_linux;
 #define LINE        20              /* pixels, for text of twice the size */
 #define COLUMNS     19
 
-enum { ITEM_ROCKBOX, ITEM_LIGHTROM, ITEM_OFF };
+enum { ITEM_ROCKBOX, ITEM_WHY, ITEM_LIGHTROM, ITEM_OFF };
 extern const char * const items[];
 
 /* Why the menu is up: the reason text, first line shown. Set in main.c and
@@ -87,6 +87,7 @@ void show_page(const char *title, const char *text);
 void draw_pins(void);
 void NORETURN_ATTR start_lightrom(void);
 void start_rockbox(void);
+void what_went_wrong(void);
 void NORETURN_ATTR switch_off(void);
 int menu(void);
 
