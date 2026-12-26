@@ -40,12 +40,12 @@
  * running Linux, for now, and later by MBoot before Linux. Only the hand-over
  * data tell them apart. See utils/ypr0tools/startmenu. */
 
-#define MENU_TIME       10          /* seconds without a key: LightROM */
-#define MENU_MAX        60          /* with keys, e.g. one that bounces */
+#define MENU_TIME       55          /* seconds without a key: switch off */
+#define MENU_MAX        300         /* in all, e.g. for a pin that floats */
 #define POWER_TIME      20          /* to hold Power for the restart */
 #define PAGE_TIME       20
 #define HANG_TIME       45          /* less than the loader's watchdog, 60 */
-#define DEBOUNCE        3           /* ticks */
+#define DEBOUNCE        (HZ/20)     /* ticks, as no_press_tick() in Rockbox */
 #define MIN_BATTERY     3623        /* mV, as nativeboot */
 
 /* Our loader leaves hand-over data. MBoot has its page table there. */
@@ -76,26 +76,29 @@ static void set_marker(uint32_t step)
 
 /** Buttons **/
 
-static volatile int pressed;        /* went down since the last look */
+static volatile int pressed;        /* since the last look */
 static volatile int unfed;          /* ticks */
 
-/* Each button by itself, so that a stuck one doesn't block the others. One
- * that is held from the start counts only after it was let go. */
+/* Each button by itself, so that a stuck one doesn't block the others. A press
+ * is: up, down, up again, each for 50 ms, so it counts when it is let go. That
+ * leaves out most of what a floating pin does. */
 static void button_tick(void)
 {
-    static int state = BUTTON_MAIN;
-    static unsigned char changed[9];
+    static struct { unsigned char down, ticks, step; } keys[9];
     int now = button_read_device();
 
-    for (unsigned int i = 0; i < ARRAYLEN(changed); i++)
+    for (unsigned int i = 0; i < ARRAYLEN(keys); i++)
     {
-        if (!((now ^ state) >> i & 1))
-            changed[i] = 0;
-        else if (++changed[i] >= DEBOUNCE)
+        if (keys[i].down != (now >> i & 1))
         {
-            changed[i] = 0;
-            state ^= 1 << i;
-            pressed |= state & 1 << i;
+            keys[i].down ^= 1;
+            keys[i].ticks = 0;
+        }
+        else if (++keys[i].ticks == DEBOUNCE &&
+                 keys[i].down == (keys[i].step & 1) && ++keys[i].step == 3)
+        {
+            keys[i].step = 1;       /* it is up */
+            pressed |= 1 << i;
         }
     }
 
@@ -114,7 +117,7 @@ static void feed(void)
         wdt_feed();
 }
 
-/* The buttons that went down, 0 after `ticks` */
+/* The buttons that were pressed, 0 after `ticks` */
 static int wait_button(int ticks)
 {
     long end = current_tick + ticks;
@@ -250,8 +253,9 @@ static void start_rockbox(void)
 
 /** Menu **/
 
+enum { ITEM_ROCKBOX, ITEM_LIGHTROM, ITEM_OFF };
 static const char * const items[] =
-    { "LightROM", "Rockbox, no Linux", "Switch off" };
+    { "Rockbox, no Linux", "LightROM", "Switch off" };
 
 #define ITEM_Y(i)       (52 + (i) * 44)
 #define ITEM_HEIGHT     36
@@ -262,43 +266,78 @@ static void draw_item(int i, int selected)
     draw_line(ITEM_Y(i), ITEM_HEIGHT, items[i], i == selected);
 }
 
-/* LightROM when nobody chooses */
+/* For finding dead buttons: what the pins read now (0 = pressed, Power 1) and
+ * how they are set up. Two small lines at the bottom. */
+#define PINS_Y          284
+static void draw_pins(void)
+{
+    static const uint16_t pads[] = { 0x3a8, 0x3b0, 0x3b4, 0x3b8 };
+    char text[41];
+    int len = 0;
+
+    memset((char *)FRAME + PINS_Y * FRAME_STRIDE, 0, 32 * FRAME_STRIDE);
+    snprintf(text, sizeof (text), "U%d D%d M%d L%d R%d B%d u%d m%d P%d",
+             gpio_read(3, 9), gpio_read(3, 8), gpio_read(3, 5),
+             gpio_read(2, 28), gpio_read(3, 7), gpio_read(2, 29),
+             gpio_read(2, 30), gpio_read(2, 31), gpio_read(2, 16));
+    con_big(6, PINS_Y, 1, text);
+    for (unsigned int i = 0; i < ARRAYLEN(pads); i++)
+        len += snprintf(text + len, sizeof (text) - len, "%lx/%lx ",
+                (unsigned long)REG32(IOMUXC_BASE_ADDR + pads[i] - 0x260),
+                (unsigned long)REG32(IOMUXC_BASE_ADDR + pads[i]));
+    con_big(6, PINS_Y + 10, 1, text);
+    snprintf(text, sizeof (text), "dir %lx  %s",
+             (unsigned long)REG32(GPIO3_BASE_ADDR + 0x04),
+             from_linux ? "from LightROM" : "before Linux");
+    con_big(6, PINS_Y + 20, 1, text);
+    send(PINS_Y, 32);
+}
+
+/* Switches off when nobody chooses, as the buttons may not work: that
+ * always ends. A restart would need Power held. */
 static int menu(void)
 {
     int selected = 0, shown = -1;
-    long start = current_tick, last = start;
+    long last = current_tick;
 
     draw_page("START MENU", "");
     for (unsigned int i = 0; i < ARRAYLEN(items); i++)
         draw_item(i, selected);
     con_big(6, 240, 2, "Up/Down, then the");
-    con_big(6, 260, 2, "middle button");
-    con_big(6, 302, 1, from_linux ? "Started from LightROM (test)" :
-                                    "Started before Linux");
+    con_big(6, 260, 2, "middle or Power");
     send(0, LCD_HEIGHT);
+    draw_pins();
+    int pins = button_read_device();
 
     while (1)
     {
         int left = MENU_TIME - (current_tick - last) / HZ;
-        if (left <= 0 || TIME_AFTER(current_tick, start + MENU_MAX * HZ))
+        if (left <= 0 || current_tick >= MENU_MAX * HZ)
         {
             ramlog_puts("menu: nobody chose");
-            return 0;
+            return ITEM_OFF;
         }
         if (left != shown)
         {
             char text[COLUMNS + 1];
-            snprintf(text, sizeof (text), "LightROM in %d s", left);
+            snprintf(text, sizeof (text), "Switch off in %d s", left);
             draw_line(COUNT_Y, LINE, text, false);
             send(COUNT_Y, LINE);
             shown = left;
+        }
+
+        int now = button_read_device();
+        if (now != pins)
+        {
+            pins = now;
+            draw_pins();
         }
 
         int keys = wait_button(HZ/10);
         if (!keys)
             continue;
         last = current_tick;
-        if (keys & BUTTON_SELECT)
+        if (keys & (BUTTON_SELECT | BUTTON_POWER))
             return selected;
         if (keys & (BUTTON_UP | BUTTON_DOWN))
         {
@@ -310,6 +349,29 @@ static int menu(void)
             send(ITEM_Y(selected), ITEM_HEIGHT);
         }
     }
+}
+
+/* Held since before the menu started: most of 10 looks in 100 ms */
+static bool middle_held(void)
+{
+    int held = 0;
+
+    for (int i = 0; i < 10; i++)
+    {
+        sleep(HZ/100);
+        held += !!(button_read_device() & BUTTON_SELECT);
+    }
+    return held > 5;
+}
+
+/* The guard's marker says MENU at a normal start. Anything else: the last
+ * start failed. */
+static bool normal_start(void)
+{
+    volatile uint32_t *m = MARKER;
+
+    return m[0] == MARKER_MAGIC && m[3] == ~(m[0] ^ m[1] ^ m[2]) &&
+           m[2] == STEP_MENU;
 }
 
 int main(void)
@@ -340,15 +402,20 @@ int main(void)
     screen = panel_display_on() && screen;
     ramlog_printf("menu: screen %s", screen ? "on" : "FAILED");
 
+    /* After MBoot straight to Rockbox. The menu is for the middle button, a
+     * start that failed, and when Rockbox can't be started. */
+    if (!from_linux && normal_start() && !middle_held())
+        start_rockbox();
+
     /* A few times at most: then something keeps pressing buttons */
     for (int i = 0; i < 10; i++)
     {
         int choice = menu();
 
         ramlog_printf("menu: %s", items[choice]);
-        if (choice == 0)
+        if (choice == ITEM_LIGHTROM)
             break;
-        if (choice == 2)
+        if (choice == ITEM_OFF)
             switch_off();
         start_rockbox();
     }
