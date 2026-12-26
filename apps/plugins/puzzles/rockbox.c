@@ -341,6 +341,9 @@ static char *titlebar = NULL;
 /* some games can run in a separate thread for a larger stack (only
  * Solo for now) */
 static int thread = -1;
+static bool save_on_exit; /* there is a game that isn't saved */
+static int exit_event;
+static void leave_on_event(int button);
 
 /* how to process the input (custom, per-game) */
 static struct {
@@ -1438,6 +1441,7 @@ void fatal(const char *fmt, ...)
     LOGF("%s", buf);
     rb->splash(HZ * 2, buf);
 
+    save_on_exit = false;
     if(rb->thread_self() == thread)
         rb->thread_exit();
     else
@@ -1536,6 +1540,7 @@ static int choose_key(void)
         rb->yield();
 
         int button = rb->button_get_w_tmo(timer_on ? TIMER_INTERVAL : -1);
+        leave_on_event(button);
         switch(button)
         {
         case BTN_LEFT:
@@ -1577,7 +1582,7 @@ static int process_input(int tmo, bool do_pausemenu)
     int button = rb->button_get_w_tmo(tmo);
 
     /* weird stuff */
-    exit_on_usb(button);
+    leave_on_event(button);
 
     /* See if the button is a long-press. */
     if(accept_input && (button == (BTN_FIRE | BUTTON_REPEAT)))
@@ -2014,7 +2019,7 @@ static void zoom(void)
         {
             int button = rb->button_get_w_tmo(timer_on ? TIMER_INTERVAL : -1);
 
-            exit_on_usb(button);
+            leave_on_event(button);
 
             switch(button)
             {
@@ -2078,7 +2083,7 @@ static void zoom(void)
             /* basically a copy-pasta'd main loop */
             int button = process_input(timer_on ? TIMER_INTERVAL : -1, false);
 
-            exit_on_usb(button);
+            leave_on_event(button);
 
             if(button < 0)
             {
@@ -2192,6 +2197,7 @@ static void int_chooser(config_item *cfgs, int idx, int val)
 
         int d = 0;
         int button = rb->button_get(true);
+        leave_on_event(button);
         switch(button)
         {
         case BTN_RIGHT:
@@ -2906,6 +2912,7 @@ static int pause_menu(void)
         case 14:
             return -2;
         case 15:
+        case MENU_ATTACHED_USB:
             return -3;
         default:
             break;
@@ -3124,9 +3131,18 @@ static void shutdown_tlsf(void)
     memset(giant_buffer, 0, 4);
 }
 
+static void save_game(void);
+
 static void exit_handler(void)
 {
-    sw_poweroff_restore();
+#ifdef HAVE_SW_POWEROFF
+    if((BTN_PAUSE | BTN_FIRE) & POWEROFF_BUTTON)
+        sw_poweroff_restore();
+#endif
+
+    /* made to quit for USB, a power off or sleep */
+    if(save_on_exit)
+        save_game();
 
     unload_fonts();
     shutdown_tlsf();
@@ -3134,6 +3150,22 @@ static void exit_handler(void)
 #ifdef HAVE_ADJUSTABLE_CPU_FREQ
     rb->cpu_boost(false);
 #endif
+}
+
+/* As exit_on_usb(), which must not be called from another thread than that of
+ * plugin_start() */
+static void leave_on_event(int button)
+{
+    if(rb->thread_self() != thread)
+        exit_on_usb(button);
+    else if(button == SYS_USB_CONNECTED || button == SYS_POWEROFF ||
+            button == SYS_REBOOT)
+    {
+        exit_event = button;
+        rb->thread_exit();
+    }
+    else
+        rb->default_event_handler(button);
 }
 
 #ifdef FONT_CACHING
@@ -3332,12 +3364,18 @@ static bool load_game(void)
 static void save_game(void)
 {
     rb->splash(0, "Saving...");
+    save_on_exit = false;
 
     char fname[MAX_PATH];
     save_fname(fname);
 
     /* save game */
     int fd = rb->open(fname, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if(fd < 0)
+    {
+        rb->splash(HZ, "Could not save the game");
+        return;
+    }
     midend_serialize(me, write_wrapper, (void*) fd);
     rb->close(fd);
 
@@ -3395,12 +3433,16 @@ static void puzzles_main(void)
 {
     rb_atexit(exit_handler);
 
-    sw_poweroff_disable();
+#ifdef HAVE_SW_POWEROFF
+    /* only if the games need that key */
+    if((BTN_PAUSE | BTN_FIRE) & POWEROFF_BUTTON)
+        sw_poweroff_disable();
+#endif
 
     init_default_settings();
     init_fonttab();
 
-    load_success = load_game();
+    save_on_exit = load_success = load_game();
 
     if(!load_success)
     {
@@ -3485,10 +3527,12 @@ static void puzzles_main(void)
 	    preferences_menu();
 	    break;
         case 9:
+        case MENU_ATTACHED_USB:
             if(load_success)
                 save_game();
             /* fall through */
         case 8:
+            save_on_exit = false;
             /* we don't care about freeing anything because tlsf will
              * be wiped out the next time around */
             return;
@@ -3506,6 +3550,7 @@ static void puzzles_main(void)
 
         last_keystate = 0;
         accept_input = true;
+        save_on_exit = true;
 
         while(1)
         {
@@ -3516,6 +3561,8 @@ static void puzzles_main(void)
             {
                 rb_unclip(NULL);
                 deactivate_timer(NULL);
+                if(button != -3)
+                    save_on_exit = false;
 
                 if(titlebar)
                 {
@@ -3601,6 +3648,7 @@ enum plugin_status plugin_start(const void *param)
         thread = rb->create_thread(puzzles_main, stack, stack_sz, 0, "puzzles"
                                    IF_PRIO(, PRIORITY_USER_INTERFACE) IF_COP(, CPU));
         rb->thread_wait(thread);
+        exit_on_usb(exit_event);
     }
     else
         puzzles_main();
