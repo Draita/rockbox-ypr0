@@ -29,6 +29,7 @@
 #include "ccm-imx37.h"
 #include "console-ypr0n.h"
 #include "ramlog.h"
+#include "cold-ypr0n.h"
 
 /** Watchdog **/
 #define WDOG_WCR        REG16(WDOG1_BASE_ADDR + 0)
@@ -121,6 +122,7 @@ void system_wfi_is_wait(void)
 void system_init(void)
 {
     wdt_require();
+    cold_clocks();
     gpt_start();
     ramlog_init();
     con_init(NULL, 0, 0);
@@ -133,6 +135,7 @@ void system_init(void)
     system_wfi_is_wait();
     tzic_init();
     gpio_init();
+    cold_board();
 
     ramlog_puts("L2 cache...");
     if (!l2_enable())

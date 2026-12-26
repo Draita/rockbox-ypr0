@@ -51,6 +51,13 @@ starts the watchdog, `native-jump.S` turns MMU, caches, interrupts and DMA off,
 copies image and hand-over data, compares them and jumps. The menu needs no
 other start for the two cases: from Linux and right after MBoot.
 
+What Linux sets up once and no driver does is in `cold-ypr0n.c`: the timer's
+clock source, the button and headphone pads, the clock in the chip. The codec's
+clock is in `audio-ypr0n.c`. All of it writes only what differs, so after Linux
+nothing. To test it on a player without starting before Linux, `native_start()`
+first puts those back to MBoot's values if the menu came from Linux, and logs
+what else is different from MBoot (lines after "cold: address").
+
 ## Layout
 SoC code in `firmware/target/arm/imx37/`, board code in
 `firmware/target/arm/imx37/ypr0n/`. Target name `samsungypr0n`, define

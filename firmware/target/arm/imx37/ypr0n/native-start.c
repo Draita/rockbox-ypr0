@@ -35,6 +35,7 @@
 #include "imx37.h"
 #include "gpio-imx37.h"
 #include "loader-info.h"
+#include "cold-ypr0n.h"
 #include "marker-ypr0n.h"
 #include "native-start.h"
 #include "ramlog.h"
@@ -198,6 +199,11 @@ const char *native_start(void)
                   (unsigned int)info.battery_mv);
 
     marker_set_step(STEP_ROCKBOX);
+    if (loader_info_get())              /* only our loader leaves that */
+    {
+        cold_log();
+        cold_put_back();
+    }
     wdt_arm(WATCHDOG_S);                /* from here on a hang is a reset */
     disable_interrupt(IRQ_FIQ_STATUS);
     native_jump(image, image_size, &info);

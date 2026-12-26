@@ -1330,6 +1330,7 @@ target/arm/imx37/ypr0n/ascodec-ypr0n.c
 target/arm/imx37/ypr0n/audio-ypr0n.c
 target/arm/imx37/ypr0n/backlight-ypr0n.c
 target/arm/imx37/ypr0n/button-ypr0n.c
+target/arm/imx37/ypr0n/cold-ypr0n.c
 target/arm/imx37/ypr0n/console-ypr0n.c
 target/arm/imx37/ypr0n/lcd-ypr0n.c
 target/arm/imx37/ypr0n/lcd-ipu-ypr0n.c
