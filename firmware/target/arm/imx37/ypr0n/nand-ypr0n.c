@@ -21,7 +21,14 @@
 /*
  * The internal flash as storage drive 1, for the storage layer. Only in a
  * build with -DYPR0N_FLASH_VOLUME (and YPR0N_FLASH_READ). Every call goes to
- * flash-ypr0n.c, which only reads. Nothing here writes, erases or sleeps.
+ * flash-ypr0n.c, which only reads. Nothing here writes, erases or waits
+ * without a limit.
+ *
+ * The flash is opened (up to 5 s, the controller and the maps) in a thread
+ * after the first screen is there, or by the USB cable thread before a PC
+ * is told of the drives. Then the storage thread is told that drive 1 came,
+ * as for a card. Until then there is no drive 1 and no volume, and when the
+ * flash is refused (the reason is in the RAM log) there never is.
  */
 
 #include "config.h"
@@ -30,22 +37,74 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "system.h"
+#include "kernel.h"
 #include "storage.h"
 #include "nand.h"
 #include "flash-ypr0n.h"
 
-/* Test build: the flash is opened once, here, at start. Step 4 moves this to
- * the moment that is decided. flash_ypr0n_open() gives up after 5 s. */
-static bool tried;
+/* One of these at a time: a read, the sleep, the power off */
+static struct mutex nand_lock;
+/* Opening, one at a time; it says whether this one opened it */
+static struct mutex open_lock;
+static bool locks_ready;
+static bool thread_started;
+static long opener_stack[0x1000 / sizeof(long)];
+
+/* Opens the flash (it may be open already) and tells the storage thread when
+ * this call did it. A USB handover that has the flash first leaves it to the
+ * storage layer to mount it when the PC is done. */
+bool nand_open(void)
+{
+    if (!locks_ready)
+        return false;
+    mutex_lock(&open_lock);
+    bool was = flash_ypr0n_sectors() != 0;
+    bool ok = flash_ypr0n_open();
+    mutex_unlock(&open_lock);
+    if (ok && !was)
+        queue_broadcast(SYS_HOTSWAP_INSERTED, 1);   /* drive 1 */
+    return ok;
+}
+
+static void opener(void)
+{
+    sleep(HZ);          /* the first screen and a resumed song go first */
+    nand_open();
+    thread_exit();
+}
+
+/* Once, after the menu is there. Never holds up the start. */
+void nand_open_background(void)
+{
+    if (thread_started || !locks_ready)
+        return;
+    thread_started = true;
+    create_thread(opener, opener_stack, sizeof(opener_stack), 0, "flash open"
+                  IF_PRIO(, PRIORITY_BACKGROUND) IF_COP(, CPU));
+}
+
+/* Sleep and power off: no read is under way while it is held. A read that
+ * comes then waits. */
+void nand_hold(bool on)
+{
+    if (!locks_ready)
+        return;
+    if (on)
+        mutex_lock(&nand_lock);
+    else
+        mutex_unlock(&nand_lock);
+}
 
 int nand_init(void)
 {
-    if (!tried)
+    if (!locks_ready)
     {
-        tried = true;
-        flash_ypr0n_open();     /* failure: drive 1 stays absent, see the RAM log */
+        mutex_init(&nand_lock);
+        mutex_init(&open_lock);
+        locks_ready = true;
     }
-    return 0;
+    return 0;           /* the flash opens later, see above */
 }
 
 void nand_close(void)
@@ -80,9 +139,12 @@ int nand_soft_reset(void)
 int nand_read_sectors(int drive, sector_t start, int count, void *buf)
 {
     (void)drive;
-    if (start > UINT32_MAX)
+    if (start > UINT32_MAX || !locks_ready)
         return -1;
-    return flash_ypr0n_read((uint32_t)start, count, buf);
+    mutex_lock(&nand_lock);
+    int rc = flash_ypr0n_read((uint32_t)start, count, buf);
+    mutex_unlock(&nand_lock);
+    return rc;
 }
 
 int nand_write_sectors(int drive, sector_t start, int count, const void *buf)

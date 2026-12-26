@@ -5048,6 +5048,13 @@ static bool check_dir(const char *dirname, int add_files)
         if (skip_hidden_folders(entry->d_name, curpath))
             continue;
         struct dirinfo info = dir_get_info(dir, entry);
+#ifdef HAVE_DRIVE_VOLUME_RANGES
+        /* The root lists the volume of the internal storage: it is not in
+         * the database for now (it is read only and opens after the start) */
+        if ((info.attribute & ATTR_VOLUME) &&
+            path_get_volume_id(entry->d_name) >= NUM_VOLUMES_PER_DRIVE)
+            continue;
+#endif
         size_t len = strlen(curpath);
         path_append(&curpath[len-1], PA_SEP_HARD, entry->d_name,
                     sizeof (curpath) - len);

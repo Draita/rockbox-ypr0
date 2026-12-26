@@ -289,6 +289,9 @@ int main(void)
     BOOT_MARK("menus");
     BOOT_LOG_WRITE();
     CHART(">root_menu");
+#ifdef HAVE_NAND_PRESENT
+    nand_open_background();     /* the menu comes first, then the flash */
+#endif
     root_menu();
 }
 
