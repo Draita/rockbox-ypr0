@@ -74,6 +74,10 @@
 #define SYS_VOLUME_CHANGED        MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 5)
 #define SYS_IAP_LOAD_PLAYLIST     MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 6)
 
+#ifdef SAMSUNG_YPR0N
+/* It switches off soon, see no_press_seconds() */
+#define SYS_NO_PRESS              MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 8)
+#endif
 #ifdef HAVE_LC_CHECKSUM
 #define SYS_CODEC_REFUSED         MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 7)
 #endif

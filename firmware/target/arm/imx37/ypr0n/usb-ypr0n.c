@@ -104,6 +104,11 @@ void usb_drv_int_enable(bool enable)
         tzic_disable_int(INT_USB_OTG);
 }
 
+bool usb_ypr0n_host(void)
+{
+    return running && host_seen;
+}
+
 void usb_ypr0n_disconnect(void)
 {
     if (!running)

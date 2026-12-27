@@ -154,6 +154,10 @@ void battery_read_info(int *voltage, int *level);
 
 /* Tells if the battery level is safe for disk writes */
 bool battery_level_safe(void);
+#ifdef SAMSUNG_YPR0N
+/* Until it switches off because no button was ever pressed; 0: not soon */
+int no_press_seconds(void);
+#endif
 
 void set_poweroff_timeout(int timeout);
 #if BATTERY_CAPACITY_INC > 0

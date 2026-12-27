@@ -196,11 +196,31 @@ static void battery_tick(void)
  * sound, and without one press since the start, this does. A press is: up,
  * down, up again, each for 50 ms. That leaves out a button that is stuck and
  * most of what a floating pin does. */
+#define NO_PRESS_OFF    (HZ * 60)
+#define NO_PRESS_WARN   (HZ * 45)
+static bool pressed;
+static long quiet;              /* ticks without sound */
+
+/* It is still alive and in use */
+static void stays_on(void)
+{
+    pressed = true;
+#ifdef HAVE_GUARDED_WRITES
+    if (quiet >= HZ * 180)
+        sdguard_hold(false);    /* held below */
+#endif
+}
+
+int no_press_seconds(void)
+{
+    long q = quiet;
+    return pressed || q < NO_PRESS_WARN || q >= NO_PRESS_OFF ? 0 :
+           (NO_PRESS_OFF - q + HZ - 1) / HZ;
+}
+
 static void no_press_tick(void)
 {
     static struct { unsigned char down, ticks, step; } keys[9];
-    static bool pressed;
-    static long quiet;          /* ticks without sound */
 
     if (pressed)
         return;
@@ -217,14 +237,23 @@ static void no_press_tick(void)
                  keys[i].down == (keys[i].step & 1) && ++keys[i].step == 3)
         {
             ramlog_printf("button %x pressed, stays on", 1 << i);
-            pressed = true;
-#ifdef HAVE_GUARDED_WRITES
-            if (quiet >= HZ * 180)
-                sdguard_hold(false);    /* held below, but it stays on */
-#endif
+            stays_on();
             return;
         }
     }
+#ifdef YPR0N_USB_HW
+    /* So does a cable that somebody plugs in, with a PC at the other end. One
+     * that was in from the start says nothing. */
+    static bool cable_was_out;
+    if (!gpio_read(1, 26))
+        cable_was_out = true;
+    else if (cable_was_out && usb_ypr0n_host())
+    {
+        ramlog_puts("a PC was connected, stays on");
+        stays_on();
+        return;
+    }
+#endif
     /* Music can go on by itself after a start, and so can the database. And
      * while it charges: switching off drops the current to 55 mA */
     if (audio_status() == AUDIO_STATUS_PLAY || charger_is_charging() ||
@@ -244,7 +273,9 @@ static void no_press_tick(void)
         quiet = 0;
         return;
     }
-    if (++quiet < HZ * 60)
+    if (++quiet == NO_PRESS_WARN)
+        button_queue_post(SYS_NO_PRESS, 0);
+    if (quiet < NO_PRESS_OFF)
         return;
 
     if (quiet >= HZ * 180)

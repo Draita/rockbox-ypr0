@@ -956,6 +956,17 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
             unpause_action(true);
             return SYS_CAR_ADAPTER_RESUME;
 #endif
+#ifdef SAMSUNG_YPR0N
+        case SYS_NO_PRESS:
+            /* The tick sees the button by itself, so this only shows it */
+            backlight_on();
+            for (int left, shown = 0; (left = no_press_seconds()) > 0;
+                 sleep(HZ/10))
+                if (left != shown)
+                    splashf(0, "Press a button, or the player switches off "
+                               "in %d s", shown = left);
+            return SYS_NO_PRESS;
+#endif
 #ifdef HAVE_LC_CHECKSUM
         case SYS_CODEC_REFUSED:
             splash(HZ*3, (const char *)button_get_data());
