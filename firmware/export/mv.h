@@ -78,7 +78,11 @@ typedef unsigned long sector_t;
 #define SD_VOL_DEC      "microSD"
 #endif
 #if CONFIG_STORAGE_HAS(NAND)
+#ifdef HAVE_NAND_PRESENT
+#define NAND_VOL_DEC    "Internal"
+#else
 #define NAND_VOL_DEC    "NAND"
+#endif
 #endif
 #if CONFIG_STORAGE_HAS(RAMDISK)
 #define RAMDISK_VOL_DEC "RAMDisk"
@@ -96,7 +100,11 @@ typedef unsigned long sector_t;
    The tokens must be outside of legal filename characters */
 #define VOL_START_TOK    '<'
 #define VOL_END_TOK      '>'
+#ifdef HAVE_NAND_PRESENT
+#define VOL_DEC_MAX_LEN  8
+#else
 #define VOL_DEC_MAX_LEN  7 /* biggest of all xxx_VOL_DEC defines */
+#endif
 #define VOL_MAX_LEN      (1 + VOL_DEC_MAX_LEN + 2 + 1)
 #define VOL_NUM_MAX      100
 
