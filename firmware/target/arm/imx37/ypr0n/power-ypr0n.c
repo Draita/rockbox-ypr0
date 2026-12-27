@@ -21,6 +21,7 @@
 #include "guarded_writes.h"
 #include "system.h"
 #include "kernel.h"
+#include "i2c-imx37.h"
 #include "power.h"
 #include "ascodec.h"
 #include "ascodec-target.h"
@@ -49,12 +50,18 @@ void power_init(void)
 /* As Linux's mxc_system_off (kernel 0xc00273f0) */
 void power_off(void)
 {
+    static int tries;
     unsigned long cpsr;
+
+    asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
+    /* Those that call this from an interrupt do so again and again, so let a
+     * transfer end first. See i2c_busy() */
+    if ((cpsr & 0x1f) != 0x1f && i2c_busy() && tries++ < 10)
+        return;
 
     ramlog_puts("power off");
     /* button.c's last resort, when Power is held for very long, comes from an
      * interrupt. There is no I2C there, so restart: MBoot then switches off. */
-    asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
     if ((cpsr & 0x1f) != 0x1f)
     {
         ramlog_puts("forced off");  /* see crash_look() */

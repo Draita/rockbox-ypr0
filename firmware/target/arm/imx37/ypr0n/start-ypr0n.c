@@ -31,6 +31,7 @@
 #include "guarded_writes.h"
 #include "console-ypr0n.h"
 #include "crash-ypr0n.h"
+#include "i2c-imx37.h"
 #include "lcd-target.h"
 #include "marker-ypr0n.h"
 #include "ramlog.h"
@@ -97,7 +98,8 @@ void start_begin(void)
     running = true;
     wdt_arm(WATCHDOG_S);
     /* The guard counts the starts in a row that failed, this one included.
-     * start_end() and battery_tick() take it back. */
+     * battery_tick() takes it back after half a minute, and so do a clean
+     * switch-off and a sleep. */
     if (marker_get(&marker) && marker.step == STEP_ROCKBOX && marker.count >= 2)
     {
         marker_set_step(STEP_LINUX);
@@ -121,6 +123,10 @@ void start_end(void)
     if (!running)
         return;
     running = false;
+#ifdef HAVE_GUARDED_WRITES
+    if (current_tick - since >= LIMIT_TICKS)
+        sdguard_hold(false);    /* start_tick() held it */
+#endif
     wdt_arm(127);
     ramlog_printf("start: %ld ms", current_tick * (1000 / HZ));
     lcd_update();       /* over what was drawn here, past the framebuffer */
@@ -235,5 +241,7 @@ void start_tick(void)
     if (sdguard_hold(true) && ticks < LIMIT_TICKS + HZ*5)
         return;
 #endif
+    if (i2c_busy() && ticks < LIMIT_TICKS + HZ*6)
+        return;
     system_reboot();
 }

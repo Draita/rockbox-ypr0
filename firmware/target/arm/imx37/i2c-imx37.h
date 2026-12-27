@@ -35,6 +35,10 @@
 #define I2C_E_ARB       (-5)    /* arbitration lost */
 
 void i2c_init(void);
+/* For a restart from an interrupt: a transfer is under way. If it is cut off the
+ * chip can hold the data line low, and MBoot, which can't reach the power chip
+ * then, restarts for ever with the light on. */
+bool i2c_busy(void);
 /* Return 0, or < 0 on error. Every wait has a time limit. Not for interrupt
  * handlers: another transfer may be going on. */
 int i2c_read_pmu(int reg, uint8_t *buf, int n);

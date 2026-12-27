@@ -22,6 +22,7 @@
 #include "adc.h"
 #include "ascodec.h"
 #include "ascodec-target.h"
+#include "i2c-imx37.h"
 #include "power.h"
 #include "powermgmt.h"
 #include "ata_idle_notify.h"
@@ -164,6 +165,8 @@ static void battery_tick(void)
     if (sdguard_hold(true) && age < BATTERY_LOST + HZ * 5)
         return;
 #endif
+    if (i2c_busy() && age < BATTERY_LOST + HZ * 6)
+        return;
 
     disable_interrupt(IRQ_FIQ_STATUS);
     /* The wait below is 10 s and wdt_tick() does not run in it: the high
