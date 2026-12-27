@@ -319,6 +319,11 @@ static void button_tick(void)
                             /* Tell the main thread that it's time to
                                power off */
 #ifdef HAVE_SUSPEND
+#ifdef POWEROFF_AND_BUTTON
+                            if (btn & POWEROFF_AND_BUTTON)
+                                sys_power_off_button();
+                            else
+#endif
                             sys_power_button(repeat_count ==
                                              POWEROFF_COUNT + 1);
 #else

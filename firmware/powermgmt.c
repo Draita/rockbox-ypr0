@@ -1197,6 +1197,17 @@ void sys_power_button(bool first)
     }
 }
 
+/* As sys_power_button() with the sleep setting off: the clean switch-off, the
+ * one of the System menu. It wins over a sleep that is pending (sys_poweroff()
+ * says so). Every repeat, as there. */
+void sys_power_off_button(void)
+{
+#ifdef SAMSUNG_YPR0N
+    marker_clear(); /* as in sys_shutdown_common() */
+#endif
+    sys_poweroff();
+}
+
 bool sys_suspend_pending(void)
 {
     return suspend_pending;

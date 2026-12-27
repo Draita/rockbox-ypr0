@@ -32,6 +32,7 @@
 #include "nand.h"
 #endif
 #ifndef BOOTLOADER
+#include "button.h"
 #include "pcm-ypr0n.h"
 #include "radio-ypr0n.h"
 #endif
@@ -79,6 +80,14 @@ void power_off(void)
 #endif
     pmu_write(0x1b, 1, 0x00);   /* backlight */
     gpio_mute(true);
+#ifndef BOOTLOADER
+    /* Power can still be held (Power and Back make this switch-off): the chip
+     * may start again at once. Wait until it is up, at most 3 s: a Power held
+     * very long is button.c's last resort from an interrupt, which is above. */
+    for (long end = current_tick + 3*HZ;
+         (button_read_device() & BUTTON_POWER) && TIME_BEFORE(current_tick, end); )
+        sleep(HZ/20);
+#endif
     pmu_write(0x20, 0, 0x03);
 
     /* Still here: a restart is the next best, to LightROM */

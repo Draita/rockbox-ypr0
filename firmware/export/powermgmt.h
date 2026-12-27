@@ -177,6 +177,9 @@ void sys_reboot(void);
 void set_suspend_on_power(bool enable);
 /* The power button was held (tick context) */
 void sys_power_button(bool first);
+/* Power and the other button (POWEROFF_AND_BUTTON): off, whatever the sleep
+ * setting is, and a sleep that is pending is cancelled */
+void sys_power_off_button(void);
 /* Sleep was asked for and no real power off since */
 bool sys_suspend_pending(void);
 /* The main thread takes care of it now, however long it takes */

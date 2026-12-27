@@ -243,6 +243,16 @@ switch the player off.
   on the player once the L2 cache was switched off properly (sleep-fix), but
   only a build with `-DYPR0N_DEEPSLEEP` has it, and there it is the default.
   In any other build `sleep mode: stop` means `doze`, which is the default.
+- Switching off with the setting on: hold Power and Back together for as long
+  as Power alone takes to sleep (about 2 seconds). It is the normal clean
+  switch-off of the System menu (`sys_power_off_button()` calls
+  `sys_poweroff()`: settings and position saved, card finished) and it wins
+  over a sleep, in whichever order the buttons went down: button.c counts from
+  the last change of the buttons. With the setting off Power alone already
+  switches off, so nothing changes. With the cable in nothing happens, as for
+  Power alone. If Power is still down when `power_off()` gets to the power chip
+  it waits for the release, at most 3 seconds. Where Back quits on its own key
+  press (some plugins) the plugin ends first and the switch-off goes on.
 - If level 2 or 3 is refused or fails, it sleeps at level 1 and logs why.
 - After 2 days asleep, counted by the SRTC, the player switches off. A round in
   which the SRTC makes an impossible jump counts as the time its alarm was set

@@ -35,8 +35,11 @@
                              BUTTON_USER|BUTTON_MENU|BUTTON_BACK|\
                              BUTTON_POWER|BUTTON_SELECT)
 
-/* About 3 seconds */
+/* About 2 seconds */
 #define POWEROFF_BUTTON     BUTTON_POWER
 #define POWEROFF_COUNT      10
+/* Power and Back together, for as long: the normal switch-off, never the sleep
+ * of Power alone, see sys_power_off_button() */
+#define POWEROFF_AND_BUTTON BUTTON_BACK
 
 #endif /* _BUTTON_TARGET_H_ */
