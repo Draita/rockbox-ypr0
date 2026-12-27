@@ -21,6 +21,7 @@
 #ifndef NFC_IMX37_H
 #define NFC_IMX37_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* The internal flash, read only. Only in a build with -DYPR0N_FLASH_READ, see
@@ -49,6 +50,8 @@ struct nfc_spare
 /* NULL and the number of banks, or why the flash can't be read */
 const char *nfc_open(int *banks);
 /* After one NFC_FAILED every page is NFC_FAILED, until nfc_open() again */
+/* That is so now */
+bool nfc_gave_up(void);
 /* Either of data (word aligned) and spare may be NULL */
 unsigned int nfc_read_page(int bank, uint32_t page, void *data,
                            struct nfc_spare *spare);

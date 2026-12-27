@@ -319,6 +319,11 @@ static unsigned int read_page(int bank, uint32_t page, void *data,
     return result ? result : is_blank() ? NFC_BLANK : 0;
 }
 
+bool nfc_gave_up(void)
+{
+    return failed;
+}
+
 unsigned int nfc_read_page(int bank, uint32_t page, void *data,
                            struct nfc_spare *spare)
 {

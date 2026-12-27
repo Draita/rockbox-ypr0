@@ -44,6 +44,8 @@
 #include "nand.h"
 #include "flash-ypr0n.h"
 #include "ftl-ypr0n.h"
+#include "nfc-imx37.h"
+#include "ramlog.h"
 
 /* One of these at a time: opening, a read, the sleep, the power off */
 static struct semaphore nand_free;
@@ -181,7 +183,17 @@ int nand_read_sectors(int drive, sector_t start, int count, void *buf)
         return -1;
     semaphore_wait(&nand_free, TIMEOUT_BLOCK);
     int rc = flash_ypr0n_read((uint32_t)start, count, buf);
+    /* Nothing can be read any more until it is opened again, which the next
+     * USB cable does. So the drive goes away, as a card that is taken out. */
+    bool gone = rc && nfc_gave_up() && flash_ypr0n_sectors();
+    if (gone)
+        flash_ypr0n_close();
     semaphore_release(&nand_free);
+    if (gone)
+    {
+        ramlog_puts("flash: no answer, drive taken away");
+        queue_broadcast(SYS_HOTSWAP_EXTRACTED, 1);
+    }
     return rc;
 }
 
