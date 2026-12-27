@@ -481,6 +481,15 @@ unsigned int power_input_status(void)
         last_connected = connected;
     }
 
+#ifndef BOOTLOADER
+    /* Charging stopped (full, time limit) and the battery is below the
+     * shut-off level: the cable gives nothing, so it must not keep the low
+     * battery switch-off (powermgmt.c query_force_shutdown(), clean_shutdown())
+     * from happening. Not while it charges: that is what the 350 mA are for. */
+    if (connected && charger == STOPPED &&
+        battery_voltage() < battery_level_shutoff)
+        return POWER_INPUT_NONE;
+#endif
     return connected ? POWER_INPUT_MAIN_CHARGER : POWER_INPUT_NONE;
 }
 
