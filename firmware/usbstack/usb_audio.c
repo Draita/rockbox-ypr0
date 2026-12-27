@@ -45,6 +45,9 @@
 
 #define LOGF_ENABLE
 #include "logf.h"
+#ifdef SAMSUNG_YPR0N
+#include "ramlog.h"
+#endif
 
 // is there a "best practices" for converting between floats and fixed point?
 // NOTE: SIGNED
@@ -504,6 +507,16 @@ int buffers_filled_max_last;
 static int last_frame = 0;
 static int frames_dropped = 0;
 
+#ifdef SAMSUNG_YPR0N
+/* For one line in the log after each session: what the PC sent, what went
+ * wrong, and how long the work on a packet took at most, in the interrupt */
+static struct
+{
+    unsigned long packets, bad, underflows, overflows, longest;
+    int least, most;    /* packets waiting while it played */
+} session;
+#endif
+
 /* for blocking normal playback */
 static bool usbaudio_active = false;
 
@@ -774,6 +787,9 @@ static void playback_audio_get_more(const void **start, size_t *size)
     if(rx_play_idx == rx_usb_idx)
     {
         logf("usbaudio: playback underflow");
+#ifdef SAMSUNG_YPR0N
+        session.underflows++;
+#endif
         playback_audio_underflow = true;
         *start = NULL;
         *size = 0;
@@ -815,6 +831,10 @@ static void usb_audio_start_playback(void)
     // debug screen info - frame drop counter
     frames_dropped = 0;
     last_frame = -1;
+#ifdef SAMSUNG_YPR0N
+    memset(&session, 0, sizeof (session));
+    session.least = NR_BUFFERS;
+#endif
     buffers_filled_min = -1;
     buffers_filled_min_last = -1;
     buffers_filled_max = -1;
@@ -843,6 +863,13 @@ static void usb_audio_stop_playback(void)
     {
         mixer_channel_stop(PCM_MIXER_CHAN_USBAUDIO);
         usb_audio_playing = false;
+#ifdef SAMSUNG_YPR0N
+        ramlog_printf("sound card: %lu packets, bad %lu, missed %d, ring %d to "
+                      "%d, empty %lu, full %lu, longest work %lu us",
+                      session.packets, session.bad, frames_dropped,
+                      session.least, session.most, session.underflows,
+                      session.overflows, session.longest);
+#endif
     }
     send_fb = false;
 }
@@ -1487,6 +1514,12 @@ static bool usb_audio_fast_transfer_complete(int ep, int dir, int status, int le
         }
 
         logf("usbaudio: frame: %d bytes: %d", usb_drv_get_frame_number(), length);
+#ifdef SAMSUNG_YPR0N
+        unsigned long began = usec_timer();
+        session.packets++;
+        if (status != 0 || length == 0)
+            session.bad++;
+#endif
         if (status != 0 || length == 0)
         {
             /* Nothing usable was received. Drop it, but keep receiving:
@@ -1538,6 +1571,9 @@ static bool usb_audio_fast_transfer_complete(int ep, int dir, int status, int le
         else
         {
             logf("usbaudio: rx overflow");
+#ifdef SAMSUNG_YPR0N
+            session.overflows++;
+#endif
             usb_rx_overflow = true;
         }
         /* if audio underflowed and prebuffering is done, restart audio */
@@ -1552,6 +1588,14 @@ static bool usb_audio_fast_transfer_complete(int ep, int dir, int status, int le
             mixer_channel_play_data(PCM_MIXER_CHAN_USBAUDIO, &cbs, NULL, 0);
         }
         restore_irq(oldlevel);
+#ifdef SAMSUNG_YPR0N
+        if (!playback_audio_underflow)
+        {
+            session.least = MIN(session.least, usb_audio_get_prebuffering());
+            session.most = MAX(session.most, usb_audio_get_prebuffering());
+        }
+        session.longest = MAX(session.longest, usec_timer() - began);
+#endif
         retval =  true;
     }
     else
