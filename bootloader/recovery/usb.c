@@ -20,6 +20,7 @@
 #define STOP_TIME       25      /* seconds; the check of the card has 20 */
 
 static bool inited;
+static bool stopped;            /* by usb_drive_stop(), for good */
 static bool radio_up;
 
 #ifdef HAVE_GUARDED_WRITES
@@ -185,6 +186,15 @@ void usb_drive_run(const char *why)
     bool drawn = false;
     long idle = current_tick;
 
+    if (stopped)
+    {
+        show_page("USB Drive", "Restart the player");
+        ramlog_puts("usb: stopped before, restart needed");
+        wait_button(0);
+        wait_button(PAGE_TIME * HZ);
+        return;
+    }
+
     /* The card is started here, as Rockbox does at boot; the menu never
      * needed it before. Only when the screen opens. The card's driver
      * takes a disk cache buffer to start, so its one-time init goes first. */
@@ -263,6 +273,7 @@ bool usb_drive_stop(void)
          * CSCMR1 bit 26 stays cleared (docs/YPR0-NATIVE.md, audited). */
         long end = current_tick + STOP_TIME * HZ;
 
+        stopped = true;
         usb_ypr0n_final_stop();
         off = usb_ypr0n_is_off();
         if (!off)
