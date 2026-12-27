@@ -559,11 +559,27 @@ static void init(void)
 #ifdef SAMSUNG_YPR0N
 #include "ascodec-target.h"
 #include "crash-ypr0n.h"
+#include "ata_idle_notify.h"
 #endif
 
 #ifdef HAVE_GUARDED_WRITES
 #include "guarded_writes.h"
 #include "sd-target.h"
+
+#ifdef YPR0N_IDLE_WFI_SAFE
+/* Once the card can be written: at the start, or after the check */
+static void save_cpu_pauses(void)
+{
+    if (!sdguard_on_nowait())
+        return;
+    if (cpu_pauses_to_save())
+    {
+        settings_save();
+        call_storage_idle_notifys(true);    /* not later: now */
+    }
+    cpu_pauses_file();
+}
+#endif
 
 static long check_since;        /* on the screen, 0: not there */
 
@@ -675,10 +691,7 @@ void sdguard_checked(void)
             write_player_name();
         settings_rename_temps();
 #ifdef YPR0N_IDLE_WFI_SAFE
-        if (cpu_pauses_to_save())
-            settings_save();    /* later: until then the file stays */
-        else
-            cpu_pauses_file();
+        save_cpu_pauses();
 #endif
     }
     status_save_later = player_name_later = false;
@@ -1151,6 +1164,9 @@ static void init(void)
     CHART("<settings_apply_skins");
     settings_apply_skins();
     CHART(">settings_apply_skins");
+#ifdef YPR0N_IDLE_WFI_SAFE
+    save_cpu_pauses();
+#endif
 }
 
 #ifdef CPU_PP

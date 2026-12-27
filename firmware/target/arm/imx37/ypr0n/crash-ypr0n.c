@@ -380,7 +380,9 @@ void cpu_pauses_set(int setting)
 
 bool cpu_pauses_to_save(void)
 {
-    return pauses_to_save;
+    bool save = pauses_to_save;
+    pauses_to_save = false;
+    return save;
 }
 #endif
 

@@ -58,8 +58,8 @@ enum cpu_pauses
  * only, after that it returns what it got. */
 int cpu_pauses_start(int setting);
 void cpu_pauses_set(int setting);
-/* The card can be written. Returns whether the setting was changed to off and
- * has to be saved */
+/* The card can be written. Returns once that the setting was changed to off
+ * and has to be saved */
 bool cpu_pauses_to_save(void);
 void cpu_pauses_file(void);
 #endif
