@@ -569,6 +569,13 @@ In one session: the time of the session is `pc data` + `pc takes` + `other waits
 `in the driver`, and `in the driver` holds the write calls (`card busy` + `card
 data`) and the read calls.
 
+After a session in which the PC wrote and read 1 MB or more together, the two
+lines are also appended to `/.rocknative/usb-speed.txt`, by `usb_card_back()` once
+the card is mounted again and `sdguard_on()` says the check after the PC was good
+(it waits for the check). Nothing is written if writing is off, the card was
+pulled or changed, or the session moved less. The file starts again when it is
+over 16 kB.
+
 DMA only goes to variables and to what is above the image (audio, codec and plugin
 buffer), other buffers are filled by the CPU.
 

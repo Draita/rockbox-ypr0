@@ -208,6 +208,46 @@ void usb_ypr0n_save_clocks(void)
 
 /** The card **/
 
+#ifdef HAVE_GUARDED_WRITES
+#define SPEED_FILE      ROCKBOX_DIR "/usb-speed.txt"
+#define SPEED_MAX       (16*1024)   /* then it starts again */
+int usb_storage_speed_take(char *buf, int size);
+
+/* Only if the check of the card after the PC is good: sdguard_on() says so, and
+ * is false after a pulled card or a card the PC changed */
+void usb_ypr0n_save_speed(void)
+{
+    char text[440];
+    int len = usb_storage_speed_take(text, sizeof(text));
+
+    if (len == 0)
+        return;
+    if (!sdguard_on())
+    {
+        ramlog_puts("usb: speed not saved, writing is off");
+        return;
+    }
+    int fd = open(SPEED_FILE, O_WRONLY|O_CREAT|O_APPEND, 0666);
+    if (fd >= 0 && lseek(fd, 0, SEEK_END) > SPEED_MAX)
+    {
+        close(fd);
+        fd = open(SPEED_FILE, O_WRONLY|O_CREAT|O_TRUNC, 0666);
+    }
+    if (fd < 0)
+    {
+        ramlog_puts("usb: speed not saved");
+        return;
+    }
+    bool good = write(fd, text, len) == len;
+    good = close(fd) == 0 && good;
+    ramlog_puts(good ? "usb: speed saved" : "usb: speed not saved");
+}
+#else
+void usb_ypr0n_save_speed(void)
+{
+}
+#endif
+
 void usb_card_lend(void)
 {
 #ifdef HAVE_GUARDED_WRITES
@@ -225,6 +265,8 @@ void usb_card_back(bool mounted)
     ramlog_printf("usb: card back, %s", mounted ? "mounted" : "no volume");
 #ifdef HAVE_GUARDED_WRITES
     sdguard_take_back(mounted);
+    if (mounted)
+        usb_ypr0n_save_speed();
 #endif
 }
 

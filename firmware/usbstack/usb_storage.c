@@ -28,6 +28,7 @@
 #if defined(YPR0N_USB) && !defined(BOOTLOADER)
 #include "sdmmc_host.h"
 #include "ramlog.h"
+#include <stdio.h>
 #endif
 #include "disk.h"
 #include "fs_defines.h"
@@ -727,12 +728,28 @@ static void us_wait(unsigned long t)
     us_add(w, t - us_stat.t_exit);
 }
 
+static char speed_text[430];
+
+/* What usb_ypr0n_save_speed() writes: the lines of the last session that
+ * moved 1 MB or more, once; 0 if there are none. */
+int usb_storage_speed_take(char *buf, int size)
+{
+    int len = strlen(speed_text);
+
+    if (len == 0 || len >= size)
+        return 0;
+    memcpy(buf, speed_text, len + 1);
+    speed_text[0] = 0;
+    return len;
+}
+
 static void us_report(void)
 {
     const struct usb_stats *u = &us_stat;
     const struct sdmmc_busy_stat *b = &sdmmc_busy_stat;
     unsigned long now = usec_timer();
     uint32_t ms, call_us, data_us;
+    char l1[220], l2[200];
 
     if (!u->started)
         return;
@@ -740,7 +757,7 @@ static void us_report(void)
     call_us = u->wr_call.ms * 1000 + u->wr_call.us;
     data_us = call_us > b->total_us ? call_us - b->total_us : 0;
     ms = (now - u->t_start) / 1000;
-    ramlog_printf("usb %lu ms: wr %lu cmds %lu kB, card busy %lu ms max %lu "
+    snprintf(l1, sizeof(l1), "usb %lu ms: wr %lu cmds %lu kB, card busy %lu ms max %lu "
                   "(<1 %lu, 1-10 %lu, 10-30 %lu, >30 %lu), card data %lu ms, "
                   "pc data %lu ms, not on 64 kB %lu, under 16 kB %lu",
                   (unsigned long)ms, (unsigned long)u->wr_n,
@@ -752,13 +769,19 @@ static void us_report(void)
                   (unsigned long)(data_us / 1000),
                   (unsigned long)u->wait_wdata.ms,
                   (unsigned long)u->wr_unal, (unsigned long)u->wr_small);
-    ramlog_printf("usb: rd %lu cmds %lu kB, card %lu ms, pc takes %lu ms, "
+    ramlog_puts(l1);
+    snprintf(l2, sizeof(l2), "usb: rd %lu cmds %lu kB, card %lu ms, pc takes %lu ms, "
                   "not on 64 kB %lu, under 16 kB %lu; other waits %lu ms, "
                   "in the driver %lu ms",
                   (unsigned long)u->rd_n, (unsigned long)u->rd_kb,
                   (unsigned long)u->rd_call.ms, (unsigned long)u->wait_rdata.ms,
                   (unsigned long)u->rd_unal, (unsigned long)u->rd_small,
                   (unsigned long)u->wait_other.ms, (unsigned long)u->handler.ms);
+    ramlog_puts(l2);
+    /* a session that moved something: for usb-speed.txt, once the card is
+     * back and good (usb_ypr0n_save_speed()) */
+    if (u->wr_kb + u->rd_kb >= 1024)
+        snprintf(speed_text, sizeof(speed_text), "%s\n%s\n", l1, l2);
     us_stat.started = false;
 }
 #endif /* USB_STATS */

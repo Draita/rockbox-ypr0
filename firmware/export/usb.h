@@ -312,6 +312,9 @@ void usb_ypr0n_disconnect(void);
 /* The clocks as found, and those in a file once writing is possible */
 void usb_ypr0n_look(void);
 void usb_ypr0n_save_clocks(void);
+/* After a session in which the PC moved 1 MB or more, once the card is back and
+ * the check is good: its two log lines to /.rocknative/usb-speed.txt */
+void usb_ypr0n_save_speed(void);
 #endif
 #endif
 
