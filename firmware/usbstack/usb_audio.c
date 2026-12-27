@@ -351,6 +351,28 @@ static struct usb_class_driver_ep_allocation ep_allocs[2] = {
 bool alloc_failed = false;
 bool usb_audio_playing = false;
 int tmp_saved_vol;
+/* the player's own volume when the PC connected: the PC may lower it, never raise it */
+static int player_vol;
+/* the volume this code set last: when the player's differs, the user changed it */
+static int usb_set_vol;
+
+static void usb_audio_set_player_volume(int v)
+{
+    usb_set_vol = v;    /* first: setvol() takes ms, the user may change it meanwhile */
+    global_status.volume = v;
+    setvol();
+}
+
+/* the user turned the volume on the player: that is the new limit, never go back above it */
+static void usb_audio_sync_player_vol(void)
+{
+    int cur = sound_current(SOUND_VOLUME);
+    if(cur != usb_set_vol)
+    {
+        player_vol = tmp_saved_vol = cur;
+        usb_set_vol = cur;
+    }
+}
 
 /* buffers used for usb, queuing and playback */
 static unsigned char *rx_buffer;
@@ -520,8 +542,8 @@ int usb_audio_request_buf(void)
     // stop playback first thing
     audio_stop();
 
-    // attempt to allocate the receive buffers
-    rx_buffer_handle = core_alloc(REAL_BUF_SIZE);
+    // attempt to allocate the receive buffers (room to start on a cache line)
+    rx_buffer_handle = core_alloc(REAL_BUF_SIZE + CACHEALIGN_SIZE);
     if (rx_buffer_handle < 0)
     {
         alloc_failed = true;
@@ -534,8 +556,10 @@ int usb_audio_request_buf(void)
         // "pin" the allocation so that the core does not move it in memory
         core_pin(rx_buffer_handle);
 
-        // get the pointer to the actual buffer location
-        rx_buffer = core_get_data(rx_buffer_handle);
+        // get the pointer to the actual buffer location. The USB core writes it
+        // behind the cache's back: it owns whole cache lines, and none is dirty.
+        rx_buffer = (unsigned char *)ALIGN_UP((uintptr_t)core_get_data(rx_buffer_handle), CACHEALIGN_SIZE);
+        commit_discard_dcache_range(rx_buffer, REAL_BUF_SIZE);
     }
 
     dsp_buf_handle = core_alloc(NR_BUFFERS * REAL_DSP_BUF_SIZE);
@@ -900,11 +924,11 @@ static bool feature_unit_set_mute(int value, uint8_t cmd)
     if(value == 1)
     {
         logf("usbaudio: mute !");
+        usb_audio_sync_player_vol();
         tmp_saved_vol = sound_current(SOUND_VOLUME);
 
         // setvol does range checking for us!
-        global_status.volume = sound_min(SOUND_VOLUME);
-        setvol();
+        usb_audio_set_player_volume(sound_min(SOUND_VOLUME));
         return true;
     }
     else if(value == 0)
@@ -912,8 +936,8 @@ static bool feature_unit_set_mute(int value, uint8_t cmd)
         logf("usbaudio: not muted !");
 
         // setvol does range checking for us!
-        global_status.volume = tmp_saved_vol;
-        setvol();
+        usb_audio_sync_player_vol();
+        usb_audio_set_player_volume(MIN(tmp_saved_vol, player_vol));
         return true;
     }
     else
@@ -984,8 +1008,9 @@ static bool feature_unit_set_volume(int value, uint8_t cmd)
 
     // setvol does range checking for us!
     // we cannot guarantee the host will send us a volume within our range
-    global_status.volume = usb_audio_volume_to_db(value, sound_numdecimals(SOUND_VOLUME));
-    setvol();
+    int db = usb_audio_volume_to_db(value, sound_numdecimals(SOUND_VOLUME));
+    usb_audio_sync_player_vol();
+    usb_audio_set_player_volume(MIN(db, player_vol));
     return true;
 }
 
@@ -995,7 +1020,7 @@ static bool feature_unit_get_volume(int *value, uint8_t cmd)
     {
         case USB_AC_CUR_REQ: *value = db_to_usb_audio_volume(sound_current(SOUND_VOLUME), sound_numdecimals(SOUND_VOLUME)); break;
         case USB_AC_MIN_REQ: *value = db_to_usb_audio_volume(sound_min(SOUND_VOLUME), sound_numdecimals(SOUND_VOLUME)); break;
-        case USB_AC_MAX_REQ: *value = db_to_usb_audio_volume(sound_max(SOUND_VOLUME), sound_numdecimals(SOUND_VOLUME)); break;
+        case USB_AC_MAX_REQ: usb_audio_sync_player_vol(); *value = db_to_usb_audio_volume(player_vol, sound_numdecimals(SOUND_VOLUME)); break;
         case USB_AC_RES_REQ: *value = db_to_usb_audio_volume(sound_steps(SOUND_VOLUME), sound_numdecimals(SOUND_VOLUME)); break;
         default:
             logf("usbaudio: feature unit VOLUME doesn't support %s setting", usb_audio_ac_ctl_req_str(cmd));
@@ -1186,7 +1211,7 @@ static int usb_audio_init_connection(void)
 
     usb_as_playback_intf_alt = 0;
     set_playback_sampling_frequency(HW_SAMPR_DEFAULT);
-    tmp_saved_vol = sound_current(SOUND_VOLUME);
+    player_vol = tmp_saved_vol = usb_set_vol = sound_current(SOUND_VOLUME);
     usb_audio_playing = false;
     return 0;
 }
@@ -1205,8 +1230,22 @@ static void usb_audio_disconnect(void)
         return;
 
     usb_audio_stop_playback();
+
+    /* the controller may still fill the receive buffer: no more transfers, empty the
+     * endpoints, and only then give the memory back */
+    int oldlevel = disable_irq_save();
+    usb_rx_overflow = false;
+    usb_as_playback_intf_alt = 0;
+    usb_drv_reset_endpoint(EP_ISO_OUT, false);
+    usb_drv_reset_endpoint(EP_ISO_FEEDBACK_IN, true);
+    restore_irq(oldlevel);
+
     usb_audio_free_buf();
     usbaudio_active = false;
+
+    /* the player's own volume comes back, also after a mute or a lower PC volume */
+    usb_audio_sync_player_vol();
+    usb_audio_set_player_volume(player_vol);
 }
 
 bool usb_audio_get_active(void)
@@ -1331,6 +1370,9 @@ static bool usb_audio_fast_transfer_complete(int ep, int dir, int status, int le
             return true;
         }
 
+        /* the core has just written the buffer: drop what the cache has of it */
+        discard_dcache_range(rx_buffer, REAL_BUF_SIZE);
+
         /* store length, queue buffer */
         rx_buf_size[rx_usb_idx] = length;
 
@@ -1355,8 +1397,12 @@ static bool usb_audio_fast_transfer_complete(int ep, int dir, int status, int le
 
         /* guard against IRQ to avoid race with completion audio completion */
         int oldlevel = disable_irq_save();
-        /* setup a new transaction except if we ran out of buffers */
-        if(rx_usb_idx != rx_play_idx)
+        /* setup a new transaction except if we ran out of buffers. The slot
+         * before rx_play_idx is still being played, so it stays free: that
+         * also keeps a full ring apart from an empty one (rx_usb_idx ==
+         * rx_play_idx), which playback_audio_get_more() took for underflow
+         * and never recovered from. */
+        if(((rx_usb_idx + 1) % NR_BUFFERS) != rx_play_idx)
         {
             logf("usbaudio: new transaction");
             usb_drv_recv_nonblocking(EP_ISO_OUT, rx_buffer, BUFFER_SIZE);

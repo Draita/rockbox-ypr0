@@ -137,8 +137,9 @@
 
 /* The card as a drive for a PC, see usb-ypr0n.c. Off unless Rockbox is built
  * with `make EXTRA_DEFINES=-DYPR0N_USB`. With YPR0N_USB_READONLY as well the PC
- * can't write, Rockbox still can. YPR0N_USB_PROBE is for the test
- * program: it only looks if the USB block answers. */
+ * can't write, Rockbox still can. YPR0N_USB_AUDIO (with YPR0N_USB) compiles in
+ * the USB sound card too, and drops USB_STORAGE_ONLY for it. YPR0N_USB_PROBE is
+ * for the test program: it only looks if the USB block answers. */
 #if defined(YPR0N_USB) && !defined(BOOTLOADER)
 #define YPR0N_USB_HW
 #define HAVE_USBSTACK
@@ -146,8 +147,12 @@
 /* As this player always had: from its g_file_storage.ko */
 #define USB_VENDOR_ID           0x04e8
 #define USB_PRODUCT_ID          0x5124
-#define USB_STORAGE_ONLY        /* no other class: keys, sound, clock */
-#define USB_FAIL_SOFT           /* what goes wrong ends USB, not Rockbox */
+#define USB_STORAGE_ONLY        /* the drive's own checks; no keys, no clock. With YPR0N_USB_AUDIO the sound card
+                                   comes back in config.h: the PC can have the card as a sound card instead */
+#ifdef YPR0N_USB_AUDIO
+#define USB_PRODUCT_ID_AUDIO    0x5125  /* as a sound card; the drive is 0x5124. Not in the public usb.ids list */
+#endif
+#define USB_FAIL_SOFT          /* what goes wrong ends USB, not Rockbox */
 #define USB_STORAGE_OWN_BUFFER  /* 128 kB: a plugin may hold all other memory */
 #define USB_EXTRA_STACK         0x800 /* checks the card after a PC had it */
 #define HAVE_STORAGE_READONLY   /* the PC is told so */
