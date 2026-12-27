@@ -153,6 +153,7 @@ enum usb_drive usb_drive_state(void)
 {
     static bool pc_came, asked;
     static int type;
+    static long since;
 
     /* First, as the cable thread leaves out short dropouts of the cable */
     if (usb_detect() == USB_INSERTED)
@@ -169,9 +170,14 @@ enum usb_drive usb_drive_state(void)
         return USB_EJECTED;             /* the PC let go, cable still in */
     if (!asked)
     {
-        type = i2c_cable_type();        /* once per cable, not each call */
         asked = true;
+        since = current_tick;
+        type = 0;
     }
+    /* Right after plugging in the detector doesn't know yet: up to 2 s */
+    if (type != TYPE_PC && type != TYPE_CHARGER &&
+        TIME_BEFORE(current_tick, since + 2*HZ))
+        type = i2c_cable_type();
     return type == TYPE_CHARGER ? USB_CHARGER : USB_WAITING;
 }
 
