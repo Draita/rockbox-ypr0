@@ -56,12 +56,16 @@ void start_rockbox(void)
     const char *bad = NULL;
     int mv = 0;
 
+    native_failed = false;
     show_page("Rockbox", "Loading...");
     set_marker(STEP_LOADING);
     if (!pmu_identified())
         bad = "The power chip\ndoesn't answer.";
     else if (external_power() || power_input_status() != POWER_INPUT_NONE)
-        bad = "Unplug the cable\nfirst.";
+    {
+        bad = "A cable was in at\nthe start.";
+        native_failed = true;       /* a cable at the start: the USB Drive */
+    }
     else if ((mv = adc_read(ADC_BATTERY) * ADC_BATTERY_MV) < MIN_BATTERY ||
              mv > 4400)
         bad = "The battery is too\nlow. Charge it\nfirst.";
@@ -78,6 +82,10 @@ void start_rockbox(void)
     why_menu = bad;
 
     ramlog_printf("menu: not started: %s", bad);
+#ifdef YPR0N_USB_HW
+    if (native_failed)
+        return;     /* main() opens the USB Drive with this reason, no page */
+#endif
     char text[200];
     snprintf(text, sizeof (text), "Not started.\n\n%s\n\n\nPress any button", bad);
     show_page("Rockbox", text);

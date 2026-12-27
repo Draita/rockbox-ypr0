@@ -99,7 +99,13 @@ int main(void)
         if (choice == ITEM_WHY)
             what_went_wrong();
         else
+        {
             start_rockbox();
+#ifdef YPR0N_USB_HW
+            if (native_failed)      /* the same reasons as at the start */
+                usb_drive_run(why_menu);
+#endif
+        }
     }
     start_lightrom();
 }

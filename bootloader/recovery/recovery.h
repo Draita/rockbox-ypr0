@@ -80,7 +80,7 @@ extern const char *open_why;
 /* Why the menu is up: the reason text, first line shown. Set in main.c and
  * start.c. */
 extern const char *why_menu;
-extern bool native_failed;     /* the start got as far as the card and failed */
+extern bool native_failed;     /* the start failed on the card, or a cable is in: USB Drive */
 
 /* One file per part; the parts call each other through these */
 void set_marker(uint32_t step);

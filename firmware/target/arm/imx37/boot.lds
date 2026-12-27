@@ -112,3 +112,6 @@ SECTIONS
 }
 
 ASSERT(_imagesize + 8 <= IMAGE_MAX_SIZE, "Image too large for the loader")
+#ifdef YPR0N_MENU
+ASSERT(_end <= GUARD_HEAP_BASE, "The image and its .bss reach the guard's memory")
+#endif

@@ -48,6 +48,13 @@
 #define LOAD_BASE           0x41200000 /* files from the card */
 #define LOAD_MAX            0x00400000
 #define VECTORS_BASE        0x41700000 /* mapped at 0 */
+/* The card guard's memory while the USB Drive runs (bootloader/recovery/usb.c).
+ * Behind the image and its .bss (boot.lds asserts it), and over the place where
+ * a file from the card is loaded: nothing is loaded while the guard is in use,
+ * and the guard is finished before the next load (usb_drive_stop()). Below the
+ * frame buffer (UNCACHED_TOP), the vectors and the page tables. */
+#define GUARD_HEAP_BASE     0x41100000
+#define GUARD_HEAP_END      0x41500000
 #else
 #define IMAGE_BASE          0x40008000 /* where MBoot and our loader start us */
 #define IMAGE_MAX_SIZE      0x00400000

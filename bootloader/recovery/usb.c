@@ -28,12 +28,20 @@ static bool guard_started;
 static char ro_line[40];            /* shown on the screen: why it is read only */
 
 /* The guard's memory (maps, a copy of the FAT) comes from core_alloc(), which
- * the menu never started. Memory of the menu's own 8 MB: after the image and
- * its .bss, up to where a file from the card is loaded. It is not needed after
- * sdguard_finish(), and nothing is loaded before that. A card which needs
- * more is a read only drive. */
-#define GUARD_MEM       0x41100000
-#define GUARD_MEM_SIZE  (LOAD_BASE - GUARD_MEM)
+ * the menu never started. Memory of the menu's own 8 MB, see GUARD_HEAP_BASE
+ * in imx37.h. It is not needed after sdguard_finish(), and nothing is loaded
+ * before that. A card which needs more is a read only drive. */
+#define GUARD_MEM       GUARD_HEAP_BASE
+#define GUARD_MEM_SIZE  (GUARD_HEAP_END - GUARD_HEAP_BASE)
+/* The map is in imx37.h. The guard's memory may overlap nothing else that is
+ * alive: not the image and .bss (boot.lds), not the frame buffer, the vectors
+ * or the page tables; and it may overlap the place of a file from the card
+ * only (nothing is loaded until the guard is finished). */
+_Static_assert(GUARD_HEAP_BASE >= IMAGE_BASE + IMAGE_MAX_SIZE - 0x100000 &&
+               GUARD_HEAP_BASE <= LOAD_BASE, "guard memory: start");
+_Static_assert(GUARD_HEAP_END <= LOAD_BASE + LOAD_MAX, "guard memory: end, load area");
+_Static_assert(GUARD_HEAP_END <= FRAME_BASE, "guard memory: end, frame buffer");
+_Static_assert(GUARD_HEAP_END <= VECTORS_BASE, "guard memory: end, vectors");
 extern struct buflib_context core_ctx;
 
 void sdguard_progress(void)
@@ -224,7 +232,7 @@ void usb_drive_run(const char *why)
             ramlog_puts("usb: middle button, back to the menu");
             return;
         }
-        if (keys || st != USB_NO_CABLE)
+        if (keys || (st != USB_NO_CABLE && st != USB_CHARGER))
             idle = current_tick;
         else if (!TIME_BEFORE(current_tick, idle + MENU_TIME * HZ))
         {
@@ -238,12 +246,14 @@ void usb_drive_run(const char *why)
 /* Before Rockbox or LightROM. Not final before the menu: only this one. */
 void usb_drive_stop(void)
 {
-    if (!inited)
-        return;
 #ifdef HAVE_GUARDED_WRITES
+    /* Also if the controller never started: the guard's memory is the place
+     * where the file from the card is loaded next */
     if (guard_started)
         sdguard_finish();       /* before Rockbox or LightROM starts */
 #endif
+    if (!inited)
+        return;
     /* Controller stopped, DMA off, gates as ccm_gate() counted them.
      * CSCMR1 bit 26 stays cleared (docs/YPR0-NATIVE.md, audited). */
     usb_ypr0n_final_stop();
