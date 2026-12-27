@@ -158,15 +158,6 @@ static void lp_write(const struct lp_regs *regs)
     EMPGC1_ARM = regs->empgc1;
 }
 
-#ifdef BOOTLOADER
-/* Stage 5 only: STOP with VSTBY, exactly the 0x740 of mode 4 in Linux
- * (0xc0023aac). No voltage is written: the chip lowers its own request when the
- * clocks have stopped, and takes it back before they start again. */
-static bool lower_voltage;
-#else
-#define lower_voltage false
-#endif
-
 /* mxc_cpu_lp_set (kernel 0xc0023a34) for its modes 0, 2 and 4 */
 static struct lp_regs lp_for_level(enum imx37_sleep_level level,
                                    struct lp_regs regs)
@@ -192,10 +183,8 @@ static struct lp_regs lp_for_level(enum imx37_sleep_level level,
 
     if (level == SLEEP_STOP)
     {
-        /* Linux sets VSTBY as well, see lp_read() */
+        /* Linux sets VSTBY as well, this never does: see lp_read() */
         regs.clpcr |= CLPCR_SBYOS | CLPCR_STBY_COUNT;
-        if (lower_voltage)
-            regs.clpcr |= CLPCR_VSTBY;
     }
 
     return regs;
@@ -978,14 +967,12 @@ const char *imx37_wake_name(enum imx37_wake wake)
 #include "backlight.h"
 #include "lcd.h"
 #include "lcd-target.h"
-#include "power.h"
 #include "powermgmt.h"
 #include "console-ypr0n.h"
 #include "../../../../bootloader/ypr0n-stages.h"
 
 #define CLOCK_SECONDS   20  /* part 1: nobody presses anything */
 #define POWER_SECONDS   45  /* part 2: at most */
-#define OFF_SECONDS     90  /* instead of Rockbox's 2 days. Two rounds. */
 
 /* Half of the RAM, from behind the program on */
 #define TEST_RAM        ((uint32_t *)0x41000000)
@@ -1002,8 +989,6 @@ static const struct { const char *name, *what; } levels[] =
         "All clocks off, memory keeps itself.\nIT MAY NOT WAKE UP. Nothing breaks\n"
         "then, a restart is enough.\n" },
 };
-#define OFF_TEST    (SLEEP_STOP + 1)    /* in the menu, behind the levels */
-#define VOLT_TEST   (SLEEP_STOP + 2)
 
 static void show(void)
 {
@@ -1162,7 +1147,7 @@ static const char *test_part(enum imx37_sleep_level level, int part,
 
 static int test_level(enum imx37_sleep_level level)
 {
-    const char *name = lower_voltage ? "5 Stop, low voltage" : levels[level].name;
+    const char *name = levels[level].name;
     struct imx37_sleep_info info[2];
     bool failed = false;
 
@@ -1318,40 +1303,9 @@ static int test_loop(void)
 }
 #endif
 
-/* What system_suspend() in Rockbox does after 2 days */
-static void test_off(void)
-{
-    con_clear();
-    con_printf("Switch off while asleep\n\n"
-               "In Rockbox this comes after 2 days,\nhere after %d seconds.\n\n"
-               "The screen goes dark. Press nothing.\nWait 2 minutes, then TAP Power:\n"
-               "- nothing happens: it is off. Good.\n  Hold Power to start it.\n"
-               "- this program is back: BAD\n\n", OFF_SECONDS);
-    con_printf("%s", how_to_restart);
-    if (!start_wanted())
-        return;
-
-    struct imx37_sleep_info info;
-    enum imx37_wake wake = imx37_sleep(SLEEP_STOP, true, OFF_SECONDS, NULL,
-                                       &info);
-    wdt_feed();
-    if (wake == WAKE_TIME)
-    {
-        ramlog_puts("sleep: long enough, switching off");
-        power_off();
-    }
-
-    con_clear();
-    con_printf("NOT SWITCHED OFF, woken after %u s by\n%s\n\nAny button = back\n",
-               info.seconds, imx37_wake_name(wake));
-    show();
-    stage_wait_button(TIMEOUT_BLOCK);
-}
-
 int stage_sleep(void)
 {
     int result[SLEEP_STOP + 1] = { 0 };
-    int volt_result = NOT_TRIED;
     int selected = SLEEP_STOP;
 
 #ifdef SLEEP_LOOP
@@ -1367,18 +1321,17 @@ int stage_sleep(void)
     while (1)
     {
         con_clear();
-        con_printf("Sleep tests\n\n");
+        con_printf("Sleep test\n\n"
+                   "1. Take the USB cable out.\n"
+                   "2. Press Middle, read, press Middle\n   again. The screen goes dark.\n"
+                   "3. Press nothing. After about %d s it\n   wakes by itself.\n", CLOCK_SECONDS + 2);
+        con_printf("4. It goes dark again. Wait 10 seconds,\n   then tap Power once.\n"
+                   "5. Take a photo of the result.\n\n");
         for (int i = SLEEP_DOZE; i <= SLEEP_STOP; i++)
             con_printf("%c %s: %s\n", i == selected ? '>' : ' ',
                        levels[i].name, words[result[i]]);
-        con_printf("%c 4 Switch off while asleep\n",
-                   selected == OFF_TEST ? '>' : ' ');
-        con_printf("%c 5 Stop, low voltage: %s\n",
-                   selected == VOLT_TEST ? '>' : ' ',
-                   result[SLEEP_STOP] == PASSED ? words[volt_result] :
-                                                  "first 3");
-        con_printf("\nUp/Down = choose\nMiddle = read about it and start\n"
-                   "Power = end\n");
+        con_printf("\nMiddle = go on with the one at >\n"
+                   "Up/Down = another one, not needed\nPower = stop the test\n");
         show();
 
         int button = stage_wait_button(TIMEOUT_BLOCK);
@@ -1386,21 +1339,8 @@ int stage_sleep(void)
             break;
         else if (button == BUTTON_UP && selected > SLEEP_DOZE)
             selected--;
-        else if (button == BUTTON_DOWN && selected < VOLT_TEST)
+        else if (button == BUTTON_DOWN && selected < SLEEP_STOP)
             selected++;
-        else if (button == BUTTON_SELECT && selected == OFF_TEST)
-            test_off();
-        else if (button == BUTTON_SELECT && selected == VOLT_TEST)
-        {
-            /* Without a good level 3 a failure here would say nothing */
-            if (result[SLEEP_STOP] != PASSED)
-                continue;
-            lower_voltage = true;
-            int rc = test_level(SLEEP_STOP);
-            lower_voltage = false;
-            if (rc != NOT_TRIED)
-                volt_result = rc;
-        }
         else if (button == BUTTON_SELECT)
         {
             int rc = test_level(selected);
@@ -1417,8 +1357,6 @@ int stage_sleep(void)
         passed += result[i] == PASSED;
         others += result[i] == FAILED || result[i] == NOT_PROVEN;
     }
-    con_printf("5 Stop, low voltage: %s\n", words[volt_result]);
-    others += volt_result == FAILED || volt_result == NOT_PROVEN;
     return passed && !others ? 0 : -1;
 }
 #endif /* BOOTLOADER */
