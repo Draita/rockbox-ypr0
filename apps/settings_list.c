@@ -1404,9 +1404,11 @@ const struct settings_list settings[] = {
                   "sleep instead of power off", set_suspend_on_power),
     /* not in a menu: which kind of sleep the kernel is asked for */
 #ifdef SAMSUNG_YPR0N
-    /* levels 1 to 3 of sleep-imx37.h. The last failed its test on the player. */
+    /* levels 1 to 3 of sleep-imx37.h. The last needs -DYPR0N_DEEPSLEEP. */
 #ifdef YPR0N_DEEPSLEEP
-    CHOICE_SETTING(0, sleep_mode, -1, 0, "sleep mode", "doze,wait,stop", NULL,
+    /* Level 3 is the default, as it passed its test in sleep-fix. It falls back
+     * to level 1 if it is refused or fails, see imx37_sleep(). */
+    CHOICE_SETTING(0, sleep_mode, -1, 2, "sleep mode", "doze,wait,stop", NULL,
                    3, "doze", "wait", "stop"),
 #else
     CHOICE_SETTING(0, sleep_mode, -1, 0, "sleep mode", "doze,wait", NULL,

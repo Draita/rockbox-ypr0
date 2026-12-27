@@ -238,10 +238,11 @@ Off". Then holding Power sleeps, a tap on Power wakes, and System gets a Power
 Off item. The shared part is `sleep_player()` in `apps/misc.c`, the same as in
 the hosted version. Idle power off, the sleep timer and a low battery still
 switch the player off.
-- Levels, `sleep mode` in config.cfg: `doze` (level 1, the default), `wait`
-  (2) and `stop` (3, deep sleep). They are `imx37_sleep()`'s levels. Level 3
-  failed its test on the player on 2026-12-26, so only a build with
-  `-DYPR0N_DEEPSLEEP` has it. In any other `sleep mode: stop` means `doze`.
+- Levels, `sleep mode` in config.cfg: `doze` (level 1), `wait` (2) and `stop`
+  (3, deep sleep). They are `imx37_sleep()`'s levels. Level 3 passed its test
+  on the player once the L2 cache was switched off properly (sleep-fix), but
+  only a build with `-DYPR0N_DEEPSLEEP` has it, and there it is the default.
+  In any other build `sleep mode: stop` means `doze`, which is the default.
 - If level 2 or 3 is refused or fails, it sleeps at level 1 and logs why.
 - After 2 days asleep, counted by the SRTC, the player switches off. A round in
   which the SRTC makes an impossible jump counts as the time its alarm was set
