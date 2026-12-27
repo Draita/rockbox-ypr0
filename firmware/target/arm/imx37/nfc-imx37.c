@@ -38,7 +38,8 @@
  * controller itself refuses to program or erase, whatever this program does.
  * Bits 0-2 are the command (1 lock-tight, 2 lock, 4 unlock), 20-22 the chip it
  * is for, 16-17 the protection of the controller's own page buffer, which has
- * nothing to do with the flash. The unlock range (+4) is never touched.
+ * nothing to do with the flash. Bits 3-14 show the state of each chip, three
+ * bits a chip. The unlock range (+4) is never touched.
  */
 
 #include "config.h"
@@ -68,6 +69,8 @@
 #define WRPROT_LOCK     2u
 #define WRPROT_COMMAND  7u
 #define WRPROT_BUFFER   (3u << 16)
+/* What it shows for each chip: 2 locked, 6 not locked, seen on a player */
+#define WRPROT_SHOWN(v, c) ((v) >> (3 + 3 * (c)) & 7)
 #define WRPROT_CHIP(c)  ((uint32_t)(c) << 20)
 #define IPC_DONE        (1u << 31)
 
@@ -98,6 +101,7 @@ static const struct { uint8_t id[2], banks; } types[] =
 };
 
 static int banks_per_chip, bank_count;
+static int chips_there;     /* so many must show as locked, the first always */
 /* Something didn't answer. What it does later is unknown, so nothing more is
  * asked until the next nfc_open(). */
 static bool failed = true;
@@ -138,7 +142,9 @@ static bool select_chip(int chip)
 
     uint32_t now = NFC_WRPROT;
     if ((now & WRPROT_COMMAND) != WRPROT_LOCK ||
-        (now & WRPROT_CHIP(7)) != WRPROT_CHIP(chip))
+        (now & WRPROT_CHIP(7)) != WRPROT_CHIP(chip) ||
+        ((chip == 0 || chip < chips_there) &&
+         WRPROT_SHOWN(now, chip) != WRPROT_LOCK))
     {
         failed = true;
         return false;
@@ -223,6 +229,12 @@ static const char *open_chips(int *banks)
             return "no answer";
         if (id[0] != 0xec)
             break;
+        /* From here on this chip has to show it. All of them once more, as a
+         * lock could be for one chip only. */
+        chips_there = chips + 1;
+        for (int i = 0; i <= chips; i++)
+            if (WRPROT_SHOWN(NFC_WRPROT, i) != WRPROT_LOCK)
+                return "a chip isn't locked";
         if (chips == 0)
         {
             first[1] = id[1];
@@ -248,7 +260,7 @@ static const char *open_chips(int *banks)
 
 const char *nfc_open(int *banks)
 {
-    bank_count = 0;
+    bank_count = chips_there = 0;
     failed = false;
     if (!ccm_gate_is_on(CG_EMI_SLOW))
         return "its clock is off";

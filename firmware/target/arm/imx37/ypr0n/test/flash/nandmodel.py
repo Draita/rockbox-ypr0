@@ -58,6 +58,7 @@ class Controller:
         self.status = {}        # (chip, die): of its last program or erase
         self.asked = 0x70
         self.wrprot_log = []
+        self.shown = 0xDB6      # three bits a chip: 6 not locked, 2 locked
         self.reg_log = {}
         self.latch = None
         self.busy_reads = 0
@@ -81,7 +82,12 @@ class Controller:
         elif a == self.ip:
             self.wrprot_log.append(v)
             self.wrprot = v
-            return self.readback(v)
+            at = 3 * (v >> 20 & 3)
+            if v & 7 in (2, 4):
+                self.shown = self.shown & ~(7 << at) | (v & 7 | 2) << at
+                if v & 7 == 2:
+                    self.shown &= ~(4 << at)
+            return self.readback(v & ~0x7FF8 | self.shown << 3)
         return None
 
     def launch(self, op):

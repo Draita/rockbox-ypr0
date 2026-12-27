@@ -340,10 +340,14 @@ def controller():
     for name, back in (("register reads 0", lambda v: 0),
                        ("still unlocked", lambda v: v & ~7 | 4),
                        ("lock-tight", lambda v: v | 1),
-                       ("other chip", lambda v: v ^ 0x100000)):
+                       ("other chip", lambda v: v ^ 0x100000),
+                       ("shown as not locked", lambda v: v | 4 << 3)):
         o = Ours(n.clone(), readback=back)
         refuses(name, o)
         check(not o.nand.counts, "a command with " + name)
+    # The second chip doesn't show as locked: no page is read
+    refuses("second chip not locked",
+            Ours(Nand("D7D5", 2), readback=lambda v: v | 4 << 6))
     o = Ours(n.clone())
     o.dead = True
     refuses("no answer", o)
