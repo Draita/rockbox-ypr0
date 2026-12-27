@@ -282,9 +282,9 @@ static int sram_load(void)
         }
         else if (mbc.ramsize)
         {
-            /* a new save: the same memory every time, and written at the leave */
+            /* a new save: starts empty; nothing is written until the game changes it */
             memset(ram.sbank, 0, 8192*mbc.ramsize);
-            sram_crc_saved = 0;
+            sram_crc_saved = sram_crc();    /* only a change by the game is written */
         }
         return -1;
     }
