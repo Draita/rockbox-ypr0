@@ -57,6 +57,7 @@ int do_user_menu(void) {
                         "Settings", "Restart", "Quit");
 
     rockboy_pcm_init();
+    save_before_menu();
 
     while(!done)
     {
@@ -175,11 +176,24 @@ static bool do_file(char *path, char *desc, bool is_load) {
     /* load/save state */
     if (is_load)
     {
+        /* a slot of the wrong size is refused before the game is touched */
+        if ((long)lseek(fd, 0, SEEK_END) != (long)sizeof(desc_buf) + sn_size())
+        {
+            close(fd);
+            return false;
+        }
+        lseek(fd, 0, SEEK_SET);
+
         /* load description */
         read(fd, desc_buf, sizeof(desc_buf));
 
-        /* load state */
-        loadstate(fd);
+        /* load state: if it fails part way the game starts again from its save */
+        if (loadstate(fd) != 0)
+        {
+            close(fd);
+            reload_save();
+            return false;
+        }
 
         /* print out a status message so the user knows the state loaded */
         rb->splashf(HZ * 1, "Loaded state from \"%s\"", path);
@@ -271,7 +285,9 @@ static bool do_slot(int slot_id, bool is_load) {
     /* load/save file */
     if (do_file(path_buf, desc_buf, is_load))
         return true;
-    if (!is_load && errno != EROFS) /* else the core has said so */
+    if (is_load)
+        rb->splash(HZ*2, "This slot could not be read");
+    else if (errno != EROFS) /* else the core has said so */
         rb->splash(HZ*2, "Could not save");
     return false;
 }
@@ -304,16 +320,23 @@ static int list_action_callback(int action, struct gui_synclist *lists)
  */
 static void do_slot_menu(bool is_load) {
     bool done=false;
-    char items[SLOT_COUNT][DESC_SIZE];
+    char items[SLOT_COUNT + 1][DESC_SIZE];
     int result;
     int i;
+    int count = SLOT_COUNT;
+    bool old = is_load && old_sn_ok();
     struct simplelist_info info;
 
-    /* create menu items */
+    /* create menu items; the owner's old save is the last one when it is there */
     for (i = 0; i < SLOT_COUNT; i++)
         slot_info(items[i], sizeof(*items), i, true);
+    if (old)
+    {
+        strlcpy(items[SLOT_COUNT], "Old save", sizeof(items[0]));
+        count++;
+    }
 
-    rb->simplelist_info_init(&info, NULL, SLOT_COUNT, (void *)items);
+    rb->simplelist_info_init(&info, NULL, count, (void *)items);
     info.get_name = slot_get_name;
     info.action_callback = list_action_callback;
 
@@ -325,6 +348,8 @@ static void do_slot_menu(bool is_load) {
         result = info.selection;
         if (result<SLOT_COUNT && result >= 0 )
             done = do_slot(result, is_load);
+        else if (old && result == SLOT_COUNT)
+            done = old_sn_load() == 0;
         else
             done = true;
     }

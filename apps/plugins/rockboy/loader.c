@@ -1,4 +1,5 @@
 #include <errno.h>
+void emu_reset(void);
 #include "rockmacros.h"
 #include "defs.h"
 #include "regs.h"
@@ -413,7 +414,6 @@ int sn_load(void)
         rb->splash(HZ*3, "The saved place could not be read: starting from the save");
         return -1;
     }
-    rtc_load();     /* the clock is the one of the .rtc file, not the place's */
     return 1;
 }
 
@@ -445,7 +445,80 @@ void loader_init(const char *s)
     strcat(snfile, ".auto");   /* the place to go on from: not the owner's .sn */
     
     sram_load();
-    rtc_load();
     if (mbc.batt)
         warn_no_saves();
+}
+
+/* before the menu opens: a power off in the menu then loses nothing */
+void save_before_menu(void)
+{
+    sram_save();
+    rtc_save();
+    sn_save();
+}
+
+/* the game is started from its save (no place, or the place failed): the
+ * clock is taken from .rtc once, here */
+int resume_game(void)
+{
+    int r = sn_load();
+    if (r < 0)
+    {
+        emu_reset();
+        sram_load();
+    }
+    rtc_load();
+    return r;
+}
+
+/* the game is restarted from its save, after a slot or place could not be read
+ * part way (the memory may be half filled) */
+void reload_save(void)
+{
+    emu_reset();
+    sram_load();
+    rtc_load();
+}
+
+/* the owner's .sn from the old version: a raw savestate, read only, shown as
+ * "Old save" in the Load list when its size is the one of this game */
+static void old_sn_name(char *buf, size_t n)
+{
+    snprintf(buf, n, "%s.sn", saveprefix);
+}
+
+bool old_sn_ok(void)
+{
+    char p[520];
+    int fd;
+    long n;
+
+    old_sn_name(p, sizeof(p));
+    if ((fd = open(p, O_RDONLY)) < 0)
+        return false;
+    n = (long)lseek(fd, 0, SEEK_END);
+    close(fd);
+    return n == sn_size();
+}
+
+int old_sn_load(void)
+{
+    char p[520];
+    int fd, r;
+
+    old_sn_name(p, sizeof(p));
+    if (!old_sn_ok())
+        return -1;
+    fd = open(p, O_RDONLY);
+    if (fd < 0)
+        return -1;
+    r = loadstate(fd);
+    close(fd);
+    if (r != 0)
+    {
+        reload_save();
+        return -1;
+    }
+    rtc_load();
+    return 0;
 }

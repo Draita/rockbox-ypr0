@@ -42,6 +42,7 @@ static const struct config defaults = { 2, 0, 1, 1, 0, 0 };
 
 static char name[MAX_PATH], path[MAX_PATH];
 static bool options_changed, want_menu, quit;
+static const char *parameter_path;
 static fb_data *lcd_fb;
 static unsigned frames_shown, frames_run, fps_shown, fps_run;
 static long fps_tick;
@@ -310,6 +311,9 @@ struct place
 };
 static struct place place_want;
 static bool sram_locked, state_dirty, save_warned, auto_loaded;
+/* bytes after the 128 KB of a cartridge save (clock data of some emulators) */
+static unsigned char sram_tail[64];
+static size_t sram_tail_len;
 int gpsp_crashed;               /* set by native.c: nothing is saved then */
 
 static uint32_t sram_crc(void)
@@ -319,7 +323,8 @@ static uint32_t sram_crc(void)
 }
 
 /* write to a new file first, so a flat battery cannot ruin the old save */
-static bool write_file(const char *ext, const void *data, size_t size)
+static bool write_file2(const char *ext, const void *data, size_t size,
+                       const void *tail, size_t tail_size)
 {
     char tmp[MAX_PATH];
     rb->snprintf(tmp, sizeof(tmp), DATA_DIR "/%s.tmp", name);
@@ -328,11 +333,18 @@ static bool write_file(const char *ext, const void *data, size_t size)
     if (fd < 0)
         return false;
     bool ok = rb->write(fd, data, size) == (ssize_t)size;
+    if (ok && tail_size)
+        ok = rb->write(fd, tail, tail_size) == (ssize_t)tail_size;
     ok = rb->close(fd) == 0 && ok;
     if (ok && rb->rename(tmp, path) == 0)
         return true;
     rb->remove(tmp);
     return false;
+}
+
+static bool write_file(const char *ext, const void *data, size_t size)
+{
+    return write_file2(ext, data, size, NULL, 0);
 }
 
 static bool read_file(const char *ext, void *data, size_t size, bool exact)
@@ -350,7 +362,8 @@ static bool read_file(const char *ext, void *data, size_t size, bool exact)
  * it; only a file that is damaged, or cannot be read, is not written over */
 static bool valid_sram_size(long n)
 {
-    return n == 512 || n == 8192 || n == 32768 || n == 65536 || n == 131072;
+    return n == 512 || n == 8192 || n == 32768 || n == 65536 || n == 131072 ||
+           (n > 131072 && n <= 131072 + (long)sizeof(sram_tail));
 }
 
 static void sram_load(void)
@@ -374,8 +387,12 @@ static void sram_load(void)
     long fsize = rb->ffilesize(fd);
     size_t want = fsize < (long)size ? (size_t)fsize : size;
     ssize_t n = rb->read(fd, data, want);
+    sram_tail_len = 0;
+    if (n == (ssize_t)want && fsize > (long)size && fsize - (long)size <= (long)sizeof(sram_tail))
+        sram_tail_len = rb->read(fd, sram_tail, fsize - size);
     rb->close(fd);
-    sram_locked = n != (ssize_t)want || !valid_sram_size(fsize);
+    sram_locked = n != (ssize_t)want || !valid_sram_size(fsize) ||
+                  (fsize > (long)size && (long)sram_tail_len != fsize - (long)size);
     if (!sram_locked && want < size)
         rb->memset((unsigned char *)data + want, 0xff, size - want);
 }
@@ -385,8 +402,9 @@ static bool sram_save(void)
     uint32_t crc = sram_crc();
     if (crc == saved_crc)
         return true;
-    if (sram_locked || !write_file("sav", retro_get_memory_data(RETRO_MEMORY_SAVE_RAM),
-                                   retro_get_memory_size(RETRO_MEMORY_SAVE_RAM)))
+    if (sram_locked || !write_file2("sav", retro_get_memory_data(RETRO_MEMORY_SAVE_RAM),
+                                    retro_get_memory_size(RETRO_MEMORY_SAVE_RAM),
+                                    sram_tail, sram_tail_len))
         return false;
     saved_crc = crc;
     return true;
@@ -404,6 +422,18 @@ static int place_read(const char *ext, const struct place *want)
     unsigned char *buf = malloc(hs + size);
     if (!buf)
         return -2;
+    rb->snprintf(path, sizeof(path), DATA_DIR "/%s.%s", name, ext);
+    int fd = rb->open(path, O_RDONLY);
+    if (fd >= 0)
+    {
+        long fsz = rb->ffilesize(fd);
+        rb->close(fd);
+        if (fsz != (long)(hs + size))  /* damaged or from another size: core untouched */
+        {
+            free(buf);
+            return -1;
+        }
+    }
     bool ok = read_file(ext, buf, hs + size, true);
     bool exists = rb->file_exists(path);
     if (ok && want)
@@ -450,15 +480,12 @@ static void state_io(bool save)
     if (save)
     {
         bool ok = sram_save() && place_write("state", NULL);
-        if (ok)
-            state_dirty = false;
         rb->splash(HZ, ok ? "Game saved" : "Could not save the game");
         return;
     }
     int r = place_read("state", NULL);
     if (r > 0)
     {
-        state_dirty = false;
         rb->splash(HZ, "Game loaded");
     }
     else if (r == 0)
@@ -558,6 +585,11 @@ static void options_menu(void)
     sound_stop();
     if (!sram_save())
         rb->splash(HZ * 2, "Could not write the save file");
+    else if (state_dirty && !sram_locked)   /* before the menu: a power off in it loses nothing */
+    {
+        place_want.sav_crc = sram_crc();
+        place_write("auto", &place_want);
+    }
     backlight_use_settings();
     rb->button_clear_queue();
     for (bool done = false; !done; )
@@ -641,6 +673,7 @@ enum plugin_status plugin_start(const void *parameter)
         return PLUGIN_OK;
     }
 
+    parameter_path = parameter;
     const char *base = rb->strrchr(parameter, '/');
     rb->strlcpy(name, base ? base + 1 : parameter, sizeof(name) - 8);
     char *dot = rb->strrchr(name, '.');
@@ -768,6 +801,22 @@ enum plugin_status plugin_start(const void *parameter)
         {
             want_menu = false;
             options_menu();
+        }
+    }
+    /* Quit from the menu of a game under /Games: the Games list again. The
+     * save is written first; this is not done for USB, sleep, power off or a crash. */
+    if (quit && !gpsp_crashed && !strncmp(parameter_path, "/Games/", 7))
+    {
+        if (sram_save() && state_dirty && !sram_locked)
+        {
+            place_want.sav_crc = sram_crc();
+            place_write("auto", &place_want);
+            state_dirty = false;
+        }
+        if (rb->file_exists(PLUGIN_GAMES_DIR "/games.rock"))
+        {
+            rb->plugin_open(PLUGIN_GAMES_DIR "/games.rock", NULL);
+            return PLUGIN_OK;
         }
     }
     return PLUGIN_OK;       /* cleanup() runs from the exit handler */

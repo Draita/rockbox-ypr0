@@ -627,8 +627,7 @@ static int gnuboy_main(const char *rom)
     rb->lcd_clear_display();
     rb->lcd_update();
     /* the place where the game was left; if it cannot be read cleanly, start from the save */
-    if (sn_load() < 0)
-        emu_reset();
+    resume_game();
     emu_run();
 
     /* never reached */
@@ -683,6 +682,16 @@ enum plugin_status plugin_start(const void* parameter)
 
     rb_atexit(rockboy_cleanup);
     gnuboy_main(parameter);
+
+    /* Quit from the menu of a game under /Games: the save first, then the Games
+     * list again. Not after a crash, USB, sleep or power off. */
+    if (cleanshut && !strncmp((const char *)parameter, "/Games/", 7)
+        && rb->file_exists(PLUGIN_GAMES_DIR "/games.rock"))
+    {
+        save_before_menu();
+        rb->plugin_open(PLUGIN_GAMES_DIR "/games.rock", NULL);
+        return PLUGIN_OK;
+    }
 
     if(shut&&!cleanshut)
     {
