@@ -42,6 +42,9 @@ bool internal_missing(const char *file);
 bool internal_refuses(const char *path);
 /* The setting */
 void internal_set(bool on);
+/* Before and after a sleep: that can end in a switch-off when nothing can be
+ * written any more, and is no freeze */
+void internal_sleep(bool sleeps);
 /* After a start that switched it off: why, on the screen */
 void internal_tell(void);
 #else
@@ -49,6 +52,7 @@ void internal_tell(void);
 #define internal_open_list(file)    true
 #define internal_missing(file)      false
 #define internal_refuses(path)      false
+#define internal_sleep(sleeps)      do {} while (0)
 #endif
 
 #endif /* INTERNAL_STORAGE_H */

@@ -25,6 +25,10 @@
 #include "string-extra.h"
 #include "config.h"
 #include "misc.h"
+#include "internal_storage.h"
+#ifdef HAVE_NAND_PRESENT
+#include "crash-ypr0n.h"
+#endif
 #include "system.h"
 #include "lcd.h"
 #include "language.h" /* is_lang_rtl() */
@@ -643,6 +647,7 @@ static long sleep_player(void (*callback)(void *), void *parameter)
         }
         talk_shutup();
 
+        internal_sleep(true);
         if (sys_suspend_ready())
         {
             SLEEP_LOG("all saved, tick %ld", current_tick);
@@ -664,6 +669,7 @@ static long sleep_player(void (*callback)(void *), void *parameter)
                 sleep(HZ/20);
             }
         }
+        internal_sleep(false);
     }
 
     SLEEP_LOG("over, result %d, tick %ld", result, current_tick);
@@ -957,6 +963,11 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
             return SYS_CAR_ADAPTER_RESUME;
 #endif
 #ifdef SAMSUNG_YPR0N
+#ifdef HAVE_NAND_PRESENT
+        case SYS_LAST_WRITES:
+            internal_last_writes();
+            return SYS_LAST_WRITES;
+#endif
         case SYS_NO_PRESS:
             /* The tick sees the button by itself, so this only shows it */
             backlight_on();
@@ -1077,7 +1088,8 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
                     pause_action(true);
             }
             else
-                if (playlist_resume() != -1)
+                if (internal_open_list(PLAYLIST_CONTROL_FILE) &&
+                    playlist_resume() != -1)
                 {
                     playlist_start(global_status.resume_index,
                                    global_status.resume_elapsed,

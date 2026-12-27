@@ -139,6 +139,15 @@ static void battery_tick(void)
         marker_clear();
         good = true;
     }
+#ifdef HAVE_NAND_PRESENT
+    /* While the card can still be written: see internal_last_writes() */
+    static bool told;
+    if (!told && good && battery_voltage() < battery_level_disksafe + 80)
+    {
+        told = true;
+        button_queue_post(SYS_LAST_WRITES, 0);
+    }
+#endif
 
     long age = measuring ? current_tick - measuring_since :
                            current_tick - last_measured - BATTERY_LOST;

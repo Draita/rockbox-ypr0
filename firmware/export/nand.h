@@ -60,7 +60,7 @@ enum nand_state
 };
 enum nand_state nand_state(void);
 void nand_open(void);
-void nand_take_away(bool for_good);
+bool nand_take_away(bool for_good);  /* false: it is still open */
 bool nand_working(void);    /* it is being opened or read */
 bool nand_hold(bool on);
 #endif

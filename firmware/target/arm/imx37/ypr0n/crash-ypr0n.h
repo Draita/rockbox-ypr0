@@ -67,6 +67,9 @@ void cpu_pauses_file(void);
 /* On from before the internal storage opens until it is closed, or a normal
  * end: in the RAM, and as a file for if that was without power in between */
 void internal_mark(bool on);
+/* No file from here on. At the end the battery is too low to remove it, and
+ * the next start would take that for a freeze. The mark in the RAM stays. */
+void internal_last_writes(void);
 /* The setting to go on with: off if the last start left that mark. The first
  * time only, as cpu_pauses_start(). */
 bool internal_start(bool setting);

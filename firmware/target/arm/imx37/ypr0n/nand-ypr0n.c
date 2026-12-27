@@ -116,16 +116,18 @@ void nand_open(void)
 }
 
 /* As a card that is taken out. for_good: until the next start. */
-void nand_take_away(bool for_good)
+bool nand_take_away(bool for_good)
 {
-    if (state != NAND_OPEN ||
-        semaphore_wait(&nand_free, HZ*2) != OBJ_WAIT_SUCCEEDED)
-        return;
+    if (state != NAND_OPEN)
+        return true;
+    if (semaphore_wait(&nand_free, HZ*2) != OBJ_WAIT_SUCCEEDED)
+        return false;
     flash_ypr0n_close();
     state = for_good ? NAND_REFUSED : NAND_CLOSED;
     semaphore_release(&nand_free);
     ramlog_puts("flash: closed");
     queue_broadcast(SYS_HOTSWAP_EXTRACTED, 1);
+    return true;
 }
 
 /* Sleep and power off: no read is under way while it is held. A read that

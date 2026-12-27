@@ -31,6 +31,7 @@
 #include "nand.h"
 #include "settings.h"
 #include "splash.h"
+#include "usb.h"
 #include "internal_storage.h"
 #include "crash-ypr0n.h"
 #include "start-ypr0n.h"
@@ -90,8 +91,10 @@ static bool open_it(void)
             sleep(HZ/20);
         if (!volume_ismounted(VOLUME))
         {
-            nand_take_away(true);   /* what it has is no file system */
-            internal_mark(false);
+            /* What it has is no file system, or a PC came in between and has
+             * the drives: then it can be tried again */
+            if (nand_take_away(!usb_inserted()))
+                internal_mark(false);
         }
     }
     if (volume_ismounted(VOLUME))
@@ -154,12 +157,15 @@ void internal_set(bool on)
 {
     static bool was = true;
 
-    if (was && !on && nand_state() == NAND_OPEN)
-    {
-        nand_take_away(false);
+    if (was && !on && nand_state() == NAND_OPEN && nand_take_away(false))
         internal_mark(false);
-    }
     was = on;
+}
+
+void internal_sleep(bool sleeps)
+{
+    if (nand_state() == NAND_OPEN)
+        internal_mark(!sleeps);
 }
 
 void internal_tell(void)
