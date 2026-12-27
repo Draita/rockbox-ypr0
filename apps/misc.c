@@ -991,6 +991,12 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
 #ifdef HAVE_HOTSWAP_STORAGE_AS_MAIN
         case SYS_FS_CHANGED:
         {
+#ifdef HAVE_NAND_PRESENT
+            /* The internal storage came or went. Rockbox and its files aren't
+             * on it, so nothing has to stop. */
+            if (button_get_data() > 0)
+                return 0;
+#endif
             /* simple sanity: assume rockbox is on the first hotswappable
              * driver, abort out if that one isn't inserted */
             int i;

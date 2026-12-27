@@ -62,6 +62,7 @@
 #include "plugin.h"
 #include "misc.h"
 #include "dircache.h"
+#include "internal_storage.h"
 #ifdef HAVE_TAGCACHE
 #include "tagcache.h"
 #include "tagtree.h"
@@ -310,7 +311,7 @@ int main(void)
     start_menu_next();
 #endif
 #ifdef HAVE_NAND_PRESENT
-    nand_open_background();     /* the menu comes first, then the flash */
+    internal_tell();
 #endif
     root_menu();
 }
@@ -572,7 +573,11 @@ static void save_cpu_pauses(void)
 {
     if (!sdguard_on_nowait())
         return;
-    if (cpu_pauses_to_save())
+    bool save = cpu_pauses_to_save();
+#ifdef HAVE_NAND_PRESENT
+    save |= internal_to_save();
+#endif
+    if (save)
     {
         settings_save();
         call_storage_idle_notifys(true);    /* not later: now */

@@ -36,6 +36,7 @@
 #include "talk.h"
 #include "misc.h"
 #include "action.h"
+#include "internal_storage.h"
 #include "debug.h"
 #include "backlight.h"
 
@@ -415,7 +416,8 @@ static bool playlist_viewer_init(struct playlist_viewer * viewer,
     if (!file && !is_playing)
     {
         /* Try to restore the list from control file */
-        if (playlist_resume() == -1)
+        if (!internal_open_list(PLAYLIST_CONTROL_FILE) ||
+            playlist_resume() == -1)
         {
             /* Nothing to view, exit */
             splash(HZ, ID2P(LANG_CATALOG_NO_PLAYLISTS));

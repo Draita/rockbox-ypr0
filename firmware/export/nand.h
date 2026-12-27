@@ -51,8 +51,17 @@ bool nand_readonly(IF_MD_NONVOID(int drive));
 #ifdef HAVE_NAND_PRESENT
 bool nand_present(IF_MD_NONVOID(int drive));
 void nand_set_led_enabled(bool enabled);
-bool nand_open(void);
-void nand_open_background(void);
+enum nand_state
+{
+    NAND_CLOSED,        /* never touched, or it can be opened again */
+    NAND_OPENING,
+    NAND_OPEN,
+    NAND_REFUSED,       /* until the next start */
+};
+enum nand_state nand_state(void);
+void nand_open(void);
+void nand_take_away(bool for_good);
+bool nand_working(void);    /* it is being opened or read */
 bool nand_hold(bool on);
 #endif
 

@@ -24,6 +24,7 @@
 #include <stdbool.h>
 
 #include "config.h"
+#include "internal_storage.h"
 #include "action.h"
 #include "audio.h"
 #include "playlist.h"
@@ -1171,7 +1172,7 @@ static bool play_bookmark(const char* bookmark)
         sound_set_pitch(resume_info.pitch);
         dsp_set_timestretch(resume_info.speed);
 #endif
-        if (!warn_on_pl_erase())
+        if (!internal_open_list(global_temp_buffer) || !warn_on_pl_erase())
             return false;
         bool success = bookmark_play(global_temp_buffer, resume_info.resume_index,
                              resume_info.resume_elapsed, resume_info.resume_offset,

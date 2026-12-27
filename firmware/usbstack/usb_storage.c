@@ -192,7 +192,11 @@
                         : storage_write_sectors(IF_MD(lun,) start, count, buf))
 #else
 #define NUM_LUNS            NUM_DRIVES
+#ifdef HAVE_NAND_PRESENT
+#define lun_count()         1       /* the PC only gets the card */
+#else
 #define lun_count()         storage_num_drives()
+#endif
 #define lun_removable(lun)  storage_removable(lun)
 #define lun_in_slot(lun)    storage_present(lun)
 #define lun_disk_present(lun) check_disk_present(IF_MD(lun))
@@ -581,6 +585,9 @@ static void usb_storage_notify_hotswap(int volume,bool inserted)
 #ifdef HAVE_MULTIDRIVE
 void usb_set_skip_first_drive(bool skip)
 {
+#ifdef HAVE_NAND_PRESENT
+    skip = false;       /* there is no other */
+#endif
     skip_first = skip;
 }
 #endif

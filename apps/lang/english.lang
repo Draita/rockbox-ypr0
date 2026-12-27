@@ -17483,3 +17483,20 @@
     samsungypr0n: "Off until Restart"
   </voice>
 </phrase>
+<phrase>
+  id: LANG_INTERNAL_STORAGE
+  desc: system settings, the YP-R0's own memory can be opened to read
+  user: core
+  <source>
+    *: none
+    samsungypr0n: "Internal Storage"
+  </source>
+  <dest>
+    *: none
+    samsungypr0n: "Internal Storage"
+  </dest>
+  <voice>
+    *: none
+    samsungypr0n: "Internal Storage"
+  </voice>
+</phrase>

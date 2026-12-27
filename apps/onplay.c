@@ -42,6 +42,7 @@
 #include "onplay.h"
 #include "filetypes.h"
 #include "fileop.h"
+#include "internal_storage.h"
 #include "open_plugin.h"
 #include "plugin.h"
 #include "bookmark.h"
@@ -580,6 +581,8 @@ static void splash_failed(int lang_what, int err)
 
 static bool clipboard_cut(void)
 {
+    if (internal_refuses(selected_file.path))
+        return false;
     return clipboard_clip(&clipboard, selected_file.path, selected_file.attr,
                           PASTE_CUT);
 }

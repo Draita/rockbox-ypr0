@@ -24,12 +24,15 @@
  * flash-ypr0n.c, which only reads. Nothing here writes, erases or waits
  * without a limit.
  *
- * The flash is opened (up to 20 s, the controller and the maps) in a thread
- * after the first screen is there, or by the USB cable thread (up to 5 s)
- * before a PC is told of the drives. If that thread fails it tries once more,
- * a minute later, and when the sleep or the cable cut it short as well. Then the storage thread is told that drive 1 came,
- * as for a card. Until then there is no drive 1 and no volume, and when the
- * flash is refused (the reason is in the RAM log) there never is.
+ * Nothing touches the flash before nand_open(), which only the owner's own doing
+ * calls (apps/internal_storage.c): not the start, not a PC. That opens it in a
+ * thread (up to 20 s, the controller and the maps). Then the storage thread is
+ * told that drive 1 came, as for a card. Until then there is no drive 1 and no
+ * volume, and when the flash is refused (the reason is in the RAM log) there is
+ * none until the next start.
+ *
+ * All work on the flash is done at the CPU's full speed and voltage, and the
+ * CPU doesn't stop meanwhile, see work().
  */
 
 #include "config.h"
@@ -50,64 +53,79 @@
 /* One of these at a time: opening, a read, the sleep, the power off */
 static struct semaphore nand_free;
 static bool held;
-static bool cut_short;      /* an opening made room for something else */
+static volatile bool cut_short; /* an opening made room for something else */
 static bool locks_ready;
-static bool thread_started;
 static long opener_stack[0x1000 / sizeof(long)];
 
-/* Opens the flash (it may be open already) and tells the storage thread when
- * this call did it. A USB handover that has the flash first leaves it to the
- * storage layer to mount it when the PC is done. */
-static bool open_flash(long ticks)
+static volatile enum nand_state state;
+static volatile bool working;
+
+/* Around opening and every read. The CPU's speed and voltage are only changed
+ * by threads, or from an interrupt to the highest for good. One page is read
+ * without another thread in between, so nothing changes in the middle of it
+ * anyway; with this it doesn't between the pages either. The flash controller
+ * has its own clock, which follows neither. */
+static void work(bool on)
 {
-    if (!locks_ready)
-        return false;
-    bool other = semaphore_wait(&nand_free, 0) != OBJ_WAIT_SUCCEEDED;
-    if (other)
-    {
-        cut_short = true;
-        ftl_open_within(ticks);
-        if (semaphore_wait(&nand_free, ticks + HZ) != OBJ_WAIT_SUCCEEDED)
-            return false;
-    }
-    /* If the other thread was at it, what that found counts: nobody waits for
-     * two of them */
-    bool was = flash_ypr0n_sectors() != 0;
-    bool ok = was || (!other && flash_ypr0n_open(ticks));
-    semaphore_release(&nand_free);
-    if (ok && !was)
-        queue_broadcast(SYS_HOTSWAP_INSERTED, 1);   /* drive 1 */
-    return ok;
+    if (on)
+        cpu_boost(true);
+    working = on;
+    if (!on)
+        cpu_boost(false);
 }
 
-bool nand_open(void)
+bool nand_working(void)
 {
-    return open_flash(FLASH_OPEN_USB);
+    return working;
+}
+
+enum nand_state nand_state(void)
+{
+    return state;
 }
 
 static void opener(void)
 {
-    sleep(HZ);          /* the first screen and a resumed song go first */
-    for (int tries = 0; tries < 2; )
+    if (semaphore_wait(&nand_free, HZ) == OBJ_WAIT_SUCCEEDED)
     {
         cut_short = false;
-        if (open_flash(FLASH_OPEN_LATER))
-            break;
-        if (!cut_short)
-            tries++;
-        sleep(60*HZ);
+        work(true);
+        bool ok = flash_ypr0n_open(FLASH_OPEN_LATER);
+        work(false);
+        semaphore_release(&nand_free);
+        /* What came in between doesn't count, it can be tried again */
+        state = ok ? NAND_OPEN : cut_short ? NAND_CLOSED : NAND_REFUSED;
+        if (ok)
+            queue_broadcast(SYS_HOTSWAP_INSERTED, 1);   /* drive 1 */
     }
+    else
+        state = NAND_CLOSED;
     thread_exit();
 }
 
-/* Once, after the menu is there. Never holds up the start. */
-void nand_open_background(void)
+/* Returns at once. nand_state() tells how it goes. */
+void nand_open(void)
 {
-    if (thread_started || !locks_ready)
+    if (state != NAND_CLOSED || !locks_ready)
         return;
-    thread_started = true;
-    create_thread(opener, opener_stack, sizeof(opener_stack), 0, "flash open"
-                  IF_PRIO(, PRIORITY_BACKGROUND) IF_COP(, CPU));
+    state = NAND_OPENING;
+    if (!create_thread(opener, opener_stack, sizeof(opener_stack), 0,
+                       "flash open" IF_PRIO(, PRIORITY_BACKGROUND)
+                       IF_COP(, CPU)))
+        state = NAND_CLOSED;
+}
+
+/* As a card that is taken out. for_good: until the next start. */
+void nand_take_away(bool for_good)
+{
+    if (state != NAND_OPEN ||
+        semaphore_wait(&nand_free, HZ*2) != OBJ_WAIT_SUCCEEDED)
+        return;
+    flash_ypr0n_close();
+    state = for_good ? NAND_REFUSED : NAND_CLOSED;
+    semaphore_release(&nand_free);
+    ramlog_puts("flash: closed");
+    queue_broadcast(SYS_HOTSWAP_EXTRACTED, 1);
 }
 
 /* Sleep and power off: no read is under way while it is held. A read that
@@ -130,7 +148,7 @@ bool nand_hold(bool on)
     if (semaphore_wait(&nand_free, 0) != OBJ_WAIT_SUCCEEDED)
     {
         cut_short = true;
-        ftl_open_within(0);     /* opener() does it again later */
+        ftl_open_within(0);     /* opening it stops */
         if (semaphore_wait(&nand_free, HZ) != OBJ_WAIT_SUCCEEDED)
             return false;
     }
@@ -182,12 +200,17 @@ int nand_read_sectors(int drive, sector_t start, int count, void *buf)
     if (start > UINT32_MAX || !locks_ready)
         return -1;
     semaphore_wait(&nand_free, TIMEOUT_BLOCK);
+    work(true);
     int rc = flash_ypr0n_read((uint32_t)start, count, buf);
-    /* Nothing can be read any more until it is opened again, which the next
-     * USB cable does. So the drive goes away, as a card that is taken out. */
+    work(false);
+    /* Nothing can be read any more until it is opened again. So the drive goes
+     * away, as a card that is taken out. */
     bool gone = rc && nfc_gave_up() && flash_ypr0n_sectors();
     if (gone)
+    {
         flash_ypr0n_close();
+        state = NAND_REFUSED;
+    }
     semaphore_release(&nand_free);
     if (gone)
     {

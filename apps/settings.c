@@ -35,6 +35,7 @@
 #include "crc32.h"
 #include "sound.h"
 #include "settings.h"
+#include "internal_storage.h"
 #ifdef HAVE_COMPOSITE_VIDEO_OUT
 #include "videoout.h"
 #endif
@@ -1242,6 +1243,11 @@ void settings_apply(bool read_disk)
 #ifdef YPR0N_IDLE_WFI_SAFE
     global_settings.cpu_pauses = cpu_pauses_start(global_settings.cpu_pauses);
     cpu_pauses_set(global_settings.cpu_pauses);
+#endif
+#ifdef HAVE_NAND_PRESENT
+    global_settings.internal_storage =
+        internal_start(global_settings.internal_storage);
+    internal_set(global_settings.internal_storage);
 #endif
 #if defined(HAVE_GENERAL_PURPOSE_LED)
     led_hw_on();

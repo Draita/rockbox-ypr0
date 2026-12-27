@@ -28,6 +28,9 @@
  * finds it: the player was reset in there. */
 #define PAUSE_ADDR      0x4041fc00
 #define PAUSE_MAGIC     0x49465730  /* "0WFI" in memory */
+/* The same while the internal storage is open, or being opened */
+#define INTERNAL_ADDR   0x4041fc10
+#define INTERNAL_MAGIC  0x444e414e  /* "NAND" in memory */
 
 #define MARKER_MAGIC    0x4b4d3052  /* "R0MK" in memory */
 

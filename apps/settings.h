@@ -972,6 +972,9 @@ struct user_settings
 #ifdef YPR0N_IDLE_WFI_SAFE
     int cpu_pauses;
 #endif
+#ifdef HAVE_NAND_PRESENT
+    bool internal_storage;
+#endif
 };
 
 /* global settings */

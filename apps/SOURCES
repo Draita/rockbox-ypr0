@@ -43,6 +43,9 @@ menus/sound_menu.c
 menus/time_menu.c
 #endif
 misc.c
+#ifdef HAVE_NAND_PRESENT
+internal_storage.c
+#endif
 open_plugin.c
 onplay.c
 playlist.c

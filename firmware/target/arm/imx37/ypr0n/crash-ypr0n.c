@@ -176,8 +176,17 @@ static void look_at_pauses(void)
 }
 #endif
 
+#ifdef HAVE_NAND_PRESENT
+static bool reset_while_open, internal_off, internal_save;
+#endif
+
 void crash_look(bool watchdog)
 {
+#ifdef HAVE_NAND_PRESENT
+    volatile uint32_t *mark = (uint32_t *)UNCACHED_ADDR(INTERNAL_ADDR);
+    reset_while_open = *mark == INTERNAL_MAGIC;
+    *mark = 0;
+#endif
 #ifdef YPR0N_IDLE_WFI_SAFE
     look_at_pauses();
 #endif
@@ -387,6 +396,65 @@ bool cpu_pauses_to_save(void)
 }
 #endif
 
+#ifdef HAVE_NAND_PRESENT
+#define INTERNAL_FILE   ROCKBOX_DIR "/internal.open"
+
+static bool internal_open;
+
+static void internal_file(void)
+{
+#ifdef HAVE_GUARDED_WRITES
+    if (!sdguard_on_nowait())
+        return;
+#endif
+    if (file_exists(INTERNAL_FILE) == internal_open)
+        return;
+    if (!internal_open)
+    {
+        remove(INTERNAL_FILE);
+        return;
+    }
+    int fd = open(INTERNAL_FILE, O_WRONLY|O_CREAT|O_TRUNC, 0666);
+    if (fd >= 0)
+        close(fd);
+}
+
+void internal_mark(bool on)
+{
+    *(volatile uint32_t *)UNCACHED_ADDR(INTERNAL_ADDR) = on ? INTERNAL_MAGIC : 0;
+    internal_open = on;
+    internal_file();
+}
+
+bool internal_start(bool setting)
+{
+    static bool done;
+
+    if (done)
+        return setting;
+    done = true;
+    if (!reset_while_open && !file_exists(INTERNAL_FILE))
+        return setting;
+    ramlog_printf("flash: the last start ended with it open (%s). The setting "
+                  "is off now", reset_while_open ? "memory" : "file");
+    internal_off = setting;
+    internal_save = true;
+    return false;
+}
+
+bool internal_turned_off(void)
+{
+    return internal_off;
+}
+
+bool internal_to_save(void)
+{
+    bool save = internal_save;
+    internal_save = false;
+    return save;
+}
+#endif
+
 #define LINES_FILE      ROCKBOX_DIR "/native-log.txt"
 #define LINES_OLD       ROCKBOX_DIR "/native-log-old.txt"
 #define LINES_MAX       0x100000
@@ -442,6 +510,9 @@ void native_log_save(void)
 
 void crash_switch_off(void)
 {
+#ifdef HAVE_NAND_PRESENT
+    internal_mark(false);
+#endif
 #ifdef YPR0N_IDLE_WFI_SAFE
     pauses_on = false;
     cpu_pauses_file();

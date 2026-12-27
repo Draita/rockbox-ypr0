@@ -47,6 +47,7 @@
 #include "screens.h"
 #include "talk.h"
 #include "yesno.h"
+#include "internal_storage.h"
 
 #define MAX_SHORTCUT_NAME 64
 #define SHORTCUTS_HDR "[shortcut]"
@@ -748,6 +749,8 @@ int do_shortcut_menu(void *ignored)
         switch (sc->type)
         {
         case SHORTCUT_PLAYLISTMENU:
+            if (!internal_open(sc->u.path))
+                break;
             if (!file_exists(sc->u.path))
                 splash(HZ, ID2P(LANG_NO_FILES));
             else
@@ -758,6 +761,8 @@ int do_shortcut_menu(void *ignored)
                                           NULL);
             break;
         case SHORTCUT_FILE:
+            if (!internal_open(sc->u.path))
+                break;
             if (!file_exists(sc->u.path))
             {
                 splash(HZ, ID2P(LANG_NO_FILES));

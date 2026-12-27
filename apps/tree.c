@@ -77,6 +77,7 @@
 #include "appevents.h"
 
 #include "root_menu.h"
+#include "internal_storage.h"
 
 static struct gui_synclist tree_lists;
 
@@ -966,7 +967,8 @@ static int dirbrowse(void)
                         attr = entry->attr;
 
                         ft_assemble_path(buf, sizeof(buf), currdir, entry->name);
-
+                        if (!internal_open(buf))
+                            break;
                     }
                     onplay_result = onplay(buf, attr, curr_context, hotkey, customaction);
                 }
@@ -1121,6 +1123,11 @@ int rockbox_browse(struct browse_context *browse)
     tc.sort_dir = global_settings.sort_dir;
 
     reload_dir = true;
+
+    /* Not when it is only what was selected in the root the last time */
+    if (!tc.out_of_tree && browse && browse->root && browse->root[0] &&
+        strchr(browse->root + 1, PATH_SEPCH) && !internal_open(browse->root))
+        browse->root = PATH_ROOTSTR;
 
     if (tc.out_of_tree > 0)
     {

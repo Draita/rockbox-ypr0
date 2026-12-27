@@ -32,6 +32,7 @@
 #include "sound.h"
 #include "pcm_sink.h"
 #include "settings.h"
+#include "internal_storage.h"
 #ifdef HAVE_COMPOSITE_VIDEO_OUT
 #include "videoout.h"
 #endif
@@ -2552,6 +2553,11 @@ const struct settings_list settings[] = {
     CHOICE_SETTING(0, cpu_pauses, LANG_CPU_PAUSES, CPU_PAUSES_ON, "cpu pauses",
                    "off,on,not now", cpu_pauses_set, 3, ID2P(LANG_OFF),
                    ID2P(LANG_ON), ID2P(LANG_OFF_UNTIL_RESTART)),
+#endif
+
+#ifdef HAVE_NAND_PRESENT
+    OFFON_SETTING(0, internal_storage, LANG_INTERNAL_STORAGE, true,
+                  "internal storage", internal_set),
 #endif
 
     /* Customizable list */

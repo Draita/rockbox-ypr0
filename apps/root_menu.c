@@ -22,6 +22,7 @@
 #include <stdbool.h>
 #include "string-extra.h"
 #include "config.h"
+#include "internal_storage.h"
 #include "appevents.h"
 #include "menu.h"
 #include "root_menu.h"
@@ -317,7 +318,8 @@ static int wpsscrn(void* param)
                global_status.resume_index,
                (unsigned long)global_status.resume_crc32,
                (unsigned long)global_status.resume_offset);
-        if (playlist_resume() != -1)
+        if (internal_open_list(PLAYLIST_CONTROL_FILE) &&
+            playlist_resume() != -1)
         {
             playlist_resume_track(global_status.resume_index,
                 global_status.resume_crc32,
@@ -333,6 +335,7 @@ static int wpsscrn(void* param)
 #endif
         splash(HZ*2, ID2P(LANG_NOTHING_TO_RESUME));
     else if (yesno_pop(ID2P(LANG_REPLAY_FINISHED_PLAYLIST)) &&
+             internal_open_list(PLAYLIST_CONTROL_FILE) &&
              playlist_resume() != -1)
     {
         playlist_start(0, 0, 0);

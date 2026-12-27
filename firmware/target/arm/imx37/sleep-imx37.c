@@ -27,6 +27,9 @@
 #include "ascodec-target.h"
 #include "imx37.h"
 #include "ccm-imx37.h"
+#ifdef HAVE_NAND_PRESENT
+#include "nand.h"
+#endif
 #include "gpio-imx37.h"
 #include "pcm-ypr0n.h"
 #include "ramlog.h"
@@ -303,6 +306,10 @@ void imx37_idle(void)
     /* With a cable there is no battery to save, and the sound card gets 1000
      * packets a second */
     bool wfi = idle_allowed && !pcm_ypr0n_by_cpu() && !gpio_read(1, 26);
+#ifdef HAVE_NAND_PRESENT
+    if (nand_working())     /* between two pages of the internal flash */
+        return;
+#endif
 
 #ifdef HAVE_ADJUSTABLE_CPU_FREQ
     /* Never at 0.85 V */

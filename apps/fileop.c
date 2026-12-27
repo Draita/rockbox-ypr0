@@ -35,6 +35,7 @@
 #include "pathfuncs.h"
 
 #include "settings.h"
+#include "internal_storage.h"
 #include "lang.h"
 #include "yesno.h"
 #include "splash.h"
@@ -497,7 +498,8 @@ static int copy_move_directory(struct file_op_params *src,
 /* Copy or move a file or directory see: file_op_flags */
 int copy_move_fileobject(const char *src_path, const char *dst_path, unsigned int flags)
 {
-    if (!src_path[0])
+    if (!src_path[0] || internal_refuses(dst_path) ||
+        (!(flags & PASTE_COPY) && internal_refuses(src_path)))
         return FORC_NOOP;
 
     struct file_op_params src, dst;
@@ -565,6 +567,9 @@ int copy_move_fileobject(const char *src_path, const char *dst_path, unsigned in
 
 int create_dir(void)
 {
+    if (internal_refuses(getcwd(NULL, 0)))
+        return FORC_NOOP;
+
     int rc;
     char dirname[MAX_PATH];
     size_t pathlen = path_append(dirname, getcwd(NULL, 0), PA_SEP_HARD,
@@ -583,6 +588,9 @@ int create_dir(void)
 /* share code for file and directory deletion, saves space */
 int delete_fileobject(const char *selected_file)
 {
+    if (internal_refuses(selected_file))
+        return FORC_NOOP;
+
     int rc;
     struct file_op_params param;
     init_file_op(&param, selected_file, NULL);
@@ -619,6 +627,9 @@ int delete_fileobject(const char *selected_file)
 
 int rename_file(const char *selected_file)
 {
+    if (internal_refuses(selected_file))
+        return FORC_NOOP;
+
     int rc;
     char newname[MAX_PATH];
     char *newext = NULL;

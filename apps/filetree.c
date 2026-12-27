@@ -53,6 +53,7 @@
 #include "radio.h"
 #endif
 #include "wps.h"
+#include "internal_storage.h"
 
 static struct compare_data
 {
@@ -149,6 +150,8 @@ bool ft_play_playlist(char* pathname, char* dirname, char* filename)
     if (res == BOOKMARK_CANCEL || res == BOOKMARK_DO_RESUME || !warn_on_pl_erase())
         return false;
 
+    /* Without it the rest of the list still plays */
+    (void)internal_open_list(pathname);
     splash(0, ID2P(LANG_WAIT));
 
     if (playlist_create(dirname, filename) != -1)
@@ -424,6 +427,24 @@ int ft_load(struct tree_context* c, const char* tempdir)
         if (dir_attr) /* count the remaining dirs */
             c->dirsindir++;
     }
+#ifdef HAVE_NAND_PRESENT
+    /* The internal storage is there to choose before it is open */
+    char volume[VOL_MAX_LEN + 1];
+    struct entry *extra = tree_get_entry_at(c, files_in_dir);
+    if (extra && *c->dirfilter != SHOW_PLUGINS &&
+        !strcmp(tempdir ? tempdir : c->currdir, PATH_ROOTSTR) &&
+        internal_offer(volume) &&
+        (int)strlen(volume) <= c->cache.name_buffer_size - name_buffer_used - 1)
+    {
+        extra->attr = ATTR_DIRECTORY | ATTR_VOLUME;
+        extra->time_write = 0;
+        extra->name = core_get_data(c->cache.name_buffer_handle) +
+                      name_buffer_used;
+        strcpy(extra->name, volume);
+        ++files_in_dir;
+        c->dirsindir++;
+    }
+#endif
     c->filesindir = files_in_dir;
     c->dirlength = files_in_dir;
     closedir(dir);
@@ -584,6 +605,8 @@ int ft_enter(struct tree_context* c)
     int file_attr = file->attr;
     ft_assemble_path(buf, sizeof(buf), c->currdir, file->name);
     if (file_attr & ATTR_DIRECTORY) {
+        if (!internal_open(buf))
+            return rc;
         memcpy(c->currdir, buf, sizeof(c->currdir));
         if ( c->dirlevel < MAX_DIR_LEVELS )
             c->selected_item_history[c->dirlevel] = c->selected_item;

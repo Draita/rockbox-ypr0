@@ -83,7 +83,13 @@ Samsung's code unlocks them itself when it runs next.
 
 ## As a USB drive
 With `-DYPR0N_USB -DYPR0N_FLASH_READ` a PC gets two drives: the card as before, and internal storage, write protected.
-Rockbox itself doesn't use it. `usb-ypr0n.c` opens the flash when a cable is in, before the PC is told of anything, and
+With `-DYPR0N_FLASH_VOLUME` as well, Rockbox has it as a second drive, "Internal", only to read, and a PC doesn't get it.
+Nothing at the start touches the flash. It opens when the owner goes there or plays something from it
+(`apps/internal_storage.c`), with a message, in some seconds. If that fails it stays closed until the next start. If the
+player stops without a normal end while it is open (a mark in the RAM, and the file `internal.open`), the next start turns
+the setting "Internal Storage" off and says so. All work on the flash is done at 532 MHz and 1.05 V, without CPU pauses.
+
+Without that option, Rockbox itself doesn't use it. `usb-ypr0n.c` opens the flash when a cable is in, before the PC is told of anything, and
 closes it when USB is off again. If it is refused, `usb_storage.c` reports the card alone. Ejecting it leaves the
 card's drive as it is. NEO-GHOST (stl2) and stl1 can't be reached.
 

@@ -392,7 +392,8 @@ MENUITEM_SETTING(usb_keypad_mode, &global_settings.usb_keypad_mode, NULL);
 #if defined(USB_ENABLE_AUDIO) || defined(HAVE_HOST_USB_AUDIO)
 MENUITEM_SETTING(usb_audio, &global_settings.usb_audio, NULL);
 #endif
-#if defined(USB_ENABLE_STORAGE) && defined(HAVE_MULTIDRIVE)
+#if defined(USB_ENABLE_STORAGE) && defined(HAVE_MULTIDRIVE) && \
+    !defined(HAVE_NAND_PRESENT)
 MENUITEM_SETTING(usb_skip_first_drive, &global_settings.usb_skip_first_drive, NULL);
 #endif
 
@@ -445,7 +446,8 @@ MAKE_MENU(usb_menu, ID2P(LANG_USB_MENU), 0, Icon_NOICON,
 #if defined(USB_ENABLE_AUDIO) || defined(HAVE_HOST_USB_AUDIO)
             &usb_audio,
 #endif
-#if defined(USB_ENABLE_STORAGE) && defined(HAVE_MULTIDRIVE)
+#if defined(USB_ENABLE_STORAGE) && defined(HAVE_MULTIDRIVE) && \
+    !defined(HAVE_NAND_PRESENT)
             &usb_skip_first_drive,
 #endif
 #ifdef HAVE_USB_MODE
@@ -459,6 +461,9 @@ MENUITEM_SETTING(sleep_on_power, &global_settings.sleep_on_power, NULL);
 #ifdef YPR0N_IDLE_WFI_SAFE
 MENUITEM_SETTING(cpu_pauses, &global_settings.cpu_pauses, NULL);
 #endif
+#ifdef HAVE_NAND_PRESENT
+MENUITEM_SETTING(internal_storage, &global_settings.internal_storage, NULL);
+#endif
 
 MAKE_MENU(system_menu, ID2P(LANG_SYSTEM),
           0, Icon_System_menu,
@@ -467,6 +472,9 @@ MAKE_MENU(system_menu, ID2P(LANG_SYSTEM),
 #endif
 #ifdef YPR0N_IDLE_WFI_SAFE
             &cpu_pauses,
+#endif
+#ifdef HAVE_NAND_PRESENT
+            &internal_storage,
 #endif
 #if (BATTERY_CAPACITY_INC > 0) || defined(HAVE_USB_CHARGING_ENABLE)
             &battery_menu,
@@ -515,7 +523,8 @@ MAKE_MENU(system_menu, ID2P(LANG_SYSTEM),
 #endif
 #if defined(USB_ENABLE_HID) || \
     defined(USB_ENABLE_AUDIO) || defined(HAVE_HOST_USB_AUDIO) || \
-    (defined(USB_ENABLE_STORAGE) && defined(HAVE_MULTIDRIVE)) || \
+    (defined(USB_ENABLE_STORAGE) && defined(HAVE_MULTIDRIVE) && \
+    !defined(HAVE_NAND_PRESENT)) || \
     defined(HAVE_USB_MODE)
             &usb_menu,
 #endif

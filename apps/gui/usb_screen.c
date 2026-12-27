@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include "action.h"
+#include "internal_storage.h"
 #include "font.h"
 #ifdef HAVE_REMOTE_LCD
 #include "lcd-remote.h"
@@ -365,7 +366,8 @@ void gui_usb_screen_run(bool early_usb, intptr_t seqnum)
         /* Not pretty, reload all settings so fonts are loaded again correctly */
         settings_apply(true);
         /* Reload playlist */
-        playlist_resume();
+        if (!internal_missing(PLAYLIST_CONTROL_FILE))
+            playlist_resume();
     }
 
     FOR_NB_SCREENS(i)
