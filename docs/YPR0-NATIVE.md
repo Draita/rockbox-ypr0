@@ -798,8 +798,9 @@ says "switched on" (0x10).
 So after a freeze: wait until the player is off, press Power shortly (not long) and
 soon. The RAM was still good after 18 and 35 s; longer isn't measured. What starts
 then, the normal Rockbox with `-DYPR0N_BOX_SAVER` or the debug build, saves the report.
-Start the same Rockbox first that froze: the mark of a CPU pause (`PAUSE_ADDR`) is used up
-by whichever starts first, and that one switches "CPU pauses" off for itself only.
+Whichever Rockbox starts saves it. The mark of a CPU pause (`PAUSE_ADDR`) is used up by the
+one that starts first, which switches "CPU pauses" off for itself only: put that on again
+by hand if wanted.
 Pieces that the RAM lost are left out, by their checksums; with a damaged header the
 whole box is lost.
 

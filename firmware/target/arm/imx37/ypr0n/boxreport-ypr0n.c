@@ -267,9 +267,9 @@ void box_report(const struct box_bank *bank, int max_lines)
     say(" After a freeze the player goes off by itself. Press Power shortly then, and "
         "soon:\n this is in RAM, that lasted 35 s without power, longer isn't "
         "measured. Don't hold it.\n");
-    say(" Start the SAME Rockbox first that froze: if it was in "
-        "a pause of the CPU, the first\n one to start sees that, and switches the pauses "
-        "off for itself only.\n");
+    say(" Let Rockbox start, whichever does: it saves this. After a "
+        "freeze in a pause of the CPU\n it now has \"CPU Pauses when Idle\" off: put "
+        "it on again if wanted.\n");
 
     for (int l = 0; l < LISTS; l++)
     {
