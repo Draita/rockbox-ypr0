@@ -89,16 +89,39 @@ void box_walk_start(struct box_walk *w, const struct box_list *l)
     w->n = l->count;
 }
 
+int64_t box_asleep_in(const struct box_event *e)
+{
+    return e->kind == BOX_SLEPT ? (e->a & ~BOX_ROUNDS) * 1000ll : 0;
+}
+
+int64_t box_gap(uint32_t from, const struct box_event *to)
+{
+    const uint32_t gap = to->time - from;
+
+    if (to->kind != BOX_SLEPT)
+        return gap;
+    if (to->a & BOX_ROUNDS)
+        return gap + to->b * 1000ll;
+    return (uint32_t)(gap - to->b) + box_asleep_in(to);
+}
+
 /* The next older one, false: there is none */
 bool box_walk_back(struct box_walk *w)
 {
     const bool first = w->n == w->l->count;
-    const uint32_t later = w->e.time;
+    const struct box_event later = w->e;
 
     while (--w->n >= 0)
         if (box_list_get(w->l, w->n, &w->e))
         {
-            w->age = first ? w->l->newest_age : w->age + (later - w->e.time);
+            if (first)
+            {
+                w->age = w->l->newest_age;
+                w->slept = 0;
+                return true;
+            }
+            w->age += box_gap(w->e.time, &later);
+            w->slept += box_asleep_in(&later);
             return true;
         }
     return false;
@@ -112,7 +135,8 @@ bool box_walk_on(struct box_walk *w)
     while (++w->n < w->l->count)
         if (box_list_get(w->l, w->n, &w->e))
         {
-            w->age -= w->e.time - before;
+            w->age -= box_gap(before, &w->e);
+            w->slept -= box_asleep_in(&w->e);
             return true;
         }
     return false;
@@ -122,9 +146,33 @@ bool box_last_of(const struct box_list *l, struct box_walk *w)
 {
     box_walk_start(w, l);
     while (box_walk_back(w))
-        if (w->e.kind != BOX_TIME)
+        if (w->e.kind != BOX_TIME && w->e.kind != BOX_SLEPT)
             return true;
     return false;
+}
+
+/* us, if it never came out of the sleep */
+static int64_t end_sleep(const struct box_bank *bank, const struct box_live *live)
+{
+    return bank->head.live_session == bank->head.session ?
+           live->asleep * 1000000ll : 0;
+}
+
+/* us from `base`, a time before this list's event `from`, to its newest one.
+ * Its newest_age is 0 now. */
+static int64_t since(const struct box_list *l, uint32_t base, uint16_t from,
+                     bool all, int64_t *slept)
+{
+    struct box_walk w;
+    int64_t us = 0;
+
+    box_walk_start(&w, l);
+    while (box_walk_back(&w) && (all || (int16_t)(w.e.number - from) >= 0))
+    {
+        us = w.age + box_gap(base, &w.e);
+        *slept = w.slept + box_asleep_in(&w.e);
+    }
+    return us;
 }
 
 /* Fills in newest_age of the lists too */
@@ -133,6 +181,7 @@ void box_find_end(const struct box_bank *bank, const struct box_live *live,
 {
     int64_t after[LISTS];               /* us: the newest event after `base` */
     uint32_t base = bank->head.start_time;
+    int64_t slept = end_sleep(bank, live);
     struct box_walk w;
 
     end->has_live = bank->head.live_session == bank->head.session;
@@ -155,7 +204,11 @@ void box_find_end(const struct box_bank *bank, const struct box_live *live,
         if (!end->has_live)
             after[l] = (int32_t)(w.e.time - base);
         else if (!end->ticked || (int16_t)(w.e.number - at_tick) >= 0)
-            after[l] = (uint32_t)(w.e.time - base);
+        {
+            int64_t s = 0;
+            after[l] = since(&lists[l], base, at_tick, !end->ticked, &s);
+            slept = MAX(slept, s);
+        }
         else
             after[l] = -(int64_t)(uint32_t)(base - w.e.time);
         end->dead = MAX(end->dead, after[l]);
@@ -163,10 +216,11 @@ void box_find_end(const struct box_bank *bank, const struct box_live *live,
     for (int l = 0; l < LISTS; l++)
         lists[l].newest_age = end->dead - after[l];
 
-    end->seconds = end->dead / 1000000;
+    end->awake = MAX(end->dead - slept, 0);
+    end->seconds = end->awake / 1000000;
     if (end->ticked)
     {
-        end->seconds = ((uint64_t)live->tick * (1000000 / HZ) + end->dead) /
+        end->seconds = ((uint64_t)live->tick * (1000000 / HZ) + end->awake) /
                        1000000;
         if (!live->waits)
             end->main_age = end->dead + (int64_t)(live->tick - live->progress) *
@@ -180,7 +234,7 @@ void box_find_end(const struct box_bank *bank, const struct box_live *live,
             box_walk_start(&w, &lists[l]);
             while (box_walk_back(&w))
             {
-                uint32_t seconds = w.age / 1000000 +
+                uint32_t seconds = (w.age - w.slept) / 1000000 +
                                    (w.e.kind == BOX_TIME ? w.e.a / HZ : 0);
                 end->seconds = MAX(end->seconds, seconds);
             }

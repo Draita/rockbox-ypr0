@@ -54,12 +54,12 @@ int box_line(char *buf, int size, const struct box_event *e, int64_t age,
     static const char * const steps[] =
     {
         ", waits for the bus", ", sets up", ", sends it", ", waits for the answer",
-        ", data", ", card busy"
+        ", data", ", card busy", ", step not recorded (sd detail is off)"
     };
     static const char * const damage[] = { "code", "copy of code", "gap", "stack" };
     const uint32_t a = e->a, b = e->b;
     const int slot = e->thread & BOX_SLOT;
-    char what[110], end[50], name[9] = "";
+    char what[110], end[64], name[9] = "";
 
     if (live && slot < BOX_THREADS)
         for (int i = 0; i < 8; i++)
@@ -168,6 +168,9 @@ int box_line(char *buf, int size, const struct box_event *e, int64_t age,
     case BOX_TIME:
         snprintf(what, sizeof (what), "(time mark, %lu min after the start)",
                  (unsigned long)a / (HZ * 60));
+        break;
+    case BOX_SLEPT:
+        snprintf(what, sizeof (what), "(was asleep for %lu s)", (unsigned long)(a & ~BOX_ROUNDS) / 1000);
         break;
     default:
         snprintf(what, sizeof (what), "? %d %lx %lx", e->kind,

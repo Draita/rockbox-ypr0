@@ -754,6 +754,7 @@ static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
         }
         ticks += step;
         info->seconds = seconds_before + (ticks >> 15);
+        box_asleep(info->seconds);
 
         bool clock_came = clock && srtc_alarm_came();
         bool timer_came = level != SLEEP_STOP && (GPT_SR & GPT_OF2);
@@ -936,6 +937,7 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
             wake = now;
         else
         {
+            box_sleeps();
             if (wake >= 0)
                 wake = sleep_rounds(level, max_seconds, check, &saved.lp, clock,
                                     info);
@@ -947,6 +949,7 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
                 wake = sleep_rounds(level, max_seconds, check, &saved.lp, clock,
                                     info);
             }
+            box_slept();
         }
         box_text("slp:put back");
         put_back(&saved);

@@ -764,11 +764,12 @@ and the next start writes it as text to `/.rocknative/debug/NNN.txt` (the newest
 | 0x40540000 | a copy of code and constants, for the memory check |
 
 A bank has a layout number; one of a build with another layout is kept and named in
-the RAM log, not read. A damaged header gives a line there too.
+the RAM log, not read. When there is no place left, the oldest of those goes. A damaged header gives a line there too.
 
 The clock (GPTCNT) is back at 0 after 71 minutes. So the report compares no times:
 it goes back from the newest event, and each list gets a mark every 30 minutes. The
-length of a session is counted in ticks. `ypr0n/test/box/run.sh` tests that with the
+length of a session is counted in ticks. Asleep there are none, so after a sleep
+each list gets a mark with how long it was. `ypr0n/test/box/run.sh` tests that with the
 real code, for sessions from 3 s to three days.
 
 A bank that isn't saved is never used again; when all four are taken the session
@@ -797,7 +798,7 @@ or save. The reset reason can't be used: the player says "switched on" each time
 | Switch | Default | |
 |---|---|---|
 | `charge 350 mA` | off | on: 350 mA. Off: 55 mA |
-| `idle stops cpu` | off | on: WFI when idle |
+| `idle stops cpu` | as built | on: WFI when idle. Default on with `-DYPR0N_IDLE_WFI` |
 | `usb audio` | off | on: the setting counts. Off: always the drive |
 | `deep sleep` | off | on: level 3. Off: level 1 |
 | `memory check` | on | code, constants, free RAM and stacks, a round in some seconds |

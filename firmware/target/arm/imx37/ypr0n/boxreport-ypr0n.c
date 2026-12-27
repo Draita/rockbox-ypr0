@@ -271,7 +271,7 @@ void box_report(const struct box_bank *bank, int max_lines)
     }
     box_find_end(bank, &live, lists, &at_end);
     const bool has_live = at_end.has_live;
-    const long dead = at_end.dead / 1000;
+    const long dead = at_end.awake / 1000;
 
     say("  The session lasted %s%lu s, without the time asleep\n", has_live ? "" : "at least ",
         (unsigned long)at_end.seconds);
@@ -279,13 +279,16 @@ void box_report(const struct box_bank *bank, int max_lines)
         say("  %d events are damaged: the RAM was without power for a while, "
             "so this may be a normal power-off. Others can be wrong without "
             "showing it\n", damaged);
+    if (has_live && live.asleep)
+        say("  IT WAS ASLEEP, for %lu s until the last round. In deep sleep the "
+            "times below leave that out\n", (unsigned long)live.asleep);
     if (!has_live)
         say("  The newest state was lost: other sessions came after it\n");
     else if (!live.tick)
         say("  The timer's interrupt had not started yet\n");
     else if (dead > 30)
         say("  The timer's interrupt was dead: its last one came %ld ms before "
-            "the last event. Or it slept in between, see the events\n", dead);
+            "the last event\n", dead);
     else
         say("  The timer's interrupt ran until the last event, or stopped less "
             "than 30 ms before it. From then on nothing is known: if a watchdog "
@@ -312,7 +315,7 @@ void box_report(const struct box_bank *bank, int max_lines)
             say("  The main thread was waiting for a button\n");
         else
             say("  The main thread was last seen %ld ms before the last sign of "
-                "life\n", (long)(at_end.main_age / 1000));
+                "life\n", (long)((at_end.main_age - at_end.dead + at_end.awake) / 1000));
         say("  Rounds of the memory check: %lu\n",
             (unsigned long)live.memory_rounds);
         tell_cost(bank, &live, lists);
@@ -357,7 +360,7 @@ void box_report(const struct box_bank *bank, int max_lines)
         /* both by the clock in the power chip, which runs on */
         long gap = LIVE->clock - (long)(LIVE->clock_tick / HZ) -
                    (live.clock + (long)((live.tick - live.clock_tick) / HZ) +
-                    dead / 1000);
+                    (long)(at_end.dead / 1000000));
         say("  From the last sign of life to the present start: about %ld s\n", gap);
     }
     say(" Lines of the menu, if it came that far, are in the RAM log below. "

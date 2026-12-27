@@ -33,9 +33,14 @@
 
 #define SWITCH_FILE "/.rocknative/debug.txt"
 
+#ifdef YPR0N_IDLE_WFI
+#define IDLE_DEFAULT (1u << SW_IDLE_WFI)    /* as the normal build then does */
+#else
+#define IDLE_DEFAULT 0
+#endif
 /* Names: box_switch_name() */
 #define DEFAULTS    (1u << SW_MEMORY_CHECK | 1u << SW_FAST_EVENTS | \
-                     1u << SW_SD_DETAIL)
+                     1u << SW_SD_DETAIL | IDLE_DEFAULT)
 
 struct kept { uint32_t magic, values, check; };
 #define KEPT        ((volatile struct kept *)BOX_AT(BOX_SWITCHES))

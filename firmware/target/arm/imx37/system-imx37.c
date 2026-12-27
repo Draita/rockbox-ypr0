@@ -219,10 +219,10 @@ void system_wfi_is_wait(void)
 }
 
 /** Start **/
-#if defined(YPR0N_IDLE_WFI_SAFE) && !defined(BOOTLOADER)
-#define IDLE_NAME   "stops the CPU, L1 off"
-#elif defined(YPR0N_BOX)
+#ifdef YPR0N_BOX
 #define IDLE_NAME   "by a switch, below"
+#elif defined(YPR0N_IDLE_WFI_SAFE) && !defined(BOOTLOADER)
+#define IDLE_NAME   "stops the CPU, L1 off"
 #else
 #define IDLE_NAME   "runs on"
 #endif

@@ -53,6 +53,7 @@ enum box_place box_place(int n)
                                                            PLACE_EMPTY;
 }
 
+static uint32_t let_go;                 /* session, by box_start() */
 static int damaged;                     /* used again by box_start() */
 
 void box_places_log(void)
@@ -71,6 +72,10 @@ void box_places_log(void)
             h->magic = 0;
         }
     }
+    if (let_go)
+        ramlog_printf("box: session %lu of another build made place for this one",
+                      (unsigned long)let_go);
+    let_go = 0;
     if (damaged)
         ramlog_printf("box: %d with a damaged header, given up", damaged);
     damaged = 0;
@@ -172,6 +177,17 @@ void box_start(uint32_t reset_reason)
         {
             use = BOX_AT(BOX_BANKS + i * BOX_BANK_SIZE);
             damaged += box_place(i) == PLACE_DAMAGED;
+        }
+    }
+    /* No place: this build can't save one of another layout, the oldest goes */
+    for (int i = 0; i < BOX_BANK_COUNT && (!use || let_go); i++)
+    {
+        struct box_bank *other = BOX_AT(BOX_BANKS + i * BOX_BANK_SIZE);
+        if (box_place(i) == PLACE_OTHER_BUILD &&
+            (!use || other->head.session < use->head.session))
+        {
+            use = other;
+            let_go = MAX(use->head.session, 1u);
         }
     }
     if (!use)

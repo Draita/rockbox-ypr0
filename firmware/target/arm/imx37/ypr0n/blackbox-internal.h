@@ -88,7 +88,7 @@ struct box_live
     uint32_t tick, tick_time, tick_pc, progress;
     uint32_t counts[2];     /* of each list, 16 bits: what is newer came later */
     uint32_t waits;         /* the main thread waits for a button, that's fine */
-    uint32_t spare2;
+    uint32_t asleep;        /* s, in imx37_sleep(). The first tick after it: 0 */
     uint32_t session;
     uint32_t clock, clock_tick;     /* the power chip's seconds, read when */
     uint32_t memory_rounds;
@@ -100,10 +100,9 @@ struct box_live
 
 struct box_head
 {
-    /* These three stay as they are in every version, so that a build can tell
-     * a box of another one */
-    uint32_t magic, layout, layout_check;
-    uint32_t session;
+    /* These four stay as they are in every version, so that a build can tell
+     * a box of another one, and which is the oldest */
+    uint32_t magic, layout, layout_check, session;
     char version[48];
     uint32_t reset_reason;
     struct start_marker marker;         /* as the guard and the menu left it */
@@ -117,7 +116,7 @@ struct box_head
     uint32_t event_ns;                  /* what one costs, measured */
 };
 #define BOX_MAGIC       0x584f4252      /* "RBOX" in memory */
-#define BOX_LAYOUT      2               /* another number for any change here, or
+#define BOX_LAYOUT      3               /* another number for any change here, or
                                          * of the enums in blackbox-ypr0n.h */
 
 struct box_bank
@@ -185,8 +184,16 @@ struct box_walk
     struct box_event e;
     int n;                              /* e is this one */
     int64_t age;
+    int64_t slept;                      /* us asleep, between e and the newest */
 };
 
+/* us from an event to the next one of its list. For BOX_SLEPT that is the time
+ * asleep and what was before it: b is what GPTCNT made of the sleep. With
+ * BOX_ROUNDS in a there are events of the sleep itself, b: ms GPTCNT missed. */
+#define BOX_ROUNDS      (1u << 31)
+int64_t box_gap(uint32_t from, const struct box_event *to);
+/* us of it asleep, 0 for other events */
+int64_t box_asleep_in(const struct box_event *e);
 void box_walk_start(struct box_walk *w, const struct box_list *l);
 /* The next older one, the first time the newest. False: there is none. */
 bool box_walk_back(struct box_walk *w);
@@ -198,6 +205,7 @@ struct box_ending
 {
     bool has_live, ticked;
     int64_t dead;                       /* us: last sign of life after the last tick */
+    int64_t awake;                      /* us: of that, not asleep */
     int64_t main_age;                   /* us: the main thread was seen */
     uint32_t seconds;                   /* that the session lasted */
 };

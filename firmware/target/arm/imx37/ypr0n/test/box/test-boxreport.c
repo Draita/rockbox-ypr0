@@ -150,8 +150,111 @@ static void session(double minutes, double sd_stops, int dead, int waits, bool l
     }
 }
 
+/* 20 s awake, one read of the card at 10 s, asleep, then `after` ms awake and it
+ * hangs; ticks: they came again. in: it never came out of the sleep. stop: the
+ * clock stood still. As box_sleeps(), box_asleep() and box_slept() do it. */
+static void sleeper(uint32_t asleep, int after, bool ticks, bool in, bool stop)
+{
+    const uint64_t start = 0xf0000000ull;
+    uint64_t gpt = 0, from;
+    struct box_live *l;
+    char name[100], text[120];
+    long t;
+
+    memset(test_ram, 0, sizeof (test_ram));
+    memset(counts, 0, sizeof (counts));
+    bank = (struct box_bank *)(test_ram + 0x10000);
+    l = &bank->live;
+    bank->head.session = bank->head.live_session = 7;
+    bank->head.start_time = (uint32_t)start;
+    now = start;
+    for (t = 1; t <= 2000 + (ticks ? after / 10 : 0); t++)
+    {
+        now += 10000;
+        l->tick = l->progress = t;
+        l->tick_time = l->threads_time = (uint32_t)now;
+        l->counts[0] = (counts[0] & 0xffff) | counts[1] << 16;
+        l->counts[1] = (counts[2] & 0xffff) | counts[3] << 16;
+        l->asleep = 0;
+        if (t == 1000)
+            put(LIST_SD, BOX_SD, 17 | 1 << 6 | 1 << 28, 0);
+        put(LIST_FAST, BOX_SWITCH, 1, 0);
+        if (t != 2000)
+            continue;
+        from = now;
+        for (uint32_t s = 0; s < asleep; )
+        {
+            uint32_t round = MIN(asleep - s, 60);
+            put(LIST_RARE, BOX_TEXT, 0x3a706c73, 0x74696177);
+            now += stop ? 300 : round * 1000000ull;
+            s += round;
+            l->asleep = s;
+        }
+        gpt = now - from;
+        if (in)
+            break;
+        for (int i = 0; i < LISTS; i++)
+        {
+            bool on = !stop;
+            if (i == LIST_RARE)
+                put(i, BOX_SLEPT, asleep * 1000 | BOX_ROUNDS,
+                    on ? 0 : asleep * 1000 - (uint32_t)(gpt / 1000));
+            else
+                put(i, BOX_SLEPT, asleep * 1000, gpt);
+        }
+        l->asleep = 0;
+    }
+    if (!ticks && !in)
+        now += after * 1000ull;
+    put(LIST_RARE, BOX_I2C, 0x46 | 1 << 9, 0x99);
+
+    out_len = 0;
+    box_report(bank, 9000);
+    out[out_len] = 0;
+    snprintf(name, sizeof (name), "asleep %u s, then %d ms, ticks %d, in it %d, "
+             "clock stops %d", (unsigned)asleep, after, ticks, in, stop);
+    printf("%s\n", name);
+    snprintf(text, sizeof (text), "session lasted %d s,", 20 + (in ? 0 : after / 1000));
+    expect(name, text);
+    expect(name, "UNFINISHED: -0.000");
+    if (in)
+    {
+        snprintf(text, sizeof (text), "IT WAS ASLEEP, for %u s", (unsigned)asleep);
+        expect(name, text);
+        return;
+    }
+    if (ticks || after <= 30)
+        expect(name, "interrupt ran until the last event");
+    else
+    {
+        char *d = strstr(out, "last one came ");
+        if (!d || abs(atoi(d + 14) - after) > 1)
+            expect(name, "the last tick's time");
+    }
+    snprintf(text, sizeof (text), "(was asleep for %u s)", (unsigned)asleep);
+    expect(name, text);
+    char *p = strstr(out, "Last SD command: -");
+    double age = p ? atof(p + 18) : 0, right = 10 + asleep + after / 1000.0;
+    if (age < right - 0.01 || age > right + 0.01)
+    {
+        bad++;
+        printf("  BAD: %s: card command %f s ago, is %f\n", name, age, right);
+    }
+}
+
 int main(void)
 {
+    static const uint32_t sleeps[] =
+        { 3, 60, 1800, 4294, 4290, 4300, 8590, 28800, 172800 };
+
+    for (unsigned int i = 0; i < ARRAYLEN(sleeps); i++)
+        for (int stop = 0; stop < 2; stop++)
+        {
+            sleeper(sleeps[i], 5000, true, false, stop);
+            sleeper(sleeps[i], 5000, false, false, stop);
+            sleeper(sleeps[i], 5, false, false, stop);
+            sleeper(sleeps[i], 0, false, true, stop);
+        }
     static const double lengths[] =
         { 0.05, 10, 29.99, 30, 35, 36, 40, 71, 72, 75, 143, 144, 150, 600, 4320 };
 

@@ -59,6 +59,7 @@ enum box_kind
     BOX_STUCK,      /* a: 1 main thread stuck, 0 goes on; b: ms */
     BOX_FAULT,      /* a: pc of a crash, b: lr */
     BOX_TIME,       /* a: tick. In each list every half hour, box_tick() */
+    BOX_SLEPT,      /* a: ms asleep, b: see box_gap(), and BOX_ROUNDS */
     BOX_KINDS
 };
 enum box_damage { DAMAGE_CODE, DAMAGE_COPY, DAMAGE_GAP, DAMAGE_STACK };
@@ -87,7 +88,7 @@ enum box_switch
 enum box_sd_step        /* what a command is about to do */
 {
     SD_STEP_IDLE, SD_STEP_SETUP, SD_STEP_SEND, SD_STEP_ANSWER, SD_STEP_DATA,
-    SD_STEP_BUSY
+    SD_STEP_BUSY, SD_STEP_UNKNOWN   /* without SW_SD_DETAIL */
 };
 
 /* boxfile-ypr0n.c: main thread, once the card may be written */
@@ -127,6 +128,10 @@ void box_idle(void);                        /* core_sleep() */
 void box_progress(void);                    /* of the main thread */
 void box_main_waits(void);                  /* for a button: may take long */
 void box_main_is(unsigned int id);
+/* Sleep, without a tick: it begins, after each wait, it is over */
+void box_sleeps(void);
+void box_asleep(uint32_t seconds);
+void box_slept(void);
 void box_clock(uint32_t seconds);           /* read from the power chip */
 
 /* memcheck-ypr0n.c: has something changed memory that must stay the same? */
@@ -155,6 +160,9 @@ extern volatile bool box_test_now;
 #define box_sd_end(rc)                      do { } while (0)
 #define box_data(w, d, i, p)                do { } while (0)
 #define box_data_done()                     do { } while (0)
+#define box_sleeps()                        do { } while (0)
+#define box_asleep(s)                       do { } while (0)
+#define box_slept()                         do { } while (0)
 #define BOX_TEST_HANG(n)                    do { } while (0)
 #endif
 

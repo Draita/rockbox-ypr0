@@ -22,6 +22,7 @@
  * an access that never ends is still the last thing that is in it. */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "config.h"
 #include "system.h"
@@ -99,7 +100,7 @@ static uint32_t record(int list, enum box_kind kind, uint32_t a, uint32_t b)
 {
     int cpsr = irq_off();
 
-    if (list == LIST_FAST && kind != BOX_TIME)
+    if (list == LIST_FAST && kind != BOX_TIME && kind != BOX_SLEPT)
     {
         if (fast_frozen || fast_left <= 0 || !box_on(SW_FAST_EVENTS))
         {
@@ -129,15 +130,15 @@ uint32_t box_event(enum box_kind kind, uint32_t a, uint32_t b)
 int box_recent(int list, int want, struct box_event *e, int64_t *age)
 {
     int n = MIN(want, (int)MIN(counts[list], (uint32_t)sizes[list]));
-    uint32_t later = GPTCNT;
+    const uint32_t later = GPTCNT;
     int64_t sum = 0;
 
     for (int i = n - 1; i >= 0; i--)
     {
         uint32_t number = counts[list] - (n - i);
         e[i] = starts[list][number & (sizes[list] - 1)];
-        sum += later - e[i].time;
-        later = e[i].time;
+        sum += i < n - 1 ? box_gap(e[i].time, &e[i + 1]) :
+                           (int64_t)(later - e[i].time);
         age[i] = sum;
     }
     return n;
@@ -199,6 +200,8 @@ static uint32_t sd_event, sd_a, sd_time, data_event, data_a;
 void box_sd(int command, int blocks, bool write, uint32_t argument)
 {
     sd_a = command | MIN(blocks, 255) << 6 | write << 14 | slept << 15;
+    if (!box_on(SW_SD_DETAIL))
+        sd_a |= SD_STEP_UNKNOWN << 16;
     slept = false;
     sd_time = GPTCNT;
     sd_event = box_event(BOX_SD, sd_a, argument);
@@ -217,7 +220,7 @@ void box_sd_end(int rc)
 {
     volatile struct box_event *e = find(sd_event);
     if (e)
-        e->a = sd_a | result(rc, sd_time);
+        e->a = (sd_a & 0xffff) | result(rc, sd_time);
     sd_event = 0;
     box_data_done();
 }
@@ -336,6 +339,50 @@ void box_clock(uint32_t seconds)
         return;
     LIVE->clock_tick = current_tick;
     LIVE->clock = seconds;
+}
+
+/** Sleep: hours without a tick, and GPTCNT goes on in some levels only **/
+
+static uint32_t sleep_from, sleep_last;
+static uint64_t sleep_gpt;              /* us, what GPTCNT told */
+
+void box_sleeps(void)
+{
+    sleep_from = sleep_last = GPTCNT;
+    sleep_gpt = 0;
+}
+
+void box_asleep(uint32_t seconds)
+{
+    uint32_t now = GPTCNT;
+
+    sleep_gpt += now - sleep_last;
+    sleep_last = now;
+    if (!mine)
+        return;
+    LIVE->asleep = seconds;
+    box_drain();
+}
+
+void box_slept(void)
+{
+    if (!mine)
+        return;
+    const uint32_t seconds = LIVE->asleep;
+    box_asleep(seconds);
+    /* GPTCNT is exact, if it went on */
+    int64_t difference = sleep_gpt - seconds * 1000000ll;
+    bool went_on = llabs(difference) < 2000000 + seconds * 1000ll;
+    uint32_t ms = went_on ? sleep_gpt / 1000 : seconds * 1000;
+
+    for (int l = 0; l < LISTS; l++)
+        if (l == LIST_RARE)     /* has the steps of each round */
+            record(l, BOX_SLEPT, ms | BOX_ROUNDS,
+                   went_on ? 0 : ms - (uint32_t)(sleep_gpt / 1000));
+        else
+            record(l, BOX_SLEPT, ms, sleep_last - sleep_from);
+    LIVE->asleep = 0;
+    box_drain();
 }
 
 /* The main thread stands still: on the screen, until it goes on or the
