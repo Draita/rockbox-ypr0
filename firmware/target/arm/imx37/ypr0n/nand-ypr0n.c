@@ -27,7 +27,7 @@
  * The flash is opened (up to 20 s, the controller and the maps) in a thread
  * after the first screen is there, or by the USB cable thread (up to 5 s)
  * before a PC is told of the drives. If that thread fails it tries once more,
- * a minute later. Then the storage thread is told that drive 1 came,
+ * a minute later, and when the sleep or the cable cut it short as well. Then the storage thread is told that drive 1 came,
  * as for a card. Until then there is no drive 1 and no volume, and when the
  * flash is refused (the reason is in the RAM log) there never is.
  */
@@ -45,11 +45,10 @@
 #include "flash-ypr0n.h"
 #include "ftl-ypr0n.h"
 
-/* One of these at a time: a read, the sleep, the power off */
+/* One of these at a time: opening, a read, the sleep, the power off */
 static struct semaphore nand_free;
 static bool held;
-/* Opening, one at a time; it says whether this one opened it */
-static struct mutex open_lock;
+static bool cut_short;      /* an opening made room for something else */
 static bool locks_ready;
 static bool thread_started;
 static long opener_stack[0x1000 / sizeof(long)];
@@ -61,11 +60,19 @@ static bool open_flash(long ticks)
 {
     if (!locks_ready)
         return false;
-    ftl_open_within(ticks);     /* if the other thread is at it */
-    mutex_lock(&open_lock);
+    bool other = semaphore_wait(&nand_free, 0) != OBJ_WAIT_SUCCEEDED;
+    if (other)
+    {
+        cut_short = true;
+        ftl_open_within(ticks);
+        if (semaphore_wait(&nand_free, ticks + HZ) != OBJ_WAIT_SUCCEEDED)
+            return false;
+    }
+    /* If the other thread was at it, what that found counts: nobody waits for
+     * two of them */
     bool was = flash_ypr0n_sectors() != 0;
-    bool ok = flash_ypr0n_open(ticks);
-    mutex_unlock(&open_lock);
+    bool ok = was || (!other && flash_ypr0n_open(ticks));
+    semaphore_release(&nand_free);
     if (ok && !was)
         queue_broadcast(SYS_HOTSWAP_INSERTED, 1);   /* drive 1 */
     return ok;
@@ -79,10 +86,14 @@ bool nand_open(void)
 static void opener(void)
 {
     sleep(HZ);          /* the first screen and a resumed song go first */
-    if (!open_flash(FLASH_OPEN_LATER))
+    for (int tries = 0; tries < 2; )
     {
+        cut_short = false;
+        if (open_flash(FLASH_OPEN_LATER))
+            break;
+        if (!cut_short)
+            tries++;
         sleep(60*HZ);
-        open_flash(FLASH_OPEN_LATER);
     }
     thread_exit();
 }
@@ -114,8 +125,13 @@ bool nand_hold(bool on)
         }
         return true;
     }
-    if (semaphore_wait(&nand_free, HZ) != OBJ_WAIT_SUCCEEDED)
-        return false;
+    if (semaphore_wait(&nand_free, 0) != OBJ_WAIT_SUCCEEDED)
+    {
+        cut_short = true;
+        ftl_open_within(0);     /* opener() does it again later */
+        if (semaphore_wait(&nand_free, HZ) != OBJ_WAIT_SUCCEEDED)
+            return false;
+    }
     return held = true;
 }
 
@@ -124,7 +140,6 @@ int nand_init(void)
     if (!locks_ready)
     {
         semaphore_init(&nand_free, 1, 1);
-        mutex_init(&open_lock);
         locks_ready = true;
     }
     return 0;           /* the flash opens later, see above */
