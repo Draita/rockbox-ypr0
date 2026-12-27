@@ -221,6 +221,37 @@ static int rom_load(void)
     return 0;
 }
 
+/* A new file is written first and renamed over the old one, so a flat battery
+ * or a full card cannot ruin the old save. size < 0: the size is not known. */
+static int save_new(const char *file, void (*put)(int fd), long size)
+{
+    char tmp[sizeof(sramfile) + 4];
+    int fd, ok;
+
+    snprintf(tmp, sizeof(tmp), "%s.tmp", file);
+    fd = open(tmp, O_WRONLY|O_CREAT|O_TRUNC, 0666);
+    if (fd < 0) return -1;
+    put(fd);
+    ok = size < 0 || (long)lseek(fd, 0, SEEK_END) == size;
+    ok = close(fd) == 0 && ok;
+    if (ok && rb->rename(tmp, file) == 0)
+        return 0;
+    rb->remove(tmp);
+    return -1;
+}
+
+static void put_sram(int fd) { write(fd, ram.sbank, 8192*mbc.ramsize); }
+static void put_rtc(int fd) { rtc_save_internal(fd); }
+static void put_state(int fd) { savestate(fd); }
+
+static uint32_t sram_crc(void)
+{
+    return rb->crc_32(ram.sbank, 8192*mbc.ramsize, 0xffffffff);
+}
+
+static uint32_t sram_crc_saved;
+static int sn_locked;   /* the saved place could not be read: not written over */
+
 static int sram_load(void)
 {
     int fd;
@@ -231,36 +262,72 @@ static int sram_load(void)
     ram.loaded = 1;
 
     fd = open(sramfile, O_RDONLY);
-    if (fd<0) return -1;
-    read(fd,ram.sbank, 8192*mbc.ramsize);
+    if (fd<0)
+    {
+        /* there, but it cannot be opened: not written over */
+        if (rb->file_exists(sramfile)) ram.loaded = 0;
+        return -1;
+    }
+    /* a short save is not written over either */
+    if (read(fd,ram.sbank, 8192*mbc.ramsize) != 8192*mbc.ramsize)
+        ram.loaded = 0;
     close(fd);
-    
+    if (!ram.loaded)
+        rb->splash(HZ*3, "The save file could not be read: it will not be written over");
+    if (mbc.ramsize)
+        sram_crc_saved = sram_crc();
+
     return 0;
 }
 
 
 static int sram_save(void)
 {
-    int fd;
+    uint32_t crc;
 
     /* If we crash before we ever loaded sram, DO NOT SAVE! */
     if (!mbc.batt || !ram.loaded || !mbc.ramsize)
         return -1;
-    fd = open(sramfile, O_WRONLY|O_CREAT|O_TRUNC, 0666);
-    if (fd<0) return -1;
-    write(fd,ram.sbank, 8192*mbc.ramsize);
-    close(fd);
-    
+    crc = sram_crc();
+    if (crc == sram_crc_saved)
+        return 0;
+    if (save_new(sramfile, put_sram, 8192*mbc.ramsize) < 0)
+        return -1;
+    sram_crc_saved = crc;
     return 0;
+}
+
+/* Called often. The cartridge save is written once it has not changed for
+ * 5 seconds: a game that is still writing does not write the card. */
+void sram_autosave(void)
+{
+    static uint32_t seen;
+    static long tick;
+    static bool warned;
+    long now = *rb->current_tick;
+    uint32_t crc;
+
+    if (!mbc.batt || !ram.loaded || !mbc.ramsize || TIME_BEFORE(now, tick + 5*HZ))
+        return;
+    tick = now;
+    crc = sram_crc();
+    if (crc == seen && crc != sram_crc_saved)
+    {
+        if (sram_save() < 0 && !warned)
+        {
+            warned = true;
+            rb->splash(HZ*2, "Could not write the save file");
+        }
+        else
+            warned = false;
+    }
+    seen = crc;
 }
 
 static void rtc_save(void)
 {
-    int fd;
     if (!rtc.batt) return;
-    if ((fd = open(rtcfile, O_WRONLY|O_CREAT|O_TRUNC, 0666))<0) return;
-    rtc_save_internal(fd);
-    close(fd);
+    save_new(rtcfile, put_rtc, -1);
 }
 
 static void rtc_load(void)
@@ -272,20 +339,36 @@ static void rtc_load(void)
     close(fd);
 }
 
-void sn_save(void)
+/* size of a place file, as savestate() writes it */
+long sn_size(void)
 {
-    int fd;    
-    if ((fd = open(snfile, O_WRONLY | O_CREAT, 0666)) < 0)
-        return;
-    savestate(fd);
-    close(fd);
+    int irl = hw.cgb ? 8 : 2;
+    int vrl = hw.cgb ? 4 : 2;
+    return 4096L * (1 + irl + vrl + (mbc.ramsize << 1));
 }
 
+/* the place to go on from: written when the game is left */
+void sn_save(void)
+{
+    if (sn_locked) return;
+    save_new(snfile, put_state, sn_size());
+}
+
+/* the place to go on from: read at the start. One of the wrong size is not
+ * read, and is not written over either. */
 void sn_load(void)
 {
-    int fd;    
+    int fd;
     if ((fd = open(snfile, O_RDONLY, 0666)) < 0)
         return;
+    if ((long)lseek(fd, 0, SEEK_END) != sn_size())
+    {
+        sn_locked = 1;
+        close(fd);
+        rb->splash(HZ*3, "The saved place could not be read: starting again");
+        return;
+    }
+    lseek(fd, 0, SEEK_SET);
     loadstate(fd);
     close(fd);
 }
@@ -296,6 +379,8 @@ void cleanup(void)
         errno != EROFS) /* else the core has said so */
         rb->splash(HZ*2, "Could not save the game");
     rtc_save();
+    /* Quit, Power off and sleep all end here: the place to go on from */
+    sn_save();
     /* IDEA - if error, write emergency savestate..? */
 }
 
