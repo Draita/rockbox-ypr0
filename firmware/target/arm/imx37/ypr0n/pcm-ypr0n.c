@@ -264,6 +264,7 @@ static struct channel_descriptor dma_cd =
 };
 
 static bool dma_on;                 /* false: the interrupt does it */
+static bool dma_ready;              /* its channel is set up */
 static unsigned int dma_slot;       /* the next one to use, 0 or 1 */
 static const char *dma_piece;       /* the last one given to the SDMA */
 static size_t dma_piece_size;       /* 0 when it has been read */
@@ -432,6 +433,28 @@ static void dma_watch(void)
     restore_irq(old);
 }
 
+static bool dma_set_up(void)
+{
+    /* audio_ypr0n_init() has given it access to the SSI */
+    if (!dma_ready && sdma_init() &&
+        sdma_channel_init(DMA_CHANNEL, &dma_cd, dma_bd))
+    {
+        sdma_channel_set_priority(DMA_CHANNEL, DMA_PRIORITY);
+        dma_ready = true;
+    }
+    return dma_ready;
+}
+
+bool pcm_ypr0n_dma_off(void)
+{
+    if (playing)
+        return false;
+    if (dma_ready)
+        sdma_channel_close(DMA_CHANNEL);
+    dma_ready = false;
+    return sdma_close();
+}
+
 static bool dma_play(const void *addr, size_t size)
 {
     if (!dma_on)
@@ -444,7 +467,7 @@ static bool dma_play(const void *addr, size_t size)
     sdma_channel_stop(DMA_CHANNEL);
     restore_irq(old);
 
-    bool good = sdma_channel_reset(DMA_CHANNEL);
+    bool good = dma_set_up() && sdma_channel_reset(DMA_CHANNEL);
 
     old = disable_irq_save();
     if (!good)
@@ -486,12 +509,10 @@ static void dma_stop(void)
 
 static void dma_init(void)
 {
-    /* audio_ypr0n_init() has given it access to the SSI */
-    dma_on = sdma_init() && sdma_channel_init(DMA_CHANNEL, &dma_cd, dma_bd);
+    dma_on = dma_set_up();
     ramlog_puts(dma_on ? "sound: DMA" : "sound: no DMA");
     if (!dma_on)
         return;
-    sdma_channel_set_priority(DMA_CHANNEL, DMA_PRIORITY);
     tick_add_task(dma_watch);
 }
 

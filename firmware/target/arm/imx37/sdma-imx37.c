@@ -305,6 +305,29 @@ bool sdma_init(void)
     return true;
 }
 
+bool sdma_close(void)
+{
+    if (!ready)
+        return true;
+    for (int i = 1; i < CH_NUM; i++)
+        if (channels[i].cd)
+            return false;
+
+    int old = disable_irq_save();
+    tzic_disable_int(INT_SDMA);
+    SDMA_STOP_STAT = 0xffffffff;
+    SDMA_RESET = 1;
+    bool good = wait_clear(0x24, 1);
+    if (good)
+    {
+        ready = false;
+        ccm_gate(CG_SPBA, false);
+        ccm_gate(CG_SDMA, false);
+    }
+    restore_irq(old);
+    return good;
+}
+
 /* Wait until a channel is done, false if it takes too long */
 bool sdma_channel_wait_nonblocking(unsigned int channel)
 {

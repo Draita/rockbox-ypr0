@@ -40,6 +40,12 @@ extern volatile struct pcm_ypr0n_stats pcm_ypr0n_stats;
 bool pcm_ypr0n_can_wait(void);
 void pcm_ypr0n_feed(void);
 
+#ifdef PCM_YPR0N_SDMA
+/* Nothing may play. The SDMA is as before its first use then, the next sound
+ * sets it up again. False if that fails. */
+bool pcm_ypr0n_dma_off(void);
+#endif
+
 /* audio-ypr0n.c: clocks, pads and signal routing. Leaves the headphones
  * muted. */
 void audio_ypr0n_init(void);

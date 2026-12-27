@@ -109,6 +109,9 @@ struct channel_descriptor
 /* May be called by every user, only the first call does something. Resets the
  * SDMA, so whatever Linux left running in it is gone. */
 bool sdma_init(void);
+/* With all channels closed: as before sdma_init(), in reset and its clock as
+ * found. False if it doesn't get there. */
+bool sdma_close(void);
 bool sdma_read_words(uint32_t *buf, uint32_t start, int count);
 bool sdma_write_words(const uint32_t *buf, uint32_t start, int count);
 void sdma_channel_set_priority(unsigned int channel, unsigned int priority);

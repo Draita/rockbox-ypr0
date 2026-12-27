@@ -796,6 +796,15 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
     /* Switching the screen off took time. The pins remember from here on, the
      * tick has counted until here. */
     watch_pins(&saved);
+#if defined(PCM_YPR0N_SDMA) && !defined(BOOTLOADER)
+    /* The CCM asks the SDMA for its consent before the clocks stop. It gets it
+     * on the player from one in reset, nobody has seen it from one in use. */
+    if (!pcm_ypr0n_dma_off() && level > SLEEP_DOZE)
+    {
+        ramlog_puts("sleep: the SDMA doesn't stop. Level 1 instead");
+        level = SLEEP_DOZE;
+    }
+#endif
     wake = button_or_cable();
 #ifndef BOOTLOADER
     if (wake >= 0 && button_power_tapped())
