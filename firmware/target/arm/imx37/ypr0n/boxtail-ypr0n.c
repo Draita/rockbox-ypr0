@@ -111,12 +111,23 @@ static bool step(void)
 
 static volatile long made;              /* tick of the last whole one */
 static bool has_thread;
+static volatile bool busy;              /* the thread is in a step */
+
+static bool thread_step(void)
+{
+    busy = true;
+    asm volatile ("" : : : "memory");
+    const bool whole = step();
+    asm volatile ("" : : : "memory");
+    busy = false;
+    return whole;
+}
 
 static void tail_thread(void)
 {
     while (1)
     {
-        while (!step())
+        while (!thread_step())
             yield();
         made = current_tick;
         /* often at the start, when much happens */
@@ -127,8 +138,9 @@ static void tail_thread(void)
 /* From the tick */
 void box_tail_tick(void)
 {
-    /* The thread is never late in the middle of a step: that has no wait */
-    if (has_thread && TIME_BEFORE(current_tick, made + HZ*3/2))
+    /* Not in the middle of its step: that has no wait, so it can only hang
+     * there in an interrupt, and then there is no tick either */
+    if (busy || (has_thread && TIME_BEFORE(current_tick, made + HZ*3/2)))
         return;
 #if defined(HAVE_ADJUSTABLE_CPU_FREQ) && !defined(PCM_YPR0N_SDMA)
     /* Fill the sound's FIFO first, as cpufreq-imx37.c does */

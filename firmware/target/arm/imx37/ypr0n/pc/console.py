@@ -8,7 +8,7 @@
 Start it first, then the player, and then put the cable in: with the cable in at
 the start the player goes to LightROM. No driver and no Python package needed.
 Every line gets the PC's time and is written at once, so after a hang the last
-lines are there. When the player goes away it waits for it to come back.
+lines are there. The log is 300 MB at most, then parts in the middle go. When the player goes away it waits for it to come back.
 GPL v2 or later."""
 
 import base64
@@ -22,35 +22,36 @@ import time
 import zlib
 
 DEVICE = 'VID_04E8&PID_5126'
+PART = 50 << 20         # bytes in one file of the log
+PARTS = 6               # so many are kept, the first one and the newest
+
+
+def present(prefix, enumerator='USB'):
+    """Instance ids of the devices that are plugged in now and start with this."""
+    import ctypes
+    cfg = ctypes.WinDLL('cfgmgr32')
+    flags = 0x101               # of one enumerator, and only what is present
+    size = ctypes.c_ulong()
+    if cfg.CM_Get_Device_ID_List_SizeW(ctypes.byref(size), enumerator, flags):
+        return []
+    text = ctypes.create_unicode_buffer(size.value + 1)
+    if cfg.CM_Get_Device_ID_ListW(enumerator, text, size, flags):
+        return []
+    ids = text[:size.value].split('\0')
+    return [i for i in ids if i.upper().startswith(prefix.upper())]
 
 
 def find_port():
-    """COM port of the player, or None. Only reads the registry."""
+    """COM port of the player that is there now, or None. Changes nothing."""
     import winreg
-    present = set()
-    try:
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                            r'HARDWARE\DEVICEMAP\SERIALCOMM') as key:
-            for i in range(winreg.QueryInfoKey(key)[1]):
-                present.add(winreg.EnumValue(key, i)[1])
-    except OSError:
-        return None
-    root = r'SYSTEM\CurrentControlSet\Enum\USB'
-    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, root) as usb:
-        for i in range(winreg.QueryInfoKey(usb)[0]):
-            device = winreg.EnumKey(usb, i)
-            if not device.upper().startswith(DEVICE):
-                continue
-            with winreg.OpenKey(usb, device) as places:
-                for n in range(winreg.QueryInfoKey(places)[0]):
-                    try:
-                        with winreg.OpenKey(places, winreg.EnumKey(places, n) +
-                                            r'\Device Parameters') as key:
-                            port = winreg.QueryValueEx(key, 'PortName')[0]
-                    except OSError:
-                        continue
-                    if port in present:
-                        return port
+    for device in present('USB\\' + DEVICE):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                r'SYSTEM\CurrentControlSet\Enum' + '\\' + device +
+                                r'\Device Parameters') as key:
+                return winreg.QueryValueEx(key, 'PortName')[0]
+        except OSError:
+            continue            # the device as a whole, or no driver yet
     return None
 
 
@@ -111,13 +112,28 @@ class Log:
         self.folder = pathlib.Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.name = f'ypr0-{datetime.datetime.now():%Y%m%d-%H%M%S}'
-        self.file = open(self.folder / (self.name + '.txt'), 'w',
-                         encoding='utf-8', buffering=1)
+        self.parts = []
+        self.next_part()
         self.rest = b''
         self.rows = None
         self.pictures = 0
 
+    def next_part(self):
+        number = f'-part{self.count}' if self.parts else ''
+        path = self.folder / (self.name + number + '.txt')
+        if self.parts:
+            self.file.close()
+        self.file = open(path, 'w', encoding='utf-8', buffering=1)
+        self.count = 2 if not self.parts else self.count + 1
+        self.parts.append(path)
+        self.size = 0
+        if len(self.parts) > PARTS:
+            self.parts.pop(1).unlink(missing_ok=True)
+
     def line(self, text):
+        self.size += len(text) + 14
+        if self.size > PART:
+            self.next_part()
         self.file.write(f'{datetime.datetime.now():%H:%M:%S.%f}'[:-3] +
                         f' {text}\n')
 
@@ -140,7 +156,7 @@ class Log:
         """P size W H, P y base64 or =, P end"""
         try:
             if words[1] == 'size':
-                self.rows, self.size = [], (int(words[2]), int(words[3]))
+                self.rows, self.shape = [], (int(words[2]), int(words[3]))
             elif self.rows is None:
                 return
             elif words[1] != 'end':
@@ -148,7 +164,7 @@ class Log:
                     raise ValueError('a line is missing')
                 self.rows.append(self.rows[-1] if words[2] == '=' else
                                  self.colours(base64.b64decode(words[2])))
-            elif len(self.rows) != self.size[1]:
+            elif len(self.rows) != self.shape[1]:
                 raise ValueError('lines are missing')
             else:
                 self.pictures += 1
@@ -161,7 +177,7 @@ class Log:
             self.rows = None
 
     def colours(self, data):
-        if len(data) != self.size[0] * 3:
+        if len(data) != self.shape[0] * 3:
             raise ValueError('a line has another length')
         out = bytearray(data)
         out[0::3], out[2::3] = data[2::3], data[0::3]
@@ -172,7 +188,7 @@ class Log:
             return (struct.pack('>I', len(data)) + kind + data +
                     struct.pack('>I', zlib.crc32(kind + data)))
         return (b'\x89PNG\r\n\x1a\n' +
-                part(b'IHDR', struct.pack('>2I5B', *self.size, 8, 2, 0, 0, 0)) +
+                part(b'IHDR', struct.pack('>2I5B', *self.shape, 8, 2, 0, 0, 0)) +
                 part(b'IDAT', zlib.compress(b''.join(b'\0' + r
                                                      for r in self.rows))) +
                 part(b'IEND', b''))

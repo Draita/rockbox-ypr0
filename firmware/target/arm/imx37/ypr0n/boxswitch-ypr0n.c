@@ -18,7 +18,7 @@
  *
  ****************************************************************************/
 /* What can be switched on and off for a search on the player, without another
- * build: /.rocknative/debug.txt, lines of "name = on" or "name = off". The
+ * build: /.rocknative/debug/debug.txt, lines of "name = on" or "name = off". The
  * values of the last start count until the card is read; those are in RAM. If
  * they are not there, or the file is missing or damaged: the defaults. None of
  * them switches a protection off. */
@@ -28,10 +28,11 @@
 #include <strings.h>
 #include "config.h"
 #include "file.h"
+#include "kernel.h"
 #include "blackbox-internal.h"
 #include "ramlog.h"
 
-#define SWITCH_FILE "/.rocknative/debug.txt"
+#define SWITCH_FILE "/.rocknative/debug/debug.txt"
 
 /* As the normal build with the same options, but SW_IDLE_WFI and SW_CPU_SLOW are
  * always off: a build that stops the CPU when idle froze on a player. */
@@ -51,6 +52,7 @@ struct kept { uint32_t magic, values, check; };
 #define KEPT_CHECK(v) (~(v) ^ KEPT_MAGIC)
 
 static uint32_t values;
+static struct mutex one;        /* debug.txt: the menu, or the USB console */
 
 bool box_on(enum box_switch s)
 {
@@ -79,6 +81,7 @@ void box_switches_start(void)
 {
     uint32_t v = KEPT->values;
 
+    mutex_init(&one);
     if (KEPT->magic == KEPT_MAGIC && KEPT->check == KEPT_CHECK(v) &&
         v < 1u << SW_COUNT)
         use(v, "switches of the last start");
@@ -121,7 +124,7 @@ static bool read_line(char *line, uint32_t *v)
     return false;
 }
 
-void box_switches_read(void)
+static void read_file(void)
 {
     static char text[2048];
     uint32_t v = DEFAULTS;
@@ -163,9 +166,15 @@ void box_switches_read(void)
     memcheck_start();       /* if that was off until now */
 }
 
-bool box_switch_set(enum box_switch s)
+void box_switches_read(void)
 {
-    const uint32_t v = values ^ 1u << s;
+    mutex_lock(&one);
+    read_file();
+    mutex_unlock(&one);
+}
+
+static bool write_file(uint32_t v)
+{
     int fd = open(SWITCH_FILE, O_WRONLY|O_CREAT|O_TRUNC, 0666);
     bool good = fd >= 0;
 
@@ -174,7 +183,20 @@ bool box_switch_set(enum box_switch s)
     for (int i = 0; i < SW_COUNT && good; i++)
         good = fdprintf(fd, "%s = %s\n", box_switch_name(i),
                         v >> i & 1 ? "on" : "off") > 0;
-    good = close(fd) == 0 && good;
-    box_switches_read();        /* what is there now counts */
-    return good && values == v;
+    return close(fd) == 0 && good;
+}
+
+bool box_switch_set(enum box_switch s, bool on)
+{
+    mutex_lock(&one);
+    const uint32_t v = (values & ~(1u << s)) | (uint32_t)on << s;
+    bool good = v == values;
+    if (!good)
+    {
+        good = write_file(v);
+        read_file();            /* what is there now counts */
+        good = good && values == v;
+    }
+    mutex_unlock(&one);
+    return good;
 }

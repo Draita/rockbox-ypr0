@@ -21,7 +21,8 @@
  * Only with -DBOX_TEST=n and never on the player: 1 a loop in the main thread,
  * 2 it waits for ever, 3 a loop with interrupts off, 4 an I2C transfer, 5 a
  * command to the card, 6 back from sleep, 7 a loop in an interrupt, 9 the card's
- * data port, 8 a crash (a write to code, the MMU refuses it), 10 a write to a fixed place in free memory, no hang, 0 nothing.
+ * data port, 8 a crash (a write to code, the MMU refuses it), 10 a write to a fixed place in free memory, no hang,
+ * 11 test-guard.c, no hang, 0 nothing.
  * Only the first session does that; the ones after it switch off after 12 s. */
 
 #include "config.h"
@@ -55,6 +56,8 @@ static void test_tick(void)
     while (box_test_now);
 }
 
+void box_test_guard(void);
+
 /* In the main thread, when it waits for a button */
 void box_test(void)
 {
@@ -73,6 +76,10 @@ void box_test(void)
     if (done || TIME_BEFORE(current_tick, TEST_TICK))
         return;
     done = box_test_now = true;
+#if BOX_TEST == 11
+    box_test_guard();
+    return;
+#endif
 
     switch (BOX_TEST)
     {

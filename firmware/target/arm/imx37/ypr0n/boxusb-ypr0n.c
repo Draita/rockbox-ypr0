@@ -44,11 +44,16 @@
 
 #define BACKLOG     100         /* events of each list that the PC gets first */
 #define OPEN_US     50000       /* so long an operation may take before it shows */
-#define KEY_MOST    3000        /* ms. Enough to ask for sleep, not to force off. */
+#define KEY_MOST    3000        /* ms */
+#define POWER_MOST  1000        /* ms, too short to ask for sleep or power off */
+#define KEY_GAP     (HZ/5)      /* after each, so that they can't add up */
 
 static volatile bool port_open, opened_again;
 static char typed[256];         /* from the PC, a ring */
-static volatile unsigned int typed_in, typed_out;
+static volatile unsigned int typed_in, typed_out, typed_from;
+
+static volatile int key;        /* pressed by the PC, until key_end */
+static volatile long key_end;
 
 static bool fast_too, quiet;
 static uint32_t next[LISTS], log_at, lost;
@@ -60,6 +65,9 @@ static uint32_t now_gpt;
 void box_usb_open(bool open)
 {
     port_open = open;
+    key = 0;
+    if (open)
+        typed_from = typed_in;      /* half a command from before is nothing */
     opened_again = opened_again || open;
 }
 
@@ -70,9 +78,6 @@ void box_usb_received(const unsigned char *data, int length)
 }
 
 /** Buttons, as from button_read_device() **/
-
-static volatile int key;
-static volatile long key_end;
 
 int box_usb_buttons(void)
 {
@@ -267,6 +272,13 @@ static void press(char *arg)
     for (unsigned int i = 0; i < ARRAYLEN(names); i++)
         if (!strcasecmp(arg, names[i].name))
         {
+            if (names[i].button == BUTTON_POWER)
+                ms = MIN(ms, POWER_MOST);
+            if (key || TIME_BEFORE(current_tick, key_end + KEY_GAP))
+            {
+                say("# not pressed, the last one is too short ago\n");
+                return;
+            }
             say("# button %s, %d ms\n", names[i].name, ms);
             key_end = current_tick + ms * HZ / 1000 + 1;
             key = names[i].button;
@@ -294,7 +306,7 @@ static void change_switch(char *arg)
             if (!strcasecmp(arg, box_switch_name(i)) &&
                 (on || !strcasecmp(value, "off")))
             {
-                if (box_on(i) != on && !box_switch_set(i))
+                if (!box_switch_set(i, on))
                     say("# not changed, debug.txt can't be written\n");
                 break;
             }
@@ -333,30 +345,34 @@ static void command(char *line)
             "live on|off|fast\n");
 }
 
+static char command_line[80];
+static unsigned int command_len;
+
 static void read_commands(void)
 {
-    static char line[80];
-    static unsigned int len;
+    char *line = command_line;
 
-    while (typed_out != typed_in)
+    while (typed_out != typed_in && !opened_again)
     {
         char c = typed[typed_out++ % sizeof (typed)];
         if (c != '\n' && c != '\r')
         {
-            if (len < sizeof (line) - 1)
-                line[len++] = c;
+            if (command_len < sizeof (command_line) - 1)
+                line[command_len++] = c;
             continue;
         }
-        line[len] = 0;
-        if (len)
+        line[command_len] = 0;
+        if (command_len)
             command(line);
-        len = 0;
+        command_len = 0;
     }
 }
 
 static void begin(void)
 {
     opened_again = false;
+    typed_out = typed_from;
+    command_len = 0;
     log_at = 0;
     for (int l = 0; l < LISTS; l++)
         next[l] = box_count(l) - MIN(box_count(l), (uint32_t)MIN(BACKLOG,

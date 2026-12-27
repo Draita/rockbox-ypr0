@@ -25,7 +25,8 @@
  *
  * sdguard_start() reads both FATs and all folders of the card. After that a
  * bitmap tells for each cluster if it is in use and if it is ours: part of
- * /.rocknative or /Playlists or of anything in them. From then on, for each
+ * /.rocknative or /Playlists or of anything in them (in the debug build only
+ * /.rocknative/debug and debug-rockbox next to it). From then on, for each
  * write:
  *
  *  - file data goes to clusters which are ours or free, and for a free one

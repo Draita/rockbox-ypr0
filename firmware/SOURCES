@@ -1396,6 +1396,7 @@ target/arm/imx37/ypr0n/boxusb-ypr0n.c
 target/arm/imx37/ypr0n/memcheck-ypr0n.c
 #ifdef BOX_TEST
 target/arm/imx37/ypr0n/test/test-box.c
+target/arm/imx37/ypr0n/test/test-guard.c
 #endif
 #endif
 #if defined(YPR0N_DEBUG) || defined(YPR0N_BOX_SAVER)

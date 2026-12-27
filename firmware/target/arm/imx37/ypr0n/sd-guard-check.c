@@ -367,6 +367,16 @@ static bool name_is(struct name *n, const uint8_t *e, const char *name)
     return !strcasecmp(text, name);
 }
 
+#ifdef YPR0N_DEBUG
+/* The buttons can come from a PC in this build. So of /.rocknative only two
+ * folders are ours, and nothing else on the card. */
+#define ROOTS_IN    "/.rocknative"
+static const char * const root_names[2] = { "debug-rockbox", "debug" };
+static uint32_t roots_in;       /* first cluster of that folder */
+#else
+static const char * const root_names[2] = { ".rocknative", "Playlists" };
+#endif
+
 static const char * check_slot(const uint8_t *e, bool ours, int root)
 {
     uint32_t c = slot_cluster(e), size = le32(e + 28);
@@ -409,7 +419,13 @@ static const char * check_slot(const uint8_t *e, bool ours, int root)
 const char * sdg_check_folder(uint32_t c, int *twins, uint32_t *sector,
                                  int *slot)
 {
-    const bool ours = get(OURS, c), top = c == sdg.l.root;
+    const bool ours = get(OURS, c);
+#ifdef YPR0N_DEBUG
+    const bool card_root = c == sdg.l.root;
+    const bool top = card_root || (roots_in && c == roots_in);
+#else
+    const bool top = c == sdg.l.root;
+#endif
     struct name name = { .next = -1 };
     uint32_t clusters = 0;
     bool end = false;
@@ -466,9 +482,22 @@ const char * sdg_check_folder(uint32_t c, int *twins, uint32_t *sector,
                 else if (!(e[11] & ATTR_VOLID))
                 {
                     int root = -1;
+#ifdef YPR0N_DEBUG
+                    if (card_root)
+                    {
+                        if ((e[11] & ATTR_DIR) &&
+                            name_is(&name, e, &ROOTS_IN[1]))
+                        {
+                            if (roots_in)
+                                return broken;
+                            roots_in = slot_cluster(e);
+                        }
+                    }
+                    else
+#endif
                     if (top && (e[11] & ATTR_DIR))
-                        root = name_is(&name, e, ".rocknative") ? 0 :
-                               name_is(&name, e, "Playlists") ? 1 : -1;
+                        root = name_is(&name, e, root_names[0]) ? 0 :
+                               name_is(&name, e, root_names[1]) ? 1 : -1;
                     if (root >= 0 && sdg.roots[root])
                         return broken;
                     const char *why = check_slot(e, ours, root);
@@ -485,6 +514,9 @@ const char * sdg_check_folder(uint32_t c, int *twins, uint32_t *sector,
 
 static const char * check_folders(void)
 {
+#ifdef YPR0N_DEBUG
+    roots_in = 0;
+#endif
     if (get(REFS, sdg.l.root) || !get(USED, sdg.l.root))
         return broken;
     set(REFS, sdg.l.root, true);

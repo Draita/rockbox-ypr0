@@ -143,8 +143,8 @@ void memcheck_step(void);
 bool box_on(enum box_switch s);
 void box_switches_start(void);              /* those of the last start */
 void box_switches_read(void);               /* from the card */
-/* The other way round, also in debug.txt. False: that can't be written. */
-bool box_switch_set(enum box_switch s);
+/* Also in debug.txt. False: that can't be written, and nothing changed. */
+bool box_switch_set(enum box_switch s, bool on);
 const char *box_switch_name(int s);
 
 /* boxfile-ypr0n.c: the name of the newest file. False: there is none. */

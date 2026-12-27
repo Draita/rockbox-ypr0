@@ -375,7 +375,6 @@ void box_selftest(void)
     draw();
     if (sdguard_on() && !dir_exists(TEST_DIR))
     {
-        mkdir("/.rocknative/debug");
         mkdir(TEST_DIR);
     }
 
@@ -412,5 +411,19 @@ void box_selftest(void)
     backlight_on();
     draw();
     button_clear_queue();
-    while (button_get(true) & BUTTON_REL);
+    /* Until a button is pressed. A cable, an empty battery and the power off
+     * after some time without use work here too. */
+    while (1)
+    {
+        const long button = button_get(true);
+        if (!(button & SYS_EVENT))
+        {
+            if (!(button & BUTTON_REL))
+                return;
+            continue;
+        }
+        default_event_handler(button);
+        if (button == SYS_POWEROFF || button == SYS_USB_CONNECTED)
+            return;
+    }
 }

@@ -56,10 +56,10 @@ static int switch_pressed(int action, struct gui_synclist *lists)
 {
     if (action == ACTION_STD_OK)
     {
-        if (!box_switch_set(gui_synclist_get_sel_pos(lists)))
+        const int s = gui_synclist_get_sel_pos(lists);
+        if (!box_switch_set(s, !box_on(s)))
             splash(HZ*3, "Can't be saved, so not changed");
-        else if (gui_synclist_get_sel_pos(lists) == SW_IDLE_WFI &&
-                 box_on(SW_IDLE_WFI))
+        else if (s == SW_IDLE_WFI && box_on(s))
             splash(HZ*4, "This probably freezes the player. To test only");
         return ACTION_REDRAW;
     }
@@ -76,16 +76,42 @@ static void show_switches(void)
     simplelist_show_list(&info);
 }
 
+/* Nobody there, as after a restart in a pocket: then normal use */
+static long last_press;
+static bool nobody;
+
+static int wait_for_press(int action, const struct menu_item_ex *item,
+                          struct gui_synclist *lists)
+{
+    (void)item;
+    (void)lists;
+    if (action != ACTION_NONE)
+        last_press = current_tick;
+    else if (TIME_AFTER(current_tick, last_press + HZ*60))
+    {
+        nobody = true;
+        return ACTION_STD_CANCEL;
+    }
+    return action;
+}
+
 void box_menu(void)
 {
-    MENUITEM_STRINGLIST(menu, "DEBUG, not the normal one", NULL,
+    MENUITEM_STRINGLIST(menu, "DEBUG, not the normal one", wait_for_press,
                         "Normal use, recorded", "Self test",
                         "Show last black box", "Switches");
     int selected = 0;
 
     while (1)
     {
-        switch (do_menu(&menu, &selected, NULL, false))
+        last_press = current_tick;
+        const int item = do_menu(&menu, &selected, NULL, false);
+        if (nobody)
+        {
+            box_text("nobody: normal");
+            return;
+        }
+        switch (item)
         {
         case 0:
             box_text("normal use");

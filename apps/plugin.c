@@ -295,7 +295,11 @@ static void plugin_cant_write(void)
     quit.told = true;
 #ifdef HAVE_GUARDED_WRITES
     if (sdguard_on())
+#ifdef YPR0N_DEBUG
+        splash(HZ*2, "Can't save: only the debug folders are writable");
+#else
         splash(HZ*2, "Can't save: only /.rocknative and /Playlists are writable");
+#endif
     else
 #endif
         splash(HZ*3/2, "Can't save: the card is read only");

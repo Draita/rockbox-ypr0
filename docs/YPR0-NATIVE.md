@@ -793,7 +793,7 @@ tick, unless that thread stands still) and some 2 s old at most, so that LightRO
 How a session ended is marked in its bank, only after a clean switch-off, restart
 or save. The reset reason can't be used: the player says "switched on" each time.
 
-`/.rocknative/debug.txt` has the switches, lines of `name = on` or `name = off`:
+`/.rocknative/debug/debug.txt` has the switches, lines of `name = on` or `name = off`:
 
 | Switch | Default | |
 |---|---|---|
@@ -817,10 +817,21 @@ after the check of the card. As the debug build: one at each start, in 20 s at m
 with the reading back, the newest first. If that fails the box stays in
 RAM, and the next try writes less.
 
+### What the debug build may write
+
+As its buttons can come from a PC, the guard (`sd-guard-check.c`) lets it change two
+folders only: `/.rocknative/debug-rockbox` and `/.rocknative/debug`. All else on the
+card is refused, by sector: music, `/Playlists`, the normal Rockbox and its settings.
+It can't make those two folders either: without `debug` on the card nothing is saved
+and a black box stays in RAM. With the switch `usb console` off a PC gets the whole
+card as a drive, as in the normal build.
+
 ### Start screen and self test
 
 The debug build starts with a menu that says DEBUG: normal use, self test, the last
-black box, switches. The self test runs until a button is pressed: it reads the whole
+black box, switches. 60 s after the
+last press it goes on to normal use. Without any press since the start the player
+switches off by then, as the normal build does. The self test runs until a button is pressed: it reads the whole
 card in pieces, each twice, and compares; writes and removes a file in
 `/.rocknative/debug/test` (64 MB in all at most), saves settings (500 times at most),
 plays up to 10 tracks at -50 dB, switches the light, draws, waits. The order is random
@@ -843,7 +854,8 @@ a file: the RAM log, the events (without `fast`), and each second where the thre
 are, the battery and how often the sound ran dry.
 
 Commands, a fixed list: `info`, `status`, `threads`, `screen` (a picture on the PC),
-`key NAME [MS]` (as from the button driver, 3 s at most), `switch [NAME = on]`
+`key NAME [MS]` (as from the button driver, 3 s at most, Power 1 s, with a
+pause after each), `switch [NAME = on]`
 (writes `debug.txt`, the only write), `live on|off|fast`.
 
 After a hang the PC has what came until some 10 ms before it, not the step that hangs:
