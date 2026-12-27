@@ -27,6 +27,7 @@
 #include "pcm-internal.h"
 #include "pcm_sink.h"
 #include "pcm-ypr0n.h"
+#include "ramlog.h"
 
 /* SSI2, FIFO 0, sends I2S to the AS3543 and makes bit and frame clock. All
  * values as the player's kernel ends up with for 16 bit stereo (functions at
@@ -107,11 +108,47 @@ static void tx_drain(void)
 static const uint16_t *next_word;
 static size_t words_left;
 
+/* For the log: what a listener would hear as stutter */
+static unsigned long log_frames, log_underruns;
+static uint32_t last_served;
+
+static void log_start(void)
+{
+    log_frames = pcm_ypr0n_stats.frames;
+    log_underruns = pcm_ypr0n_stats.underruns;
+    pcm_ypr0n_stats.longest = 0;
+    last_served = 0;
+}
+
+/* Not for each click of a button */
+static void log_end(const char *who)
+{
+    unsigned long seconds = (pcm_ypr0n_stats.frames - log_frames) / 44100;
+
+    if (seconds >= 10)
+        ramlog_printf("sound: %lu s by the %s, ran dry %lu times, "
+                      "longest wait %lu us", seconds, who,
+                      pcm_ypr0n_stats.underruns - log_underruns,
+                      pcm_ypr0n_stats.longest);
+}
+
+/* So many us after the last time is fine */
+static void log_served(uint32_t fine)
+{
+    uint32_t now = usec_timer(), wait = now - last_served;
+
+    if (last_served && wait > fine && wait - fine > pcm_ypr0n_stats.longest)
+        pcm_ypr0n_stats.longest = wait - fine;
+    last_served = now ?: 1;
+}
+
 /* Fill the FIFO from the current buffer, whole frames only */
 static void fifo_fill(void)
 {
     if (!words_left)
         return;
+
+    log_served(0);
 
     if ((SSI_SCR & SCR_TE) && (SSI_SISR & SISR_TUE0))
     {
@@ -189,7 +226,6 @@ static void ssi_isr(void)
 
 #include "mmu-imx37.h"
 #include "sdma-imx37.h"
-#include "ramlog.h"
 
 /*
  * The SDMA feeds the SSI, the interrupt above only does if that goes wrong.
@@ -208,7 +244,7 @@ static void ssi_isr(void)
 #define DMA_WML             4
 /* The length field has 16 bits; whole frames */
 #define DMA_MAX             0xfffc
-#define TAIL_SIZE           256         /* 64 frames, 1.45 ms */
+#define TAIL_SIZE           512         /* 128 frames, 2.9 ms */
 #define DMA_MAX_DRY         3           /* then it isn't good enough */
 
 static void dma_callback(void);
@@ -234,6 +270,8 @@ static size_t dma_piece_size;       /* 0 when it has been read */
 static size_t dma_left;             /* of the buffer, after that piece */
 static long dma_deadline;
 static int dma_dry;
+static size_t dma_tail_size;        /* of the last piece */
+static uint32_t dma_wait;           /* us until the next interrupt */
 static bool dma_at_end;             /* the callback may have no more */
 
 /* Start with a FIFO full of silence, so that the SDMA is in time and the
@@ -265,6 +303,8 @@ static void dma_next(void)
     bd[1].buf_addr = addr_virt_to_phys((uintptr_t)copy);
     bd[0].buf_addr = addr_virt_to_phys((uintptr_t)addr);
     size -= tail;
+    dma_wait = (dma_tail_size + size) / 4 * 10000 / 441;
+    dma_tail_size = tail;
     if (!tail)          /* a single frame, and one of silence */
     {
         *copy = 0;
@@ -359,6 +399,7 @@ static void dma_callback(void)
         return;
     }
 
+    log_served(dma_wait);
     pcm_ypr0n_stats.frames += dma_piece_size / 4;
     dma_piece += dma_piece_size;
     dma_piece_size = 0;
@@ -411,6 +452,8 @@ static bool dma_play(const void *addr, size_t size)
     else
     {
         dma_slot = 0;
+        dma_tail_size = 0;
+        log_start();
         playing = true;
         tx_start_silent();
         dma_buffer(addr, size);
@@ -434,6 +477,7 @@ static void dma_stop(void)
         sdma_channel_stop(DMA_CHANNEL);
         SSI_SIER = 0;
         tx_drain();
+        log_end("SDMA");
     }
     SSI_SCR = SCR_OFF;
 
@@ -468,6 +512,7 @@ static void sink_play(const void *addr, size_t size)
     words_left = size / 2;
     callback_pending = false;
     playing = true;
+    log_start();
     tx_service();
 
     restore_irq(old);
@@ -491,6 +536,7 @@ static void sink_stop(void)
         words_left = 0;
         SSI_SIER = 0;
         tx_drain();
+        log_end("CPU");
     }
     SSI_SCR = SCR_OFF;
 

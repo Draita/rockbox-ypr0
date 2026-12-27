@@ -29,6 +29,9 @@ struct pcm_ypr0n_stats
 {
     unsigned long frames;       /* handed to the SSI since the start */
     unsigned long underruns;    /* times the SSI ran dry while playing */
+    unsigned long longest;      /* us: between two refills of its FIFO, 91 are
+                                 * too long. With the SDMA: how late its
+                                 * interrupt was served, 2900 are too long. */
 };
 extern volatile struct pcm_ypr0n_stats pcm_ypr0n_stats;
 

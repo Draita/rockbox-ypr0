@@ -43,8 +43,10 @@
 /* Hosted targets need larger buffers for decent performance due to
    OS locking/scheduling overhead */
 #define MIX_FRAME_SAMPLES 1024
-#elif defined(SAMSUNG_YPR0N) && defined(PCM_YPR0N_SDMA)
-/* 43 interrupts per second instead of 172. As the hosted version does. */
+#elif defined(SAMSUNG_YPR0N) && defined(PCM_YPR0N_SDMA) && \
+    !defined(YPR0N_USB_AUDIO)
+/* 43 interrupts per second instead of 172. As the hosted version does. Not for
+ * the sound card: that takes 23 ms at once, and usb_audio.c has 16 ready. */
 #define MIX_FRAME_SAMPLES 1024
 #else
 /* Assume HW DMA engine is available or sufficient latency exists in the

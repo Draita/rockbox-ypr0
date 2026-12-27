@@ -259,7 +259,7 @@ What Samsung's kernel does, and `pcm-ypr0n.c` too:
 | Waiting descriptors | two periods at the start, one more after each | `imx_pcm_trigger` 0xC018217C, `audio_dma_irq` 0xC01822DC |
 
 - Rockbox has the next buffer only when this one has been read, and the FIFO lasts
-  91 us. So the last 64 frames (1.45 ms) of each buffer are copied, and the
+  91 us. So the last 128 frames (2.9 ms, at most half) of each buffer are copied, and the
   interrupt comes when the rest has been read: it may be that late. That is also
   enough for `YPR0N_CPUFREQ`, which has interrupts off for 0.1 ms.
 - The buffer is cleaned from the caches first. The descriptors and copies are not
