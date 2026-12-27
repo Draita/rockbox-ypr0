@@ -31,7 +31,16 @@ void udelay(unsigned long usecs) { shim_waited += usecs; }
 void mutex_init(struct mutex *m) { m->held = 0; }
 void mutex_lock(struct mutex *m) { if (m->held++) __builtin_trap(); }
 void mutex_unlock(struct mutex *m) { m->held--; }
-void ramlog_printf(const char *fmt, const char *why) { (void)fmt; shim_why = why; }
+/* What starts with a string is why the flash isn't used */
+void ramlog_printf(const char *fmt, ...)
+{
+    __builtin_va_list ap;
+    __builtin_va_start(ap, fmt);
+    for (; *fmt && *fmt != '%'; fmt++);
+    if (fmt[0] == '%' && fmt[1] == 's')
+        shim_why = __builtin_va_arg(ap, const char *);
+    __builtin_va_end(ap);
+}
 void ramlog_puts(const char *text) { (void)text; }
 int gpio_read(int port, int pin) { (void)port; (void)pin; return shim_ready; }
 bool ccm_gate_is_on(int gate) { return gate == 93 && shim_clock; }

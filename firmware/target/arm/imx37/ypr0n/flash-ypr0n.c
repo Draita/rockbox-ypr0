@@ -38,7 +38,7 @@ static struct mutex lock;
 static bool lock_ready;
 static uint32_t sectors;
 
-bool flash_ypr0n_open(void)
+bool flash_ypr0n_open(long ticks)
 {
     if (!lock_ready)
     {
@@ -50,13 +50,17 @@ bool flash_ypr0n_open(void)
     const char *why = NULL;
     if (!sectors)
     {
-        why = ftl_open();
+        long start = current_tick;
+        why = ftl_open(ticks);
+        long ms = (current_tick - start) * (1000 / HZ);
         if (why)
-            ramlog_printf("flash: not used, %s", why);
+            ramlog_printf("flash: not used, %s, %ld ms, %lu pages", why, ms,
+                          (unsigned long)ftl_open_pages());
         else
         {
             sectors = ftl_sectors() - OTHER_SECTORS;
-            ramlog_puts("flash: open, read only");
+            ramlog_printf("flash: open, read only, %ld ms, %lu pages, %d logs",
+                          ms, (unsigned long)ftl_open_pages(), ftl_logs());
         }
     }
     mutex_unlock(&lock);

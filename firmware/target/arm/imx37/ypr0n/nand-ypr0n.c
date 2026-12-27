@@ -24,9 +24,10 @@
  * flash-ypr0n.c, which only reads. Nothing here writes, erases or waits
  * without a limit.
  *
- * The flash is opened (up to 5 s, the controller and the maps) in a thread
- * after the first screen is there, or by the USB cable thread before a PC
- * is told of the drives. Then the storage thread is told that drive 1 came,
+ * The flash is opened (up to 20 s, the controller and the maps) in a thread
+ * after the first screen is there, or by the USB cable thread (up to 5 s)
+ * before a PC is told of the drives. If that thread fails it tries once more,
+ * a minute later. Then the storage thread is told that drive 1 came,
  * as for a card. Until then there is no drive 1 and no volume, and when the
  * flash is refused (the reason is in the RAM log) there never is.
  */
@@ -42,6 +43,7 @@
 #include "storage.h"
 #include "nand.h"
 #include "flash-ypr0n.h"
+#include "ftl-ypr0n.h"
 
 /* One of these at a time: a read, the sleep, the power off */
 static struct mutex nand_lock;
@@ -54,23 +56,33 @@ static long opener_stack[0x1000 / sizeof(long)];
 /* Opens the flash (it may be open already) and tells the storage thread when
  * this call did it. A USB handover that has the flash first leaves it to the
  * storage layer to mount it when the PC is done. */
-bool nand_open(void)
+static bool open_flash(long ticks)
 {
     if (!locks_ready)
         return false;
+    ftl_open_within(ticks);     /* if the other thread is at it */
     mutex_lock(&open_lock);
     bool was = flash_ypr0n_sectors() != 0;
-    bool ok = flash_ypr0n_open();
+    bool ok = flash_ypr0n_open(ticks);
     mutex_unlock(&open_lock);
     if (ok && !was)
         queue_broadcast(SYS_HOTSWAP_INSERTED, 1);   /* drive 1 */
     return ok;
 }
 
+bool nand_open(void)
+{
+    return open_flash(FLASH_OPEN_USB);
+}
+
 static void opener(void)
 {
     sleep(HZ);          /* the first screen and a resumed song go first */
-    nand_open();
+    if (!open_flash(FLASH_OPEN_LATER))
+    {
+        sleep(60*HZ);
+        open_flash(FLASH_OPEN_LATER);
+    }
     thread_exit();
 }
 

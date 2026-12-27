@@ -27,7 +27,12 @@
  * docs/YPR0-FLASH.md. */
 
 /* Works out the whole state in memory. NULL, or why it can't be trusted. */
-const char *ftl_open(void);
+const char *ftl_open(long ticks);
+/* Of one that is under way in another thread: this long from now at most */
+void ftl_open_within(long ticks);
+/* For the log: pages it took, and logs in use (128 pages of every bank each) */
+uint32_t ftl_open_pages(void);
+int ftl_logs(void);
 /* Sectors of 512 bytes that all partitions have together */
 uint32_t ftl_sectors(void);
 /* 0, or -1 if any of them can't be read. Wants buf word aligned. */

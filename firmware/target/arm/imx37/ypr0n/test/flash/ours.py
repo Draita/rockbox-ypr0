@@ -83,9 +83,9 @@ class Ours:
             raise self.boom
         return u.reg_read(UC_ARM_REG_R0)
 
-    def open(self):
+    def open(self, ticks=2000):
         """None, or why not."""
-        if self.call("flash_ypr0n_open") & 0xFF:
+        if self.call("flash_ypr0n_open", ticks) & 0xFF:
             return None
         s = bytes(self.u.mem_read(self.c.r32(self.sym["shim_why"]), 80))
         return s[:s.index(0)].decode()

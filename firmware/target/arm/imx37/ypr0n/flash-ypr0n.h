@@ -27,8 +27,11 @@
 /* Internal storage, what LightROM shows as /dev/stl3, as a drive that can only
  * be read. Only in a build with -DYPR0N_FLASH_READ, see docs/YPR0-FLASH.md. */
 
-/* False if it can't be read safely; the reason is in the RAM log */
-bool flash_ypr0n_open(void);
+/* False if it can't be read safely, or not within `ticks`; the reason is in the
+ * RAM log. Each log in use costs 1024 page reads with 8 banks: 0.6 s or more. */
+bool flash_ypr0n_open(long ticks);
+#define FLASH_OPEN_USB      (5*HZ)      /* a PC is waiting */
+#define FLASH_OPEN_LATER    (20*HZ)     /* nobody is */
 /* Forgets everything. The chips stay locked. */
 void flash_ypr0n_close(void);
 /* Sectors of 512 bytes, 0 when it isn't open */

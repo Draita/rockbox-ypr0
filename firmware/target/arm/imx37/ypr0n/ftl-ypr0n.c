@@ -137,9 +137,9 @@ static uint32_t first_vb;       /* below are the tables and Samsung's images */
 static uint32_t user_blocks;
 
 /* For ftl_open(), which must not keep others from working */
-#define OPEN_TIME   (5*HZ)
 static bool opening;
 static long open_until, last_pause;
+static uint32_t pages_read;
 
 /* Every page comes from here */
 static unsigned int get_page(int bank, uint32_t pg, void *data,
@@ -149,6 +149,7 @@ static unsigned int get_page(int bank, uint32_t pg, void *data,
     {
         if (TIME_AFTER(current_tick, open_until))
             return NFC_FAILED;
+        pages_read++;
         /* others get a fifth of the time, however important this thread is */
         if (TIME_AFTER(current_tick, last_pause + 3))
         {
@@ -156,8 +157,8 @@ static unsigned int get_page(int bank, uint32_t pg, void *data,
             last_pause = current_tick;
         }
     }
-    else
-        yield();
+    /* A page takes 0.6 ms or more: the menu and the music come first */
+    yield();
     return nfc_read_page(bank, pg, data, spare);
 }
 
@@ -502,14 +503,34 @@ refuse:
     return why;
 }
 
-const char *ftl_open(void)
+const char *ftl_open(long ticks)
 {
-    opening = true;
+    pages_read = 0;
     last_pause = current_tick;
-    open_until = current_tick + OPEN_TIME;
+    open_until = current_tick + ticks;
+    opening = true;
     const char *why = open_all();
     opening = false;
     return why && TIME_AFTER(current_tick, open_until) ? "too slow" : why;
+}
+
+void ftl_open_within(long ticks)
+{
+    if (opening && TIME_AFTER(open_until, current_tick + ticks))
+        open_until = current_tick + ticks;
+}
+
+uint32_t ftl_open_pages(void)
+{
+    return pages_read;
+}
+
+int ftl_logs(void)
+{
+    int n = 0;
+    for (int i = 0; i < LOGS; i++)
+        n += logs[i].vb != NONE;
+    return n;
 }
 
 uint32_t ftl_sectors(void)

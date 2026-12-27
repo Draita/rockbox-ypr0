@@ -337,9 +337,9 @@ static void cable_thread(void)
             {
 #ifdef USB_STORAGE_FLASH_LUN
                 /* Before the PC is told of anything: it asks only once how
-                 * many drives there are. ftl_open() has a limit of 5 s, then
+                 * many drives there are. This has a limit of 5 s, then
                  * the PC gets the card alone. The reason is in the RAM log. */
-                flash_ypr0n_open();
+                flash_ypr0n_open(FLASH_OPEN_USB);
 #elif defined(HAVE_NAND_PRESENT)
                 /* As above, for the drive Rockbox has too. It stays open. */
                 nand_open();
