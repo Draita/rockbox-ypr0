@@ -107,6 +107,7 @@ pictureflow.c
 #endif /* PLUGIN_BUFFER_SIZE <= 0x20000 */
 
 metronome.c
+games.c
 
 2048.c
 
