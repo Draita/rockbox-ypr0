@@ -102,7 +102,7 @@ static void draw_item(int i, int selected)
 int menu(void)
 {
     int selected = 0, shown = -1;
-    long last = current_tick;
+    long start = current_tick, last = start;
 
     draw_page("START MENU", "");
     for (unsigned int i = 0; i < ARRAYLEN(items); i++)
@@ -131,7 +131,7 @@ int menu(void)
 #endif
 
         int left = MENU_TIME - (current_tick - last) / HZ;
-        if (left <= 0 || current_tick >= MENU_MAX * HZ)
+        if (left <= 0 || current_tick - start >= MENU_MAX * HZ)
         {
             ramlog_puts("menu: nobody chose");
             return ITEM_OFF;

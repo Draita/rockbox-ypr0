@@ -45,7 +45,7 @@
  * data tell them apart. See utils/ypr0tools/startmenu. */
 
 #define MENU_TIME       55          /* seconds without a key: switch off */
-#define MENU_MAX        300         /* in all, e.g. for a pin that floats */
+#define MENU_MAX        300         /* in the menu, e.g. for a pin that floats */
 #define POWER_TIME      20          /* to hold Power for the restart */
 #define PAGE_TIME       20
 #define HANG_TIME       45          /* less than the loader's watchdog, 60 */
