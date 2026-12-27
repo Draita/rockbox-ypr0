@@ -661,16 +661,20 @@ static void usb_storage_transfer_complete(int ep,int dir,int status,int length)
                         cur_cmd.data[cur_cmd.data_select],
                         MIN(WRITE_BUFFER_SIZE/cur_cmd.block_size, cur_cmd.count)*cur_cmd.block_size);
 #else
-                int result = USBSTOR_WRITE_SECTORS_FILTER();
+                /* After an error nothing more is written. The rest is still
+                 * taken: it can be on its way already, and to end the command
+                 * here would leave data where the next CBW is expected. */
+                if (cur_cmd.last_result == 0)
+                    cur_cmd.last_result = USBSTOR_WRITE_SECTORS_FILTER();
 
-                if (result == 0) {
-                    result = storage_write_sectors(IF_MD(cur_cmd.lun,)
+                if (cur_cmd.last_result == 0) {
+                    cur_cmd.last_result = storage_write_sectors(IF_MD(cur_cmd.lun,)
                         cur_cmd.sector,
                         MIN(WRITE_BUFFER_SIZE/cur_cmd.block_size, cur_cmd.count),
                         cur_cmd.data[cur_cmd.data_select]);
                 }
 
-                if(result != 0) {
+                if(next_count==0 && cur_cmd.last_result != 0) {
                     send_csw(UMS_STATUS_FAIL);
                     cur_sense_data.sense_key=SENSE_MEDIUM_ERROR;
                     cur_sense_data.asc=ASC_WRITE_ERROR;
@@ -857,7 +861,10 @@ static bool usb_storage_control_request(struct usb_ctrlrequest* req, uint8_t* re
             usb_drv_reset_endpoint(EP_IN, true);
             usb_drv_reset_endpoint(EP_OUT, false);
             out_data = false;
-            usb_drv_recv_nonblocking(EP_OUT, cbw_buffer, MAX_CBW_SIZE);
+            /* Before the handover there is no buffer yet, and
+             * start_receiving_commands() does this */
+            if(receiving_commands())
+                usb_drv_recv_nonblocking(EP_OUT, cbw_buffer, MAX_CBW_SIZE);
 #else
             /* Without a way to cancel one endpoint's transfer, a CBW receive
              * can only be armed where none is pending. A driver should
@@ -1494,6 +1501,7 @@ static void handle_scsi_ready(struct command_block_wrapper* cbw)
             cur_cmd.data[0] = tb.transfer_buffer;
             cur_cmd.data[1] = &tb.transfer_buffer[WRITE_BUFFER_SIZE];
             cur_cmd.data_select=0;
+            cur_cmd.last_result = 0;
             cur_cmd.block_size = hw_sector_size;
 
             /* expect data */
@@ -1537,6 +1545,7 @@ static void handle_scsi_ready(struct command_block_wrapper* cbw)
             cur_cmd.data[0] = tb.transfer_buffer;
             cur_cmd.data[1] = &tb.transfer_buffer[WRITE_BUFFER_SIZE];
             cur_cmd.data_select=0;
+            cur_cmd.last_result = 0;
             cur_cmd.block_size = hw_sector_size;
 
             /* expect data */
