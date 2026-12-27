@@ -63,8 +63,8 @@ void start_rockbox(void)
         bad = "The power chip\ndoesn't answer.";
     else if (external_power() || power_input_status() != POWER_INPUT_NONE)
     {
-        bad = "A cable was in at\nthe start.";
-        native_failed = true;       /* a cable at the start: the USB Drive */
+        bad = "Unplug the cable to\nstart Rockbox.";
+        native_failed = true;       /* chosen with a cable in: the USB Drive */
     }
     else if ((mv = adc_read(ADC_BATTERY) * ADC_BATTERY_MV) < MIN_BATTERY ||
              mv > 4400)

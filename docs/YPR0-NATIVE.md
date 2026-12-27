@@ -72,6 +72,11 @@ starts the watchdog, `native-jump.S` turns MMU, caches, interrupts and DMA off,
 copies image and hand-over data, compares them and jumps. The menu needs no
 other start for the two cases: from Linux and right after MBoot.
 
+With `-DYPR0N_USB` the menu has the item USB Drive: the card as a drive for a PC,
+see "USB". It opens when it is chosen, when a PC is plugged in while the menu
+shows, and by itself after a start that failed. Not with the cable in at the
+start: the guard in the flash gives such a start to LightROM.
+
 What Linux sets up once and no driver does is in `cold-ypr0n.c`: the timer's
 clock source, the button and headphone pads, the clock in the chip. The codec's
 supply and clock are in `audio-ypr0n.c`. All of it writes only what differs, so
