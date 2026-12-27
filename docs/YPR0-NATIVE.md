@@ -207,15 +207,17 @@ It needs its own plugins and refuses those of another build. Rockbox then runs
 at 200 MHz and 0.85 V, and at 532 MHz and 1.05 V while it is boosted: while it
 starts, for a second after a button, when it reads from the card, and when the
 decoded sound runs low. `cpufreq-imx37.c`:
-- Up: voltage, 200 us, PLL1. Down: PLL1, voltage. Never fast unless GPIO1
+- Up: voltage, 300 us, PLL1. Down: PLL1, voltage. Never fast unless GPIO1
   has the pin set, never the low voltage unless the CPU is at 200 MHz.
 - The CPU has 24 MHz while the PLL locks, about 0.1 ms. Interrupts are off then,
   or they would come too late for the sound's FIFO, which it fills itself.
 - Only the CPU runs from PLL1. If any clock is not as expected it does nothing.
 - A PLL that doesn't lock within 10 ms: back to 532 MHz, and no more switching.
   If that doesn't lock either the CPU stays on the 24 MHz crystal.
-- Crash, restart, power off, and 7 seconds before the watchdog restarts the
-  player: high point first. A hang with interrupts off can't do that.
+- Crash (right after the interrupts are off, before the report), restart (before
+  the card and USB steps), the "battery can't be measured" restart (before its
+  10 s wait), power off, and 7 seconds before the watchdog restarts the player:
+  high point first. A hang with interrupts off can't do that.
 - Sleep starts from the high point.
 
 On the player the test program passed: 200 MHz at 0.85 V for 25 seconds and 200
@@ -229,6 +231,10 @@ Read in the kernel, and seen when it ran in the emulator:
 - The speed (`_clk_cpu_set_rate`, 0xC0025CAC to 0xC0025D1C): CCSR bit 2 on,
   PLL1 DP_CTL, DP_OP, DP_MFD and DP_MFN written, restart, wait for the lock
   without a limit, CCSR bit 2 off. No divider, bus or L2 register.
+- Compared with this by an auditor: the same order up and down, the same pin,
+  and the kernel's default governor is `ondemand`, so it too runs low when idle.
+  The 100 us wait is nominal; at 200 MHz the kernel's loop really takes about
+  266 us, so here it is 300 us.
 - 200 MHz by a divider of the 532 MHz isn't something this kernel does, so it
   is not known to be safe at 0.85 V.
 
