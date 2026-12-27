@@ -18,14 +18,19 @@
  *
  ****************************************************************************/
 /* The black box: a summary for the RAM log, which LightROM's side and a normal
- * Rockbox save. All of it takes over a millisecond, and the sound's FIFO lasts
- * for 90 us: so one line or one thread in each tick. */
+ * Rockbox save. At 200 MHz one line of it takes as long as the sound's FIFO lasts,
+ * so a thread makes it, with interrupts on. When that thread stands still the tick
+ * goes on with it, one line or one thread at a time. */
 
 #include <stdio.h>
 #include <string.h>
 #include "config.h"
 #include "system.h"
 #include "kernel.h"
+#include "thread.h"
+#ifndef PCM_YPR0N_SDMA
+#include "pcm-ypr0n.h"
+#endif
 #include "blackbox-internal.h"
 #include "ramlog.h"
 
@@ -46,21 +51,17 @@ static void add(int n)
     }
 }
 
-void box_tail_step(void)
+/* True: that was the last step of a whole one */
+static bool step(void)
 {
     static struct box_event e[MOST];
     static int64_t age[MOST];
     static unsigned int part;
     static int item, count, thread;
-    static long again;
     static uint32_t begun;              /* all lines count from here */
 
     if (part == 0 && item == 0)
     {
-        if (TIME_BEFORE(current_tick, again))
-            return;
-        /* often at the start, when much happens */
-        again = current_tick + (current_tick < HZ*10 ? 0 : HZ);
         begun = GPTCNT;
         len = sum = 0;
         power = 1;
@@ -90,7 +91,7 @@ void box_tail_step(void)
             item = 0;
             part++;
         }
-        return;
+        return false;
     }
     if (item == 0)
     {
@@ -98,14 +99,54 @@ void box_tail_step(void)
         LIVE->threads_time = GPTCNT;
         thread = 0;
         item = 1;
-        return;
+        return false;
     }
     while (thread < BOX_THREADS && !box_thread(thread++));
-    if (thread >= BOX_THREADS)
+    if (thread < BOX_THREADS)
+        return false;
+    part = 0;
+    item = 0;
+    return true;
+}
+
+static volatile long made;              /* tick of the last whole one */
+static bool has_thread;
+
+static void tail_thread(void)
+{
+    while (1)
     {
-        part = 0;
-        item = 0;
+        while (!step())
+            yield();
+        made = current_tick;
+        /* often at the start, when much happens */
+        sleep(current_tick < HZ*10 ? HZ/5 : HZ);
     }
+}
+
+/* From the tick */
+void box_tail_tick(void)
+{
+    /* The thread is never late in the middle of a step: that has no wait */
+    if (has_thread && TIME_BEFORE(current_tick, made + HZ*3/2))
+        return;
+#if defined(HAVE_ADJUSTABLE_CPU_FREQ) && !defined(PCM_YPR0N_SDMA)
+    /* Fill the sound's FIFO first, as cpufreq-imx37.c does */
+    if (!pcm_ypr0n_can_wait())
+        return;
+    pcm_ypr0n_feed();
+#endif
+    step();
+}
+
+void box_tail_start(void)
+{
+    static long stack[0x1000 / sizeof (long)];
+
+    made = current_tick;
+    has_thread = true;
+    create_thread(tail_thread, stack, sizeof (stack), 0, "box"
+                  IF_PRIO(, PRIORITY_SYSTEM) IF_COP(, CPU));
 }
 
 /* To the RAM log, and from there to the screen */

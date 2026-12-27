@@ -290,7 +290,7 @@ void box_report(const struct box_bank *bank, int max_lines)
         say("  The timer's interrupt had not started yet\n");
     else if (dead > 30)
         say("  The timer's interrupt was dead: its last one came %ld ms before "
-            "the last event\n", dead);
+            "the last event. Asleep it has none\n", dead);
     else
         say("  The timer's interrupt ran until the last event, or stopped less "
             "than 30 ms before it. From then on nothing is known: if a watchdog "

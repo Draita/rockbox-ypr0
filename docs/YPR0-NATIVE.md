@@ -786,8 +786,8 @@ the last word and the look, where a "ready" that is too old would show.
 
 After 8 s without the main thread the screen shows the threads. That needs the
 tick; if interrupts are dead only the RAM tells. A summary of the last events is
-also at the end of the RAM log, made one line in each tick (the sound can wait only 90 us)
-and some 1.5 s old at most, so that LightROM's side and
+also at the end of the RAM log, made by a thread (the sound can wait only 90 us, so not in the
+tick, unless that thread stands still) and some 2 s old at most, so that LightROM's side and
 `last-log.txt` have it without any change there.
 
 How a session ended is marked in its bank, only after a clean switch-off, restart

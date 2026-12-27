@@ -165,8 +165,9 @@ int box_recent(int list, int want, struct box_event *e, int64_t *age);
 uint32_t box_count(int list);
 int box_size(int list);
 void box_get(int list, uint32_t number, struct box_event *e);
-/* boxtail-ypr0n.c: a small piece each tick, for the RAM log; and all at once */
-void box_tail_step(void);
+/* boxtail-ypr0n.c: for the RAM log, in a thread; and all at once */
+void box_tail_tick(void);
+void box_tail_start(void);
 void box_tell_stuck(const char *why, long ms);
 
 struct box_list

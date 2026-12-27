@@ -28,9 +28,6 @@
 #include "system.h"
 #include "kernel.h"
 #include "thread.h"
-#ifndef PCM_YPR0N_SDMA
-#include "pcm-ypr0n.h"
-#endif
 #include "blackbox-internal.h"
 #include "ramlog.h"
 #include "start-ypr0n.h"
@@ -337,6 +334,8 @@ void box_idle(void)
 
 void box_main_is(unsigned int id)
 {
+    if (mine && !main_id)
+        box_tail_start();
     main_id = id;
     main_tick = fed_tick = current_tick;
 }
@@ -464,18 +463,7 @@ void box_tick(void)
     static uint32_t spent;
     const uint32_t begin = GPTCNT;
 
-#if defined(HAVE_ADJUSTABLE_CPU_FREQ) && !defined(PCM_YPR0N_SDMA)
-    /* At 200 MHz a step takes about as long as the sound's FIFO lasts, so fill
-     * it first, as cpufreq-imx37.c does. Else in the next tick. */
-    if (pcm_ypr0n_can_wait())
-    {
-        pcm_ypr0n_feed();
-        box_tail_step();
-        pcm_ypr0n_feed();
-    }
-#else
-    box_tail_step();
-#endif
+    box_tail_tick();
     watch();
 
     /* What it costs, without the stores above */
