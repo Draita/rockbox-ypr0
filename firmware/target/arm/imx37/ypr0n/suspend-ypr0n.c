@@ -33,6 +33,8 @@
 #include "button.h"
 #include "gpio-imx37.h"
 #include "guarded_writes.h"
+#include "lcd.h"
+#include "lcd-target.h"
 #include "marker-ypr0n.h"
 #include "pcm-ypr0n.h"
 #include "pcm_mixer.h"
@@ -72,22 +74,34 @@ enum suspend_result suspend_check(const char *mode)
                                                        SUSPEND_OK;
 }
 
-/* All buttons up for half a second, with the screen off */
+/* All buttons up for half a second, then the screen off */
 static bool wait_released(void)
 {
-    long end = current_tick + 15*HZ;
+    long start = current_tick, end = start + 15*HZ;
 
-    for (int up = 0; up < 10; )
+    /* The message says to release the button, so it can be read until then, and
+     * for a second at least */
+    for (int up = 0; up < 10 || TIME_BEFORE(current_tick, start + HZ); )
     {
         wdt_feed();
-        /* the backlight thread can still have something in its queue */
-        backlight_hw_off();
         sleep(HZ/20);
         up = button_read_device() == BUTTON_NONE ? up + 1 : 0;
         /* the battery or the sleep timer can ask for a real power off */
         if (TIME_AFTER(current_tick, end) || !sys_suspend_pending())
             return false;
     }
+
+    /* Until here each repeat of the button keeps the light on */
+    backlight_on_ignore(true, 0);
+    /* twice: the backlight thread can still have something in its queue */
+    for (int i = 0; i < 2; i++)
+    {
+        backlight_hw_off();
+        sleep(HZ/20);
+    }
+    /* The light comes on at waking before anything is drawn: not with the
+     * message still there */
+    memset((void *)FRAME, 0, FRAME_BYTES);
     return true;
 }
 
@@ -109,7 +123,6 @@ enum suspend_result system_suspend(const char *mode)
     struct imx37_sleep_info info;
 
     mixer_reset();
-    backlight_on_ignore(true, 0);
 
     if (!wait_released())
         ;
