@@ -598,6 +598,11 @@ static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
         uint64_t now = clock ? srtc_ticks() : 0;
         uint64_t step = now - last;
         last = now;
+        /* How long the wait was. The timer stands still in STOP, so there the
+         * clock tells (as it is, before the checks below). */
+        uint32_t wait_us = clock && level == SLEEP_STOP ?
+                           (uint32_t)MIN(step * 1000000 >> 15, 0xffffffffu) :
+                           round_us;
         /* A round can't be longer than its alarm, nor shorter than the timer
          * says. The time decides about switching off, so don't believe it. */
         if (!clock || step > (uint64_t)(left + 5) << 15 ||
@@ -635,11 +640,12 @@ static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
         /* A wait that returns at once is no sleep, whatever the alarms say:
          * 100 such returns in a row, or 2 seconds of them, and this level
          * gives up. The rest of Rockbox goes on, with a line in the log. */
-        if (!wake && round_us < 1000)
+        if (!wake && wait_us < 1000)
         {
             if (quick++ == 0)
                 quick_since = before_wait.gpt;
-            if (quick >= 100 || after_wait.gpt - quick_since >= 2000000)
+            if (quick >= 100 ||
+                (level != SLEEP_STOP && after_wait.gpt - quick_since >= 2000000))
             {
                 ramlog_printf("sleep: the wait returned at once %u times in a row, giving up", quick);
                 wake = WAKE_UNKNOWN;
