@@ -21,11 +21,8 @@
 #include "system.h"
 #include "imx37.h"
 #include "ccm-imx37.h"
-#include "string.h"
 #include "ramlog.h"
-/* The test program for the pin has no sound */
-#if !defined(PCM_YPR0N_SDMA) && !defined(YPR0N_PIN_PROBE)
-#define FEED_SOUND
+#ifndef PCM_YPR0N_SDMA
 #include "pcm-ypr0n.h"
 #endif
 
@@ -49,13 +46,7 @@
 #define CTL_EXPECTED    0x1222          /* without LOCKED and RESTART */
 #define GPIO1_DR        REG32(GPIO1_BASE_ADDR + 0x00)
 #define GPIO1_GDIR      REG32(GPIO1_BASE_ADDR + 0x04)
-#define GPIO1_PSR       REG32(GPIO1_BASE_ADDR + 0x08)
 #define VOLTAGE_PIN     (1u << 9)       /* high 1.05 V, low 0.85 V */
-
-#ifdef YPR0N_PIN_PROBE
-/* A test program has only one speed otherwise */
-long cpu_frequency = CPU_FREQ;
-#endif
 
 static const struct point { long hz; uint32_t op, mfd, mfn; }
     slow = { CPUFREQ_NORMAL, 8 << 4 | 3, 2,  1  },
@@ -90,7 +81,7 @@ static void set_voltage(bool high)
  * feeds the sound, and this waits until there is enough to feed. */
 static int irq_off_with_sound(void)
 {
-#ifdef FEED_SOUND
+#ifndef PCM_YPR0N_SDMA
     for (int i = 0; i < 100; i++)
     {
         int oldlevel = disable_irq_save();
@@ -144,7 +135,7 @@ static bool set_pll(const struct point *p)
         for (int i = 0; i < 100000 && us < 10000 &&
                         (us < 100 || !(PLL_CTL & CTL_LOCKED)); i++)
         {
-#ifdef FEED_SOUND
+#ifndef PCM_YPR0N_SDMA
             pcm_ypr0n_feed();
 #endif
             us = usec_timer() - start;
@@ -221,7 +212,6 @@ static void set_frequency(long frequency)
     }
 }
 
-#ifndef YPR0N_PIN_PROBE
 /* Going fast for good sets for_good first and the voltage after it: an
  * interrupt in between that also calls this with 0 (a restart) would find
  * it set and not raise the voltage. So not with interrupts on. */
@@ -236,75 +226,3 @@ void set_cpu_frequency(long frequency)
     set_frequency(0);
     restore_irq(oldlevel);
 }
-#endif
-
-#ifdef YPR0N_PIN_PROBE
-/* What does the regulator get after a reset, before MBoot drives the pin? At
- * 200 MHz, which either voltage is enough for, and with the output "high" all
- * the time. The pin is EIM_RW (mux +0x68, pad +0x2c8, MBoot sets them to 3 and
- * 4). Two ways, each for 25 us at most, then it is driven high again:
- * 0: an input, for if a reset only clears GPIO1
- * 1: first 5 us with function 0, EIM_RW itself, for if the pad is reset too.
- *    That can't be read, but what is left on the line right after it can. */
-#define PIN_MUX         REG32(IOMUXC_BASE_ADDR + 0x68)
-#define PIN_PAD         REG32(IOMUXC_BASE_ADDR + 0x2c8)
-
-const char *cpufreq_pin_probe(struct pin_probe *r)
-{
-    memset(r, 0, sizeof (*r));
-    r->mux = PIN_MUX;
-    r->pad = PIN_PAD;
-    if ((r->mux & 7) != 3)
-        return "the pin has another function";
-    if (!state_is_known())
-        return "clocks not as expected";
-    if (!set_pll(&slow))
-    {
-        set_frequency(CPUFREQ_MAX);
-        return "stays fast";
-    }
-
-    int oldlevel = disable_irq_save();
-    const uint32_t dir = GPIO1_GDIR;
-    r->hz = ccm_get_arm();
-    r->driven = GPIO1_PSR & VOLTAGE_PIN;
-    /* The first round changes nothing: all is in the cache after it */
-    for (int round = -1; round < 2 && r->hz == slow.hz; round++)
-    {
-        const uint32_t pin = round < 0 ? 0 : VOLTAGE_PIN;
-        unsigned long start, us = 0;
-        uint32_t first, level;
-
-        PIN_MUX = round == 1 ? r->mux & ~7u : r->mux;
-        if (round != 0)
-            udelay(5);
-        GPIO1_GDIR = dir & ~pin;
-        PIN_MUX = r->mux;
-        first = level = GPIO1_PSR;
-        start = usec_timer();
-        /* The count is for a timer that stands still */
-        for (int i = 0; i < 1000 && (level & pin) && us < 20; i++)
-        {
-            level = GPIO1_PSR;
-            us = usec_timer() - start;
-        }
-        GPIO1_GDIR = dir;
-        if (pin)
-        {
-            r->way[round].first = first & pin;
-            r->way[round].last = level & pin;
-            r->way[round].us = us;
-            udelay(50);
-        }
-    }
-    r->back = (GPIO1_GDIR & VOLTAGE_PIN) && (GPIO1_DR & VOLTAGE_PIN) &&
-              PIN_MUX == r->mux;
-    restore_irq(oldlevel);
-
-    /* Waits 300 us first, and wants the pin set */
-    if (r->back)
-        set_frequency(CPUFREQ_MAX);
-    r->hz_after = ccm_get_arm();
-    return !r->back ? "the pin isn't driven again, stays at 200 MHz" : NULL;
-}
-#endif

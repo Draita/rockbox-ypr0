@@ -35,18 +35,6 @@
 #endif
 #define CPUFREQ_MAX         CPU_FREQ
 
-#ifdef YPR0N_PIN_PROBE
-struct pin_probe
-{
-    uint32_t mux, pad;
-    long hz, hz_after;
-    bool driven, back;                  /* what the pin reads */
-    struct { bool first, last; int us; } way[2];
-};
-/* NULL, or what went wrong. See cpufreq-imx37.c */
-const char *cpufreq_pin_probe(struct pin_probe *r);
-#endif
-
 /* From gpt_start() on, which system_init() calls first */
 static inline unsigned long usec_timer(void)
 {

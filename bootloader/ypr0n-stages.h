@@ -40,9 +40,6 @@ int stage_usb(void);
 #ifdef YPR0N_FLASH_PROBE
 int stage_flash(void);
 #endif
-#ifdef YPR0N_PIN_PROBE
-int stage_pin(void);
-#endif
 
 int stage_not_built(void);
 
