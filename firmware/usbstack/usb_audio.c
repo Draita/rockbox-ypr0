@@ -345,7 +345,7 @@ static struct usb_class_driver_ep_allocation ep_allocs[2] = {
  * Making the executive decision to only export frequencies 44.1k+.
  */
 #ifdef SAMSUNG_YPR0N
-#define NR_BUFFERS      64      /* see LEVEL */
+#define NR_BUFFERS      80      /* see LEVEL */
 #else
 #define NR_BUFFERS      32
 #endif
@@ -543,13 +543,13 @@ static int32_t level;       /* packets waiting, in 1/256 */
 
 /* The mixer takes 12 to 15 packets at once at the start, so begin with more,
  * to be near LEVEL after it */
-#define START_PACKETS   44
-#define LEVEL           32      /* the USB can stand still for 16 ms or more */
+#define START_PACKETS   52
+#define LEVEL           40      /* the USB can stand still for 16 ms or more */
 
 /* If the PC doesn't listen, a packet gets a frame more or less, spread over
  * all of it, from here until the ring is half full again */
 #define LEVEL_LOW   8
-#define LEVEL_HIGH  54
+#define LEVEL_HIGH  70
 static int stretch;         /* -1, 0 or 1 frame */
 
 int usb_audio_get_prebuffering(void);
@@ -639,23 +639,27 @@ static void fade_out(void)
     bool plays = usb_audio_playing && !playback_audio_underflow;
     if (plays)
     {
-        int left = 0;
-        fading_out = true;
-        for (int i = rx_play_idx; i != rx_usb_idx; i = (i + 1) % NR_BUFFERS)
-            left += dsp_buf_size[i] / 4;
+        int left = 0, i = rx_play_idx;
+        fading_out = true;  /* so no more come in */
+        for (int n = i; n != rx_usb_idx; n = (n + 1) % NR_BUFFERS)
+            left += dsp_buf_size[n] / 4;
         const int all = left;
-        for (int i = rx_play_idx; i != rx_usb_idx; i = (i + 1) % NR_BUFFERS)
+        /* One at a time, that is far quicker than they are played */
+        while (i != rx_usb_idx)
         {
             int frames = dsp_buf_size[i] / 4;
             fade((int16_t *)dsp_buf + i * REAL_DSP_BUF_SIZE / sizeof (*dsp_buf),
                  frames, left - 1, -1, all);
             left -= frames;
+            i = (i + 1) % NR_BUFFERS;
+            restore_irq(oldlevel);
+            oldlevel = disable_irq_save();
         }
     }
     restore_irq(oldlevel);
 
-    /* 31 packets at most, then what the mixer has */
-    for (int i = 0; plays && i < HZ/20 && !playback_audio_underflow; i++)
+    /* All of the ring, 1 ms each, then what the mixer has */
+    for (int i = 0; plays && i < HZ/10 && !playback_audio_underflow; i++)
         sleep(1);
     if (plays)
         sleep(HZ/50);
@@ -985,6 +989,8 @@ static void usb_audio_start_playback(void)
     frames_dropped = 0;
     last_frame = -1;
 #ifdef SAMSUNG_YPR0N
+    /* Only while it plays. Before the first packet: it takes some 0.5 ms. */
+    trigger_cpu_boost();
     memset(&session, 0, sizeof (session));
     fading_out = false;
     session.least = NR_BUFFERS;
@@ -1025,6 +1031,7 @@ static void usb_audio_stop_playback(void)
     logf("usbaudio: stop playback");
 #ifdef SAMSUNG_YPR0N
     fade_out();
+    cancel_cpu_boost();
 #endif
     if(usb_audio_playing)
     {

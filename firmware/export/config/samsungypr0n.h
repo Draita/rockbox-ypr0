@@ -169,7 +169,7 @@
 #define USB_STORAGE_ONLY        /* the drive's own checks; no keys, no clock. With YPR0N_USB_AUDIO the sound card
                                    comes back in config.h: the PC can have the card as a sound card instead */
 #ifdef YPR0N_USB_AUDIO
-#define USB_ISO_RECV_SLOTS      32      /* packets of the sound card, 1 ms each */
+#define USB_ISO_RECV_SLOTS      40      /* packets of the sound card, 1 ms each */
 #define USB_PRODUCT_ID_AUDIO    0x5125  /* as a sound card; the drive is 0x5124. Not in the public usb.ids list */
 #endif
 #define USB_FAIL_SOFT          /* what goes wrong ends USB, not Rockbox */

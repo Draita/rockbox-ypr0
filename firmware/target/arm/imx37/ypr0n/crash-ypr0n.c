@@ -315,7 +315,7 @@ void native_log_save(void)
     static char copy[RAMLOG_TEXT_SIZE];
     static uint32_t saved;
 
-    if (!sdguard_on() || ramlog_total == saved)
+    if (!battery_level_safe() || !sdguard_on() || ramlog_total == saved)
         return;
 
     int oldlevel = disable_irq_save();
