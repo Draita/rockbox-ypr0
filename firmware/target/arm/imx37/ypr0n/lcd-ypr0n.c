@@ -138,6 +138,8 @@ void *lcd_get_scanout(void)
     return lcd_active() && path != LCD_PATH_SPI ? (void *)FRAME : NULL;
 }
 
+volatile struct lcd_drawn lcd_drawn;
+
 void lcd_update_rect(int x, int y, int width, int height)
 {
     if (!lcd_active())
@@ -154,6 +156,9 @@ void lcd_update_rect(int x, int y, int width, int height)
     if (width <= 0 || height <= 0)
         return;
 
+    unsigned long start = usec_timer();
+    lcd_drawn.now = true;
+
     for (int row = y; row < y + height; row++)
         memcpy(LCD_FRAMEBUF_ADDR(x, row), FBADDR(x, row),
                width * sizeof (fb_data));
@@ -161,6 +166,12 @@ void lcd_update_rect(int x, int y, int width, int height)
     if (path == LCD_PATH_SPI)
         panel_write_rect((uint8_t *)LCD_FRAMEBUF_ADDR(x, y), FRAME_STRIDE,
                          x, y, width, height);
+
+    unsigned long end = usec_timer();
+    lcd_drawn.now = false;
+    lcd_drawn.end = end;
+    lcd_drawn.count++;
+    lcd_drawn.longest = MAX(lcd_drawn.longest, end - start);
 }
 
 void lcd_update(void)

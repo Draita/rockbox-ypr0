@@ -153,6 +153,16 @@ int usb_drv_get_frame_number(void);
  * so that it can maximize the controller's performance. */
 
 /* called when usb system requires more buffer */
+#ifdef USB_ISO_RECV_SLOTS
+/* A ring of buffers for an isochronous OUT endpoint: a packet that is read late
+ * doesn't cost the next one. The class driver's fast_transfer_complete gets
+ * each packet, in order; usb_drv_iso_buffer() is where it is, until it returns.
+ * Runs until usb_drv_reset_endpoint(), a bus reset or usb_drv_exit(). buf: whole
+ * cache lines, none dirty, USB_ISO_RECV_SLOTS times room bytes. */
+void usb_drv_iso_recv_start(int ep, void *buf, int room, int size);
+void *usb_drv_iso_buffer(void);
+#endif
+
 typedef void(*usb_drv_batch_get_more)(const void** ptr, size_t* len);
 
 /* prepare request queue */

@@ -209,6 +209,14 @@ static inline void usb_handle_hotswap(long id, int drive)
 }
 #endif /* HAVE_HOTSWAP */
 
+#ifdef YPR0N_CARD_AS_SOUND
+/* Known when the cable goes in, before the drivers are chosen */
+bool usb_as_sound_card(void)
+{
+    return global_settings.usb_audio == 1;
+}
+#endif
+
 static inline void usb_configure_drivers(int for_state)
 {
 #ifdef USB_ENABLE_AUDIO

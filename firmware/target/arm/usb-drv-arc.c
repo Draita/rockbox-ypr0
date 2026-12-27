@@ -368,6 +368,7 @@ static int prime_transfer(int ep_num, void* ptr, int len, bool send, bool wait);
 static void prepare_td(struct transfer_descriptor* td,
         struct transfer_descriptor* previous_td, void *ptr, int len,int pipe);
 static void bus_reset(void);
+static void td_set_buf_ptr(struct transfer_descriptor* td, const void* ptr);
 static void init_control_queue_heads(void);
 /*-------------------------------------------------------------------------*/
 static bool address_status;
@@ -398,6 +399,53 @@ static bool wait_clear(volatile unsigned int *reg, unsigned int mask,
 #endif
     return true;
 }
+
+#ifdef USB_ISO_RECV_SLOTS
+static struct transfer_descriptor iso_td[USB_ISO_RECV_SLOTS]
+    USB_DEVBSS_ATTR __attribute__((aligned(32)));
+static int iso_pipe = -1;           /* -1: not in use */
+static unsigned int iso_next;       /* the oldest, the first to be filled */
+static char *iso_buf;
+static int iso_room, iso_size;
+
+/* Behind the others. The core may be using the list: only if it has come to
+ * the end it has to be started again, and ATDTW tells that for sure. */
+static void iso_arm(unsigned int i)
+{
+    const unsigned int mask = pipe2mask[iso_pipe];
+    struct queue_head *qh = &qh_array[iso_pipe];
+    struct transfer_descriptor *td = &iso_td[i];
+    unsigned int primed = 0;
+
+    td_set_buf_ptr(td, iso_buf + i * iso_room);
+    td->next_td_ptr = DTD_NEXT_TERMINATE;
+    td->size_ioc_sts = (iso_size << DTD_LENGTH_BIT_POS) |
+                       DTD_STATUS_ACTIVE | DTD_IOC;
+    iso_td[(i + USB_ISO_RECV_SLOTS - 1) % USB_ISO_RECV_SLOTS].next_td_ptr =
+        USB_BUS_ADDR(td);
+
+    if (REG_ENDPTPRIME & mask)
+        return;
+    for (int n = 0; n < 100; n++) {
+        REG_USBCMD |= USBCMD_ATDTW;
+        primed = REG_ENDPTSTATUS & mask;
+        if (REG_USBCMD & USBCMD_ATDTW)
+            break;
+    }
+    REG_USBCMD &= ~USBCMD_ATDTW;
+    if (primed)
+        return;
+
+    qh->dtd.next_td_ptr = USB_BUS_ADDR(td);
+    qh->dtd.size_ioc_sts &= ~(QH_STATUS_HALT | QH_STATUS_ACTIVE);
+    REG_ENDPTPRIME |= mask;
+}
+
+void *usb_drv_iso_buffer(void)
+{
+    return iso_buf + iso_next * iso_room;
+}
+#endif
 
 static void flush_endpoints(unsigned int mask)
 {
@@ -564,8 +612,16 @@ void usb_drv_init(void)
     REG_USBSTS = 0;
     REG_ENDPOINTLISTADDR = USB_BUS_ADDR(qh_array);
     /* the PHY inside the chip, 16 bits wide */
-    REG_PORTSC1 = (REG_PORTSC1 & ~(PORTSCX_PHY_TYPE_SEL | PORTSCX_PORT_WIDTH)) |
+    REG_PORTSC1 = (REG_PORTSC1 & ~(PORTSCX_PHY_TYPE_SEL | PORTSCX_PORT_WIDTH |
+                                   PORTSCX_PORT_FORCE_FULL_SPEED)) |
                   PORTSCX_PTS_UTMI | PORTSCX_PTW_16BIT;
+#if defined(USB_ENABLE_AUDIO) && !defined(BOOTLOADER)
+    /* As a sound card at full speed. The feedback counts samples per frame
+     * there, for everybody. At high speed it should be per microframe, and what
+     * a PC makes of our value isn't sure: Windows let the sound run dry. */
+    if (usb_as_sound_card())
+        REG_PORTSC1 |= PORTSCX_PORT_FORCE_FULL_SPEED;
+#endif
     REG_ENDPTCTRL0 |= EPCTRL_RX_ENABLE;
     REG_ENDPTCTRL0 |= EPCTRL_TX_ENABLE;
 #else
@@ -775,8 +831,50 @@ bool usb_drv_powered(void)
 void usb_drv_reset_endpoint(int endpoint, bool send)
 {
     int pipe = EP_NUM(endpoint) * 2 + (send ? 1 : 0);
+#ifdef USB_ISO_RECV_SLOTS
+    if (pipe == iso_pipe)
+        iso_pipe = -1;
+#endif
     flush_endpoints(pipe2mask[pipe]);
 }
+
+#ifdef USB_ISO_RECV_SLOTS
+void usb_drv_iso_recv_start(int ep, void *buf, int room, int size)
+{
+    int oldlevel = disable_irq_save();
+
+    usb_drv_reset_endpoint(ep, false);
+    REG_ENDPTCOMPLETE = pipe2mask[EP_NUM(ep) * 2];
+    memset(iso_td, 0, sizeof iso_td);
+    iso_buf = buf;
+    iso_room = room;
+    iso_size = size;
+    iso_next = 0;
+    iso_pipe = EP_NUM(ep) * 2;
+    for (int i = 0; i < USB_ISO_RECV_SLOTS; i++)
+        iso_arm(i);
+
+    restore_irq(oldlevel);
+}
+
+static void iso_received(void)
+{
+    /* iso_pipe: the class driver may stop it */
+    for (int n = 0; n < USB_ISO_RECV_SLOTS && iso_pipe >= 0; n++) {
+        const unsigned int i = iso_next;
+        const unsigned int sts = iso_td[i].size_ioc_sts;
+
+        if (sts & DTD_STATUS_ACTIVE)
+            break;
+        complete_transfer(iso_pipe / 2, USB_DIR_OUT, sts & DTD_ERROR_MASK,
+            iso_size - ((sts & DTD_PACKET_SIZE) >> DTD_LENGTH_BIT_POS));
+        if (iso_pipe >= 0) {
+            iso_arm(i);
+            iso_next = (i + 1) % USB_ISO_RECV_SLOTS;
+        }
+    }
+}
+#endif
 
 void usb_drv_set_test_mode(int mode)
 {
@@ -1112,6 +1210,9 @@ pt_error:
 void usb_drv_cancel_all_transfers(void)
 {
     int i;
+#ifdef USB_ISO_RECV_SLOTS
+    iso_pipe = -1;
+#endif
     flush_endpoints(~0u);
 
     memset(td_array, 0, sizeof td_array);
@@ -1234,6 +1335,12 @@ static void transfer_completed(void)
         for (dir=0; dir<2; dir++) {
             int pipe = ep * 2 + dir;
             if (mask & pipe2mask[pipe]) {
+#ifdef USB_ISO_RECV_SLOTS
+                if (pipe == iso_pipe) {
+                    iso_received();
+                    continue;
+                }
+#endif
                 struct queue_head* qh = &qh_array[pipe];
 
                 int length=0;

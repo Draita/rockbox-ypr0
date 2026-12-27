@@ -49,6 +49,7 @@
 #ifdef YPR0N_USB_AUDIO
 #include "sound.h"
 #include "usbstack/usb_audio.h"
+#include "statusbar-skinned.h"
 #endif
 
 #ifdef HAVE_REMOTE_LCD
@@ -330,7 +331,18 @@ void gui_usb_screen_run(bool early_usb, intptr_t seqnum)
     }
     usb_acknowledge(SYS_USB_CONNECTED_ACK, seqnum);
     usb_screens_draw(usb_screen_vps_ar);
+#ifdef YPR0N_USB_AUDIO
+    /* Each time the screen was drawn the sound card lost some 16 ms. The volume
+     * has its own place on it, the clock and the battery can wait. */
+    const bool sound_card = usb_as_sound_card();
+    if (sound_card)
+        sb_skin_set_update_delay(HZ*60);
+#endif
     handle_usb_events(title);
+#ifdef YPR0N_USB_AUDIO
+    if (sound_card)
+        sb_skin_set_update_delay(DEFAULT_UPDATE_DELAY);
+#endif
 
 #if defined(USB_ENABLE_HID)
     if (global_settings.usb_hid)

@@ -187,6 +187,9 @@ void usb_init(void) INIT_ATTR;
 void usb_enable(bool on);
 /* called after host has been detected */
 void usb_attach(void);
+#ifdef SAMSUNG_YPR0N
+bool usb_as_sound_card(void);
+#endif
 /* enable usb detection monitoring; before this function is called, all usb
  * detection changes are ignored */
 void usb_start_monitoring(void) INIT_ATTR;

@@ -48,6 +48,15 @@ enum lcd_path lcd_get_path(void);
 
 void lcd_set_active(bool active); /* lcd-memframe.c */
 
+/* For the sound card's line in the log: it lost packets while drawing */
+struct lcd_drawn
+{
+    unsigned long count, longest;   /* copies to the screen, us */
+    unsigned long end;              /* usec_timer() after the last one */
+    bool now;
+};
+extern volatile struct lcd_drawn lcd_drawn;
+
 /** lcd-spi-ypr0n.c: the panel's controller. All return false on a time-out. **/
 /* Reset and complete setup, display still off. rgb: picture comes from the
  * IPU, otherwise from the panel's own memory */
