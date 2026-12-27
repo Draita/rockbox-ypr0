@@ -231,6 +231,37 @@ int esdhc_dma_read(const struct sdmmc_host_command *cmd, int pieces)
 }
 #endif /* YPR0N_SD_DMA */
 
+/*
+ * PRS_READ_READY can still be the one of the block before, so soon after its
+ * last word. A read of an empty port gives wrong data, or may never end; Linux
+ * waits 0.1 ms before each block on Freescale's controllers for a reason it
+ * doesn't tell (SDHCI_QUIRK_PIO_NEEDS_DELAY, drivers/mmc/host/sdhci-esdhc.h).
+ * So a block needs a new IRQ_READ_READY too. That is cleared before the words
+ * are read, as sdhci_irq() does (drivers/mmc/host/sdhci.c): the next block only
+ * gets there when they are out, so it can't be missed.
+ *
+ * It is not known if the bit is set once for each block, or for as long as there
+ * is one. Then it is back at once. Returns true in that case.
+ */
+static bool clear_read_ready(void)
+{
+    ESDHC_IRQSTAT = IRQ_READ_READY;
+    (void)ESDHC_PRSSTAT;
+    return ESDHC_IRQSTAT & IRQ_READ_READY;
+}
+
+/* For a bit that follows: until it can be cleared, so this block is gone. The
+ * next one takes 20 us or more. If that came during an interrupt the bit stays,
+ * and is right. */
+static void wait_read_ready_gone(void)
+{
+    unsigned long start = usec_timer();
+
+    /* The count is for the case that the timer stands still */
+    for (int i = 0; i < 1000 && clear_read_ready() &&
+                    usec_timer() - start < 10; i++);
+}
+
 int esdhc_read_data(const struct sdmmc_host_command *cmd)
 {
     uint8_t *buf = cmd->buffer;
@@ -246,17 +277,23 @@ int esdhc_read_data(const struct sdmmc_host_command *cmd)
         p.wake = IRQ_READ_READY | IRQ_DATA_ERRORS;
         if (block == 0)
             p.waited = PATIENCE;
-        else
-            ESDHC_IRQSTAT = IRQ_READ_READY;     /* of the block before */
 #endif
-        while (!(ESDHC_PRSSTAT & PRS_READ_READY))
+        for (;;)
         {
             status = ESDHC_IRQSTAT;
-            if ((status & IRQ_DATA_ERRORS) || !esdhc_patience_wait(&p, true))
+            if (status & IRQ_DATA_ERRORS)
+                return data_error(status);
+            if ((status & IRQ_READ_READY) &&
+                (ESDHC_PRSSTAT & PRS_READ_READY))
+                break;
+            if (!esdhc_patience_wait(&p, true))
                 return data_error(status);
         }
+        bool follows = clear_read_ready();
 
         read_fifo(buf, cmd->block_len);
+        if (follows && block < cmd->nr_blocks - 1)
+            wait_read_ready_gone();
         buf += cmd->block_len;
 
         if ((block & 7) == 7)
