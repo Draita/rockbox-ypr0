@@ -157,6 +157,14 @@ int usb_audio_get_cur_volume(void);
 
 bool usb_audio_get_active(void);
 
+/*
+ * usb_audio_user_active():
+ *
+ * A key of the player was pressed: from now on the PC may raise the volume
+ * (in the first seconds it may only lower it).
+ */
+void usb_audio_user_active(void);
+
 extern struct usb_class_driver usb_cdrv_audio;
 
 #endif

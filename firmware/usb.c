@@ -222,8 +222,11 @@ static inline void usb_configure_drivers(int for_state)
         usb_core_enable_driver(USB_DRIVER_MASS_STORAGE, false);
 #endif
 #ifdef USB_ENABLE_HID
-#if defined(USB_ENABLE_CHARGING_ONLY) || defined(YPR0N_CARD_AS_SOUND)
+#if defined(USB_ENABLE_CHARGING_ONLY)
         usb_core_enable_driver(USB_DRIVER_HID, false);
+#elif defined(YPR0N_CARD_AS_SOUND)
+        /* the keys of the player reach the PC as media keys, only as a sound card */
+        usb_core_enable_driver(USB_DRIVER_HID, usb_hid && YPR0N_CARD_AS_SOUND);
 #else
         usb_core_enable_driver(USB_DRIVER_HID, true);
 #endif /* USB_ENABLE_CHARGING_ONLY */
@@ -260,7 +263,7 @@ static inline void usb_configure_drivers(int for_state)
 #endif
 #ifdef USB_ENABLE_HID
 #ifdef YPR0N_CARD_AS_SOUND
-        usb_core_enable_driver(USB_DRIVER_HID, false); /* one class at a time */
+        usb_core_enable_driver(USB_DRIVER_HID, usb_hid && YPR0N_CARD_AS_SOUND); /* none next to the drive */
 #else
         usb_core_enable_driver(USB_DRIVER_HID, usb_hid);
 #endif
@@ -294,10 +297,25 @@ static inline void usb_configure_drivers(int for_state)
     }
 }
 
+#ifdef YPR0N_CARD_AS_SOUND
+/* as a sound card the card stays with Rockbox: only the screens are told */
+static bool usb_slave_sound;
+#endif
+
 static inline void usb_slave_mode(bool on)
 {
     int rc;
 
+#ifdef YPR0N_CARD_AS_SOUND
+    if(on)
+        usb_slave_sound = YPR0N_CARD_AS_SOUND;
+    if(usb_slave_sound)
+    {
+        if(!on)
+            usb_slave_sound = false;
+        return;
+    }
+#endif
     if(on)
     {
 #ifdef YPR0N_USB_HW
@@ -549,6 +567,9 @@ static void NORETURN_ATTR usb_thread(void)
                 usb_slave_mode(true);
                 exclusive_storage_enabled = true;
 #ifdef USB_ENABLE_STORAGE
+#ifdef YPR0N_CARD_AS_SOUND
+                if(!usb_slave_sound)
+#endif
                 usb_signal_class_notify(USB_DRIVER_MASS_STORAGE, 0);
 #endif
             }
@@ -924,6 +945,9 @@ void usb_request_exclusive_storage(void)
         usb_slave_mode(true);
         exclusive_storage_enabled = true;
 #ifdef USB_ENABLE_STORAGE
+#ifdef YPR0N_CARD_AS_SOUND
+        if(!usb_slave_sound)
+#endif
         usb_signal_class_notify(USB_DRIVER_MASS_STORAGE, 0);
 #endif
     }

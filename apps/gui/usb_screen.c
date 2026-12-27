@@ -46,6 +46,10 @@
 #include "icons.h"
 
 #include "bitmaps/usblogo.h"
+#ifdef YPR0N_USB_AUDIO
+#include "sound.h"
+#include "usbstack/usb_audio.h"
+#endif
 
 #ifdef HAVE_REMOTE_LCD
 #include "bitmaps/remote_usblogo.h"
@@ -77,6 +81,35 @@ static void draw_usb_keypad_mode(struct viewport *title)
     screen->set_viewport(last_vp);
 }
 #endif /* USB_ENABLE_HID */
+
+#if defined(YPR0N_USB_AUDIO) && defined(USB_ENABLE_HID)
+/* As a sound card: the volume of the player under the keypad mode. The PC sets it. */
+static void draw_usb_volume(struct viewport *title)
+{
+    static int shown;
+    static bool was_active;
+    bool active = usb_audio_get_active();
+    int vol = active ? usb_audio_get_cur_volume() : 0;
+
+    if (!global_settings.usb_hid || (active == was_active && (!active || vol == shown)))
+        return;
+    was_active = active;
+    shown = vol;
+
+    struct screen *screen = &screens[SCREEN_MAIN];
+    struct viewport v = *title;
+    v.y += v.height;
+    if (v.y + v.height > screen->lcdheight)
+        return;
+    v.flags |= VP_FLAG_ALIGN_CENTER;
+    struct viewport *last_vp = screen->set_viewport(&v);
+    screen->clear_viewport();
+    if (active)
+        screen->putsf(0, 0, "%d %s", vol, sound_unit(SOUND_VOLUME));
+    screen->update_viewport();
+    screen->set_viewport(last_vp);
+}
+#endif
 
 static void handle_usb_events(struct viewport *title)
 {
@@ -118,6 +151,9 @@ static void handle_usb_events(struct viewport *title)
 #endif
         if (button == SYS_USB_DISCONNECTED)
             return;
+#if defined(YPR0N_USB_AUDIO) && defined(USB_ENABLE_HID)
+        draw_usb_volume(title);
+#endif
         if (button == SYS_CHARGER_DISCONNECTED)
             reset_runtime();
 
@@ -205,6 +241,9 @@ static void usb_screen_fix_viewports(struct screen *screen,
             font_getstringsize(str(langid), NULL, NULL, title->font);
             langid = keypad_mode_name_get(i++);
         }
+#ifdef YPR0N_USB_AUDIO
+        font_getstringsize("-0123456789 dB", NULL, NULL, title->font);
+#endif
     }
 #endif
 }

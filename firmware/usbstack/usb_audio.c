@@ -1280,6 +1280,11 @@ static void usb_audio_disconnect(void)
     vol_apply(v);
 }
 
+void usb_audio_user_active(void)
+{
+    vol_since = current_tick - VOL_PROTECT_TICKS;
+}
+
 bool usb_audio_get_active(void)
 {
     return usbaudio_active;
@@ -1543,7 +1548,11 @@ static bool usb_audio_fast_transfer_complete(int ep, int dir, int status, int le
 }
 
 struct usb_class_driver usb_cdrv_audio = {
+#ifdef YPR0N_USB_AUDIO
+    .needs_exclusive_storage = true,  /* the USB screen, with the volume; the card stays here */
+#else
     .needs_exclusive_storage = false,
+#endif
     .needs_cpu_boost = false,
     .config = 1,
     .ep_allocs_size = ARRAYLEN(ep_allocs),

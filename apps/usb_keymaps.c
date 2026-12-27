@@ -23,6 +23,9 @@
 #include "lang.h"
 #include "misc.h"
 #include "usbstack/usb_hid.h"
+#ifdef YPR0N_USB_AUDIO
+#include "usbstack/usb_audio.h"
+#endif
 #include "usb_keymaps.h"
 /*#define LOGF_ENABLE*/
 #include "logf.h"
@@ -203,6 +206,9 @@ int get_hid_usb_action(void)
                     if (action == mapping->action)
                     {
                         logf("Action %d", action);
+#ifdef YPR0N_USB_AUDIO
+                        usb_audio_user_active(); /* before the PC answers */
+#endif
                         usb_hid_send(key_mapping->usage_page, mapping->id);
                         break;
                     }
