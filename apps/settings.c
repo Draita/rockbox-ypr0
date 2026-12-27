@@ -1240,7 +1240,8 @@ void settings_apply(bool read_disk)
     usb_set_audio(global_settings.usb_audio);
 #endif
 #ifdef YPR0N_IDLE_WFI_SAFE
-    cpu_pauses_set(global_settings.cpu_pauses, false);
+    global_settings.cpu_pauses = cpu_pauses_start(global_settings.cpu_pauses);
+    cpu_pauses_set(global_settings.cpu_pauses);
 #endif
 #if defined(HAVE_GENERAL_PURPOSE_LED)
     led_hw_on();

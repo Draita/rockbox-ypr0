@@ -47,11 +47,21 @@ void crash_log_checked(void);
 /* At a normal end, before writing stops: that file too if the card had errors */
 void crash_switch_off(void);
 #ifdef YPR0N_IDLE_WFI_SAFE
-/* The setting for the CPU's pauses. If the player hung in one, it goes on
- * without: by_user says that somebody wants them again. */
-void cpu_pauses_set(bool on, bool by_user);
-/* The card can be written. Returns whether the setting has to go off. */
-bool cpu_pauses_checked(void);
+/* The setting for the CPU's pauses */
+enum cpu_pauses
+{
+    CPU_PAUSES_OFF,
+    CPU_PAUSES_ON,
+    CPU_PAUSES_NOT_NOW,     /* on from the next start */
+};
+/* The setting to go on with after how the last start ended. The first time
+ * only, after that it returns what it got. */
+int cpu_pauses_start(int setting);
+void cpu_pauses_set(int setting);
+/* The card can be written. Returns whether the setting was changed to off and
+ * has to be saved */
+bool cpu_pauses_to_save(void);
+void cpu_pauses_file(void);
 #endif
 /* Appends what is new in the RAM log to native-log.txt on the card. In a
  * thread, while the card can be written; otherwise it does nothing. */

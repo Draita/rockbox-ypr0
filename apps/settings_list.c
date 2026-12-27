@@ -77,11 +77,6 @@
 #include "voice_thread.h"
 #ifdef YPR0N_IDLE_WFI_SAFE
 #include "crash-ypr0n.h"
-
-static void cpu_pauses_chosen(bool on)
-{
-    cpu_pauses_set(on, true);
-}
 #endif
 
 #if defined(DX50) || defined(DX90)
@@ -2554,8 +2549,9 @@ const struct settings_list settings[] = {
 #endif
 
 #ifdef YPR0N_IDLE_WFI_SAFE
-    OFFON_SETTING(0, cpu_pauses, LANG_CPU_PAUSES, true, "cpu pauses",
-                  cpu_pauses_chosen),
+    CHOICE_SETTING(0, cpu_pauses, LANG_CPU_PAUSES, CPU_PAUSES_ON, "cpu pauses",
+                   "off,on,not now", cpu_pauses_set, 3, ID2P(LANG_OFF),
+                   ID2P(LANG_ON), ID2P(LANG_OFF_UNTIL_RESTART)),
 #endif
 
     /* Customizable list */

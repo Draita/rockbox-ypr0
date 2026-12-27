@@ -163,24 +163,23 @@ static int find(const char *text, int from, int end, const char *what)
 /* Before anything new goes in the log, which may push out the old. That runs
  * on the few kB of the last start, uncached: some milliseconds. */
 #ifdef YPR0N_IDLE_WFI_SAFE
-static enum { PAUSES_FINE, PAUSES_RESET, PAUSES_HUNG } pauses;
-static bool ram_lost, pauses_on;
+static bool reset_in_pause, pauses_on, pauses_to_save;
 
-static void look_at_pauses(bool watchdog)
+/* Whatever the reset was. After a freeze it is mostly Power held for long and
+ * a normal start, which the reset reason can't tell from any other. */
+static void look_at_pauses(void)
 {
     volatile uint32_t *mark = (uint32_t *)UNCACHED_ADDR(PAUSE_ADDR);
 
-    if (*mark == PAUSE_MAGIC)
-        pauses = watchdog ? PAUSES_HUNG : PAUSES_RESET;
+    reset_in_pause = *mark == PAUSE_MAGIC;
     *mark = 0;
-    ram_lost = !ramlog_find();
 }
 #endif
 
 void crash_look(bool watchdog)
 {
 #ifdef YPR0N_IDLE_WFI_SAFE
-    look_at_pauses(watchdog);
+    look_at_pauses();
 #endif
     static const struct { const char *text, *reason; } signs[] =
     {
@@ -320,10 +319,10 @@ static void save_log(void)
 
 #ifdef YPR0N_IDLE_WFI_SAFE
 /* On the card from the first pauses to a normal end, for if the memory was
- * without power in between: Power held for 15 s does that */
+ * without power in between */
 #define PAUSES_FILE     ROCKBOX_DIR "/cpu-pauses.on"
 
-static void pauses_file(void)
+void cpu_pauses_file(void)
 {
 #ifdef HAVE_GUARDED_WRITES
     if (!sdguard_on_nowait())
@@ -340,31 +339,48 @@ static void pauses_file(void)
         close(fd);
 }
 
-void cpu_pauses_set(bool on, bool by_user)
+int cpu_pauses_start(int setting)
 {
-    static bool looked;
+    static bool done;
 
-    if (!looked && !by_user)
+    if (done)
+        return setting;
+    done = true;
+    if (setting == CPU_PAUSES_NOT_NOW)
+        setting = CPU_PAUSES_ON;
+    if (setting != CPU_PAUSES_ON)
+        return setting;
+    if (reset_in_pause)
     {
-        if (pauses == PAUSES_FINE && ram_lost && file_exists(PAUSES_FILE))
-            pauses = PAUSES_RESET;
-        if (pauses != PAUSES_FINE)
-            ramlog_printf("idle: the player %s in a pause of the CPU, none now",
-                          pauses == PAUSES_HUNG ? "hung" : "was perhaps reset");
+        ramlog_puts("idle: the player was reset in a pause of the CPU. The "
+                    "setting is off now");
+        pauses_to_save = true;
+        return CPU_PAUSES_OFF;
     }
-    looked = true;
-    if (by_user)
-        pauses = PAUSES_FINE;
-    pauses_on = on && pauses == PAUSES_FINE;
-    imx37_idle_allow(pauses_on);
-    if (by_user)
-        pauses_file();
+    if (file_exists(PAUSES_FILE))
+    {
+        ramlog_puts("idle: no normal end the last time, so no pauses until "
+                    "the next start");
+        return CPU_PAUSES_NOT_NOW;
+    }
+    return setting;
 }
 
-bool cpu_pauses_checked(void)
+void cpu_pauses_set(int setting)
 {
-    pauses_file();
-    return pauses == PAUSES_HUNG;
+    bool on = setting == CPU_PAUSES_ON;
+
+    imx37_idle_allow(on);
+    if (on != pauses_on)
+    {
+        pauses_on = on;
+        cpu_pauses_file();
+    }
+}
+
+bool cpu_pauses_to_save(void)
+{
+    return pauses_to_save;
 }
 #endif
 
@@ -425,7 +441,7 @@ void crash_switch_off(void)
 {
 #ifdef YPR0N_IDLE_WFI_SAFE
     pauses_on = false;
-    pauses_file();
+    cpu_pauses_file();
 #endif
     native_log_save();
     if (sd_ypr0n_errors())

@@ -17466,3 +17466,20 @@
     samsungypr0n: "CPU Pauses when Idle"
   </voice>
 </phrase>
+<phrase>
+  id: LANG_OFF_UNTIL_RESTART
+  desc: value of LANG_CPU_PAUSES
+  user: core
+  <source>
+    *: none
+    samsungypr0n: "Off until Restart"
+  </source>
+  <dest>
+    *: none
+    samsungypr0n: "Off until Restart"
+  </dest>
+  <voice>
+    *: none
+    samsungypr0n: "Off until Restart"
+  </voice>
+</phrase>

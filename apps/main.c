@@ -675,11 +675,10 @@ void sdguard_checked(void)
             write_player_name();
         settings_rename_temps();
 #ifdef YPR0N_IDLE_WFI_SAFE
-        if (cpu_pauses_checked())
-        {
-            global_settings.cpu_pauses = false;
-            settings_save();
-        }
+        if (cpu_pauses_to_save())
+            settings_save();    /* later: until then the file stays */
+        else
+            cpu_pauses_file();
 #endif
     }
     status_save_later = player_name_later = false;

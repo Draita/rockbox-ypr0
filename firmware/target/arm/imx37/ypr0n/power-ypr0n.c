@@ -28,6 +28,7 @@
 #include "gpio-imx37.h"
 #include "marker-ypr0n.h"
 #include "ramlog.h"
+#include "sleep-imx37.h"
 #include "usb.h"
 #ifdef HAVE_NAND_PRESENT
 #include "nand.h"
@@ -68,6 +69,9 @@ void power_off(void)
         marker_set_step(STEP_LINUX);
         system_reboot();
     }
+#ifdef YPR0N_IDLE_WFI_SAFE
+    imx37_idle_allow(false);    /* the power going must not look like a freeze */
+#endif
     set_cpu_frequency(0);
 #ifdef HAVE_GUARDED_WRITES
     sdguard_finish();

@@ -252,7 +252,8 @@ bool cpufreq_idle(bool wfi)
             }
         }
     }
-    return voltage_is_high() && now - raised_at >= RAISE_US;
+    /* Not `now`: that can be from before raised_at */
+    return voltage_is_high() && usec_timer() - raised_at >= RAISE_US;
 }
 #endif
 

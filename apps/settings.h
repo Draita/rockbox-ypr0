@@ -970,7 +970,7 @@ struct user_settings
     int usb_audio;
 #endif
 #ifdef YPR0N_IDLE_WFI_SAFE
-    bool cpu_pauses;
+    int cpu_pauses;
 #endif
 };
 
