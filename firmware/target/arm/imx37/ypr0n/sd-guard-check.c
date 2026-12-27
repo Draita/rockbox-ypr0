@@ -648,6 +648,7 @@ static const char * reserve(void)
         return "it was checked before";
     done = true;
     sdg_slow_end = current_tick + CHECK_TICKS;
+    sdg.check_end = sdg_slow_end;   /* also after a PC wrote: the re-check has its own time */
     if (!sdg_again)
         mutex_init(&sdg.lock);
 
