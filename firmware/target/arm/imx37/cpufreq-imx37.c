@@ -205,7 +205,9 @@ void set_cpu_frequency(long frequency)
     if (cpu_frequency != fast.hz)
     {
         set_voltage(true);
-        udelay(200);    /* the kernel waits 100 */
+        /* The kernel waits a nominal 100 us (set_cpu_freq, 0xc0036084); at
+         * 200 MHz that is really about 266 us, so this is the same. */
+        udelay(300);
         for (int i = 0; i < 3 && !set_pll(&fast); i++);
     }
 }
