@@ -626,7 +626,9 @@ static int gnuboy_main(const char *rom)
     rb->lcd_puts(0,4,"Emu run");
     rb->lcd_clear_display();
     rb->lcd_update();
-    sn_load();      /* the place where the game was left */
+    /* the place where the game was left; if it cannot be read cleanly, start from the save */
+    if (sn_load() < 0)
+        emu_reset();
     emu_run();
 
     /* never reached */

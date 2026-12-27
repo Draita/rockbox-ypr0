@@ -160,7 +160,8 @@ struct svar svars[] =
 };
 
 
-void loadstate(int fd)
+/* 0: loaded. -1: a read came up short: the emulator may be half loaded */
+int loadstate(int fd)
 {
     int i, j;
     byte buf[4096];
@@ -175,7 +176,7 @@ void loadstate(int fd)
 
     base_offset = lseek(fd, 0, SEEK_CUR);
 
-    read(fd,buf, 4096);
+    if (read(fd,buf, 4096) != 4096) return -1;
 
     for (j = 0; header[j][0]; j++)
     {
@@ -209,17 +210,18 @@ void loadstate(int fd)
     if (oamofs) memcpy(lcd.oam.mem, buf+oamofs, sizeof lcd.oam);
 
     lseek(fd, base_offset + (iramblock << 12), SEEK_SET);
-    read(fd,ram.ibank, 4096*irl);
+    if (read(fd,ram.ibank, 4096*irl) != 4096*irl) return -1;
 
     lseek(fd, base_offset + (vramblock << 12), SEEK_SET);
-    read(fd,lcd.vbank, 4096*vrl);
+    if (read(fd,lcd.vbank, 4096*vrl) != 4096*vrl) return -1;
 
     lseek(fd, base_offset + (sramblock << 12), SEEK_SET);
-    read(fd,ram.sbank, 4096*srl);
+    if (read(fd,ram.sbank, 4096*srl) != 4096*srl) return -1;
     vram_dirty();
     pal_dirty();
     sound_dirty();
     mem_updatemap();
+    return 0;
 }
 
 void savestate(int fd)

@@ -300,10 +300,17 @@ static bool environment(unsigned cmd, void *data)
 /** saves **/
 static uint32_t saved_crc, seen_crc;
 static bool loaded;
-/* sram_locked: the save file exists but could not be read whole, so it is
- * never written over. state_locked: the saved place could not be read, so
- * leaving the game does not write over it (Save in the menu still does). */
-static bool sram_locked, state_locked, state_dirty, save_warned;
+/* sram_locked: the save file exists but cannot be used whole: never written
+ * over. The automatic place (<name>.auto) goes only with the cartridge save
+ * and the ROM it was made with; the owner's .state is written by Save only. */
+struct place
+{
+    char magic[4];              /* "YPGA" */
+    uint32_t sav_crc, rom_crc, rom_size;
+};
+static struct place place_want;
+static bool sram_locked, state_dirty, save_warned, auto_loaded;
+int gpsp_crashed;               /* set by native.c: nothing is saved then */
 
 static uint32_t sram_crc(void)
 {
@@ -339,13 +346,38 @@ static bool read_file(const char *ext, void *data, size_t size, bool exact)
     return exact ? n == (ssize_t)size : n > 0;
 }
 
-/* the save is read whole or not at all: a file that could not be read is
- * never replaced by what the game has in memory */
+/* the cartridge save: a smaller save is filled the way a new cartridge has
+ * it; only a file that is damaged, or cannot be read, is not written over */
+static bool valid_sram_size(long n)
+{
+    return n == 512 || n == 8192 || n == 32768 || n == 65536 || n == 131072;
+}
+
 static void sram_load(void)
 {
-    sram_locked = !read_file("sav", retro_get_memory_data(RETRO_MEMORY_SAVE_RAM),
-                             retro_get_memory_size(RETRO_MEMORY_SAVE_RAM), true)
-                  && rb->file_exists(path);
+    void *data = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    size_t size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+    int fd;
+
+    sram_locked = false;
+    if (!size)
+        return;
+    rb->snprintf(path, sizeof(path), DATA_DIR "/%s.sav", name);
+    fd = rb->open(path, O_RDONLY);
+    if (fd < 0)
+    {
+        sram_locked = rb->file_exists(path);
+        if (!sram_locked)
+            rb->memset(data, 0xff, size);
+        return;
+    }
+    long fsize = rb->ffilesize(fd);
+    size_t want = fsize < (long)size ? (size_t)fsize : size;
+    ssize_t n = rb->read(fd, data, want);
+    rb->close(fd);
+    sram_locked = n != (ssize_t)want || !valid_sram_size(fsize);
+    if (!sram_locked && want < size)
+        rb->memset((unsigned char *)data + want, 0xff, size - want);
 }
 
 static bool sram_save(void)
@@ -360,50 +392,70 @@ static bool sram_save(void)
     return true;
 }
 
-/* the place to go on from: written when the game is left, read at the start */
-static bool state_write(void)
+/* 1: loaded. 0: there is none. -1: not for this save (core untouched).
+ * -2: it could not be loaded (core may be half loaded: start again). */
+static int place_read(const char *ext, const struct place *want)
 {
     size_t size = retro_serialize_size();
+    size_t hs = want ? sizeof(*want) : 0;
     /* the core's own malloc: the audio buffer is full of ROM */
     extern void *malloc(size_t);
     extern void free(void *);
-    void *buf = malloc(size);
+    unsigned char *buf = malloc(hs + size);
+    if (!buf)
+        return -2;
+    bool ok = read_file(ext, buf, hs + size, true);
+    bool exists = rb->file_exists(path);
+    if (ok && want)
+    {
+        struct place h;
+        rb->memcpy(&h, buf, hs);
+        ok = h.magic[0] == 'Y' && h.magic[1] == 'P' && h.magic[2] == 'G' &&
+             h.magic[3] == 'A' && h.sav_crc == want->sav_crc &&
+             h.rom_crc == want->rom_crc && h.rom_size == want->rom_size;
+        if (!ok)
+        {
+            free(buf);
+            return exists ? -1 : 0;
+        }
+    }
+    if (ok)
+        ok = retro_unserialize(buf + hs, size);
+    free(buf);
+    return ok ? 1 : exists ? -2 : 0;
+}
+
+/* writes the place (with its header) or, with want NULL, the manual state */
+static bool place_write(const char *ext, const struct place *p)
+{
+    size_t size = retro_serialize_size();
+    size_t hs = p ? sizeof(*p) : 0;
+    extern void *malloc(size_t);
+    extern void free(void *);
+    unsigned char *buf = malloc(hs + size);
     bool ok = buf != NULL;
     if (ok)
     {
-        rb->memset(buf, 0, size);
-        ok = retro_serialize(buf, size) && write_file("state", buf, size);
+        rb->memset(buf, 0, hs + size);
+        if (p)
+            rb->memcpy(buf, p, hs);
+        ok = retro_serialize(buf + hs, size) && write_file(ext, buf, hs + size);
     }
     free(buf);
     return ok;
-}
-
-/* 1: loaded, 0: there is no saved place, -1: there is one and it is no use */
-static int state_read(void)
-{
-    size_t size = retro_serialize_size();
-    extern void *malloc(size_t);
-    extern void free(void *);
-    void *buf = malloc(size);
-    if (!buf)
-        return -1;
-    bool ok = read_file("state", buf, size, true) && retro_unserialize(buf, size);
-    bool exists = rb->file_exists(path);
-    free(buf);
-    return ok ? 1 : exists ? -1 : 0;
 }
 
 static void state_io(bool save)
 {
     if (save)
     {
-        bool ok = sram_save() && state_write();
+        bool ok = sram_save() && place_write("state", NULL);
         if (ok)
-            state_dirty = state_locked = false;
+            state_dirty = false;
         rb->splash(HZ, ok ? "Game saved" : "Could not save the game");
         return;
     }
-    int r = state_read();
+    int r = place_read("state", NULL);
     if (r > 0)
     {
         state_dirty = false;
@@ -411,12 +463,29 @@ static void state_io(bool save)
     }
     else if (r == 0)
         rb->splash(HZ, "No saved game");
+    else if (r == -1)
+        rb->splash(HZ * 3, "The saved game could not be read");
     else
     {
         retro_reset();      /* a half-read place can leave the core broken */
         state_dirty = true;
         rb->splash(HZ * 3, "Saved game could not be read: started again");
     }
+}
+
+/* the ROM that a place goes with: its header and its size */
+static void rom_id(const char *file)
+{
+    unsigned char head[0x150];
+    int fd = rb->open(file, O_RDONLY);
+    rb->memcpy(place_want.magic, "YPGA", 4);
+    place_want.rom_crc = place_want.rom_size = 0;
+    if (fd < 0)
+        return;
+    place_want.rom_size = (uint32_t)rb->ffilesize(fd);
+    if (rb->read(fd, head, sizeof(head)) == (ssize_t)sizeof(head))
+        place_want.rom_crc = rb->crc_32(head, sizeof(head), 0xffffffff);
+    rb->close(fd);
 }
 
 /** menu **/
@@ -476,7 +545,7 @@ static void settings_menu(void)
         case 3: rb->set_option("Frame skipping", &cfg.frameskip, RB_INT, skip, 3, NULL);
                 done = false; break;
         case 4: cfg.show_fps = !cfg.show_fps; done = false; break;
-        case MENU_ATTACHED_USB: _exit(PLUGIN_USB_CONNECTED);
+        case MENU_ATTACHED_USB: exit(PLUGIN_USB_CONNECTED);
         }
     }
 }
@@ -507,7 +576,7 @@ static void options_menu(void)
                 else done = false;
                 break;
         case 5: quit = true; break;
-        case MENU_ATTACHED_USB: _exit(PLUGIN_USB_CONNECTED);
+        case MENU_ATTACHED_USB: exit(PLUGIN_USB_CONNECTED);
         }
     }
     options_changed = true;
@@ -535,10 +604,26 @@ static void cleanup(void)
     if (loaded)
     {
         loaded = false;
-        sram_save();
-        /* the place to go on from: Quit, Power off, sleep and USB all come here */
-        if (state_dirty && !state_locked)
-            state_write();
+        if (gpsp_crashed)
+        {
+            /* a crashed game is neither saved nor continued; a place that was
+             * loaded in this session is removed, so the next start is clean */
+            if (auto_loaded)
+            {
+                rb->snprintf(path, sizeof(path), DATA_DIR "/%s.auto", name);
+                rb->remove(path);
+            }
+        }
+        else
+        {
+            /* Quit, Power off, sleep and USB all come here: the save first,
+             * then the place that goes with it */
+            if (sram_save() && state_dirty && !sram_locked)
+            {
+                place_want.sav_crc = sram_crc();
+                place_write("auto", &place_want);
+            }
+        }
         retro_unload_game();
         retro_deinit();
     }
@@ -587,6 +672,7 @@ enum plugin_status plugin_start(const void *parameter)
     retro_set_input_poll(input_poll);
     retro_set_input_state(input_state);
     retro_init();
+    rom_id(parameter);
     struct retro_game_info info = { .path = parameter };
     if (!retro_load_game(&info))
     {
@@ -601,15 +687,23 @@ enum plugin_status plugin_start(const void *parameter)
     warn_no_saves();
     if (sram_locked)
         rb->splash(HZ * 3, "The save file could not be read: it will not be written over");
-    /* continue where the game was left */
-    int st = state_read();
+    /* continue where the game was left: only with this save and this ROM */
+    place_want.sav_crc = sram_crc();
+    int st = place_read("auto", &place_want);
     if (st > 0)
-        rb->splash(HZ, "Continued where you left off");
-    else if (st < 0)
     {
+        auto_loaded = true;
+        rb->splash(HZ, "Continued where you left off");
+    }
+    else if (st == -1)
+        rb->splash(HZ * 2, "The saved place is for another save: starting from the save");
+    else if (st == -2)
+    {
+        /* the core may be half loaded: start again, and read the save back */
         retro_reset();
-        state_locked = true;
-        rb->splash(HZ * 3, "The saved place could not be read: starting again");
+        sram_load();
+        seen_crc = saved_crc = sram_crc();
+        rb->splash(HZ * 3, "The saved place could not be read: starting from the save");
     }
     state_dirty = false;
 

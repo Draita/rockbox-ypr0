@@ -80,9 +80,11 @@ time_t time(time_t *t)
 struct tm *localtime(const time_t *t) { (void)t; return NULL; }
 
 /* The core would go on at address 0 */
+extern int gpsp_crashed;        /* rockbox.c: the place and the save are not written */
 void gpsp_bad_jump(uint32_t pc)
 {
     rb->splashf(HZ * 3, "The game went wrong at %08lx", (unsigned long)pc);
+    gpsp_crashed = 1;
     exit(PLUGIN_ERROR);
 }
 

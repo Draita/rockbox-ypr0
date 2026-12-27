@@ -1,2 +1,2 @@
-void loadstate(int fd);
+int loadstate(int fd);
 void savestate(int fd);

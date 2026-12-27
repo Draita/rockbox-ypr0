@@ -97,6 +97,15 @@ static const unsigned short romsize_table[56] =
 };
 
 /* Ram size should be no larger then 16 banks 1Mbit */
+/* The place to go on from (<prefix>.auto) starts with this header. It goes
+ * only with the cartridge save whose CRC is in it, and the same ROM. */
+struct place_hdr
+{
+    char magic[4];              /* "YPRA" */
+    uint32_t sav_crc, rom_crc, rom_size;
+};
+static struct place_hdr place_now;
+
 static const unsigned char ramsize_table[5] =
 {
     0, 1, 1, 4, 16
@@ -165,6 +174,8 @@ static int rom_load(void)
         return 1;
     }
     header = data; /* no zip. = decompress(data, &len); */
+    place_now.rom_crc = rb->crc_32(header, 0x150, 0xffffffff);
+    place_now.rom_size = len;
     
     memcpy(rom.name, header+0x0134, 16);
     if (rom.name[14] & 0x80) rom.name[14] = 0;
@@ -242,7 +253,7 @@ static int save_new(const char *file, void (*put)(int fd), long size)
 
 static void put_sram(int fd) { write(fd, ram.sbank, 8192*mbc.ramsize); }
 static void put_rtc(int fd) { rtc_save_internal(fd); }
-static void put_state(int fd) { savestate(fd); }
+static void put_place(int fd) { write(fd, &place_now, sizeof(place_now)); savestate(fd); }
 
 static uint32_t sram_crc(void)
 {
@@ -250,7 +261,6 @@ static uint32_t sram_crc(void)
 }
 
 static uint32_t sram_crc_saved;
-static int sn_locked;   /* the saved place could not be read: not written over */
 
 static int sram_load(void)
 {
@@ -265,7 +275,17 @@ static int sram_load(void)
     if (fd<0)
     {
         /* there, but it cannot be opened: not written over */
-        if (rb->file_exists(sramfile)) ram.loaded = 0;
+        if (rb->file_exists(sramfile))
+        {
+            ram.loaded = 0;
+            rb->splash(HZ*3, "The save file could not be read: it will not be written over");
+        }
+        else if (mbc.ramsize)
+        {
+            /* a new save: the same memory every time, and written at the leave */
+            memset(ram.sbank, 0, 8192*mbc.ramsize);
+            sram_crc_saved = 0;
+        }
         return -1;
     }
     /* a short save is not written over either */
@@ -313,10 +333,13 @@ void sram_autosave(void)
     crc = sram_crc();
     if (crc == seen && crc != sram_crc_saved)
     {
-        if (sram_save() < 0 && !warned)
+        if (sram_save() < 0)
         {
-            warned = true;
-            rb->splash(HZ*2, "Could not write the save file");
+            if (!warned)    /* once per failing streak, not every try */
+            {
+                warned = true;
+                rb->splash(HZ*2, "Could not write the save file");
+            }
         }
         else
             warned = false;
@@ -327,7 +350,8 @@ void sram_autosave(void)
 static void rtc_save(void)
 {
     if (!rtc.batt) return;
-    save_new(rtcfile, put_rtc, -1);
+    if (save_new(rtcfile, put_rtc, -1) < 0)
+        rb->splash(HZ*2, "Could not save the clock");
 }
 
 static void rtc_load(void)
@@ -347,30 +371,50 @@ long sn_size(void)
     return 4096L * (1 + irl + vrl + (mbc.ramsize << 1));
 }
 
-/* the place to go on from: written when the game is left */
+/* the place to go on from: written when the game is left, after the save */
 void sn_save(void)
 {
-    if (sn_locked) return;
-    save_new(snfile, put_state, sn_size());
+    uint32_t crc = (mbc.batt && mbc.ramsize) ? sram_crc() : 0;
+
+    if (mbc.batt && !ram.loaded) return;
+    /* the save on the card must be the one in memory, or the place would
+     * not match it at the next start */
+    if (mbc.batt && mbc.ramsize && crc != sram_crc_saved) return;
+    place_now.magic[0] = 'Y'; place_now.magic[1] = 'P';
+    place_now.magic[2] = 'R'; place_now.magic[3] = 'A';
+    place_now.sav_crc = crc;
+    save_new(snfile, put_place, sizeof(place_now) + sn_size());
 }
 
-/* the place to go on from: read at the start. One of the wrong size is not
- * read, and is not written over either. */
-void sn_load(void)
+/* the place to go on from, read at the start. 1: loaded, 0: none or not for
+ * this save (nothing touched), -1: it failed half way (the emulator must be
+ * started again). The save on the card always wins. */
+int sn_load(void)
 {
-    int fd;
-    if ((fd = open(snfile, O_RDONLY, 0666)) < 0)
-        return;
-    if ((long)lseek(fd, 0, SEEK_END) != sn_size())
+    struct place_hdr h;
+    uint32_t crc = (mbc.batt && mbc.ramsize) ? sram_crc() : 0;
+    int fd, ok = 0;
+
+    if ((fd = open(snfile, O_RDONLY)) < 0)
+        return 0;
+    if (read(fd, &h, sizeof(h)) != sizeof(h) ||
+        h.magic[0] != 'Y' || h.magic[1] != 'P' || h.magic[2] != 'R' || h.magic[3] != 'A' ||
+        h.sav_crc != crc || h.rom_crc != place_now.rom_crc || h.rom_size != place_now.rom_size ||
+        (long)lseek(fd, 0, SEEK_END) != (long)sizeof(h) + sn_size())
     {
-        sn_locked = 1;
         close(fd);
-        rb->splash(HZ*3, "The saved place could not be read: starting again");
-        return;
+        return 0;
     }
-    lseek(fd, 0, SEEK_SET);
-    loadstate(fd);
+    lseek(fd, sizeof(h), SEEK_SET);
+    ok = loadstate(fd) == 0;
     close(fd);
+    if (!ok)
+    {
+        rb->splash(HZ*3, "The saved place could not be read: starting from the save");
+        return -1;
+    }
+    rtc_load();     /* the clock is the one of the .rtc file, not the place's */
+    return 1;
 }
 
 void cleanup(void)
@@ -398,7 +442,7 @@ void loader_init(const char *s)
     strcpy(rtcfile, saveprefix);
     strcat(rtcfile, ".rtc");
     strcpy(snfile, saveprefix);
-    strcat(snfile, ".sn");
+    strcat(snfile, ".auto");   /* the place to go on from: not the owner's .sn */
     
     sram_load();
     rtc_load();

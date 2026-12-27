@@ -203,9 +203,8 @@ static bool do_file(char *path, char *desc, bool is_load) {
         }
     }
 
-    /* close file descriptor */
-    close(fd);
-    if (!is_load && rb->rename(tmp, path) < 0)
+    /* close file descriptor: a failed close may mean a short write */
+    if (close(fd) < 0 || (!is_load && rb->rename(tmp, path) < 0))
     {
         rb->remove(tmp);
         return false;
