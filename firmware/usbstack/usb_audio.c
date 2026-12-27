@@ -372,6 +372,7 @@ static int vol_ask;
 static bool vol_direct;
 /* set while a connection is there; the thread stops its ramp when it is not */
 static volatile bool vol_run;
+static volatile bool vol_closed;  /* the sound chip is switched off: no write to it */
 static struct mutex vol_mtx;
 static struct semaphore vol_sem;
 static bool vol_thread_made;
@@ -407,6 +408,11 @@ static int vol_level(void)
 
 static void vol_apply(int v)
 {
+    /* Right before the write. Set from an interrupt too (power off), so there is
+     * no lock: a step which is under way is over long before the sound chip is
+     * closed (audio_ypr0n_close() mutes for 150 ms first). */
+    if(vol_closed)
+        return;
     global_status.volume = v;
     setvol();
 }
@@ -1310,6 +1316,7 @@ static int usb_audio_init_connection(void)
     vol_before = tmp_saved_vol = vol_ask = sound_current(SOUND_VOLUME);
     vol_muted = false;
     vol_direct = false;
+    vol_closed = false;
     vol_run = true;
     vol_since = current_tick;
     usb_audio_playing = false;
@@ -1353,16 +1360,14 @@ static void usb_audio_disconnect(void)
     mutex_unlock(&vol_mtx);
 }
 
-/* The player is switched off or goes to sleep: the ramp must not touch the
- * volume (setvol() unmutes the amplifier) after audiohw_close(). Waits for a
- * step that is under way. */
+/* The player is switched off or goes to sleep: nothing may touch the volume
+ * (setvol() unmutes the amplifier) after audiohw_close(). Until the next
+ * connect. */
 void usb_audio_stop_ramp(void)
 {
-    if(!vol_thread_made)
-        return;
-    mutex_lock(&vol_mtx);
+    /* No mutex: this may be an interrupt (power_off() from no_press_tick()) */
+    vol_closed = true;
     vol_run = false;
-    mutex_unlock(&vol_mtx);
 }
 
 void usb_audio_user_active(void)

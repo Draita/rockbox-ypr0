@@ -169,7 +169,7 @@ void usb_audio_user_active(void);
  * usb_audio_stop_ramp():
  *
  * Before audiohw_close(): the gradual volume stops where it is, and does not
- * start again until the PC connects the next time.
+ * change until the PC connects the next time. Safe from an interrupt.
  */
 void usb_audio_stop_ramp(void);
 
