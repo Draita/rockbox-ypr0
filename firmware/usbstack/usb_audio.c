@@ -358,9 +358,9 @@ static int usb_set_vol;
 
 static void usb_audio_set_player_volume(int v)
 {
+    usb_set_vol = v;    /* first: setvol() takes ms, the user may change it meanwhile */
     global_status.volume = v;
     setvol();
-    usb_set_vol = sound_current(SOUND_VOLUME);
 }
 
 /* the user turned the volume on the player: that is the new limit, never go back above it */
