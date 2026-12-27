@@ -824,7 +824,7 @@ struct user_settings
        version. */
     /* new stuff to be added at the end */
 
-#ifdef USB_ENABLE_HID
+#if defined(USB_ENABLE_HID) && !defined(SAMSUNG_YPR0N)
     bool usb_hid;
     int usb_keypad_mode;
 #endif
@@ -959,6 +959,12 @@ struct user_settings
     /* at the end for the same reason */
     bool sleep_on_power; /* the power button suspends the player */
     int sleep_mode; /* 0=standby, 1=mem; YP-R0 native: 0=doze, 1=wait, 2=stop */
+#endif
+#if defined(USB_ENABLE_HID) && defined(SAMSUNG_YPR0N)
+    /* at the end as well: with the USB sound card these are there, and in the
+     * middle they moved every field after them, for plugins built without */
+    bool usb_hid;
+    int usb_keypad_mode;
 #endif
 };
 
