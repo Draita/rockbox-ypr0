@@ -217,11 +217,9 @@ void system_init(void)
     cold_board();
 
     ramlog_puts("L2 cache...");
+    /* It can be on even so. l2_timeout() sees to it when it's needed. */
     if (!l2_enable())
-    {
-        l2_wait_limit = 1;
-        ramlog_puts("L2 cache: no answer, stays off");
-    }
+        ramlog_puts("L2 cache: no answer");
 
 #ifndef BOOTLOADER
     /* Some screens don't look at the buttons for a while */

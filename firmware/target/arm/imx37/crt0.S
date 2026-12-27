@@ -160,7 +160,34 @@ newstart:
     .section .text.exceptions,"ax",%progbits
     exception exc_undef,    0, 4
     exception exc_prefetch, 1, 4
-    exception exc_data,     2, 8
+
+    @ An abort that take_abort() in sleep-imx37.c asked for: imprecise and
+    @ external. Count it and go on. Any other is a crash.
+exc_data:
+    sub     lr, lr, #8
+    stmfd   sp!, {r0-r2, lr}
+    ldr     r0, =abort_wanted
+    ldr     r1, [r0]
+    cmp     r1, #0
+    beq     1f
+    mrc     p15, 0, r1, c5, c0, 0
+    ldr     r2, =0x40f
+    and     r2, r1, r2
+    sub     r2, r2, #0x400
+    cmp     r2, #6
+    bne     1f
+    str     r1, [r0, #8]            @ abort_status
+    ldr     r1, [r0, #4]            @ aborts_taken
+    add     r1, r1, #1
+    str     r1, [r0, #4]
+    mov     r1, #0                  @ one is enough
+    str     r1, [r0]
+    ldmfd   sp!, {r0-r2, pc}^
+1:  ldmfd   sp!, {r0-r2, lr}
+    stmfd   sp!, {r0-r12, lr}
+    mov     r0, #2
+    b       exception_common
+
     exception exc_swi,      4, 4
 
 exception_common:
@@ -182,6 +209,14 @@ exc_zero:
     mov     r1, sp
     mrs     r2, cpsr
     b       exception_handler
+
+    .ltorg
+    .bss
+    .align  2
+    .global abort_wanted, aborts_taken, abort_status
+abort_wanted:   .space 4
+aborts_taken:   .space 4
+abort_status:   .space 4
 
 /* Copied to the start of RAM: 8 jumps and their addresses */
     .section .rodata.vectors,"a",%progbits

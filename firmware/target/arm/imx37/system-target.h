@@ -56,6 +56,17 @@ void gpt_start(void);
  * next one. NULL cancels. */
 void gpt_set_alarm(uint32_t at, void (*fn)(void));
 
+/* What would end a WFI: bit 8 an abort, 7 IRQ, 6 FIQ, also when masked. Only
+ * a register of the CPU (ARM1176 TRM, 3.2.45). */
+#define CPU_PENDING_ABORT   (1 << 8)
+static inline uint32_t cpu_pending(void)
+{
+    uint32_t isr;
+    asm volatile ("mcr p15, 0, %1, c7, c10, 4 \n"
+                  "mrc p15, 0, %0, c12, c1, 0 \n" : "=&r"(isr) : "r"(0));
+    return isr;
+}
+
 /** Watchdog. The loader starts it and nothing can stop it again. **/
 /* First of all: without it nothing would end a hang, so restart if it's off */
 void wdt_require(void);

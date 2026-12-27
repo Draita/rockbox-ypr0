@@ -37,18 +37,17 @@
 #include "backlight.h"
 #include "lcd.h"
 #include "lcd-target.h"
-#include "power.h"
 #include "powermgmt.h"
 #include "console-ypr0n.h"
 #include "../../../../../../bootloader/ypr0n-stages.h"
 
-#define CLOCK_SECONDS   15  /* part 1: nobody presses anything */
+#define CLOCK_SECONDS   20  /* part 1: nobody presses anything */
 #define POWER_SECONDS   45  /* part 2: at most */
-#define OFF_SECONDS     90  /* instead of Rockbox's 2 days. Two rounds. */
 
 /* Half of the RAM, from behind the program on */
 #define TEST_RAM        ((uint32_t *)0x41000000)
 #define TEST_WORDS      (0x02000000 / 4)
+#define DIRTY_WORDS     (0x00010000 / 4)
 
 static const struct { const char *name, *what; } levels[] =
 {
@@ -60,8 +59,6 @@ static const struct { const char *name, *what; } levels[] =
         "All clocks off, memory keeps itself.\nIT MAY NOT WAKE UP. Nothing breaks\n"
         "then, a restart is enough.\n" },
 };
-#define OFF_TEST    (SLEEP_STOP + 1)    /* in the menu, behind the levels */
-#define VOLT_TEST   (SLEEP_STOP + 2)
 
 static void show(void)
 {
@@ -79,8 +76,12 @@ static uint32_t test_value(uint32_t i)
 static void fill_ram(void)
 {
     for (uint32_t i = 0; i < TEST_WORDS; i++)
-        TEST_RAM[i] = test_value(i);
+        TEST_RAM[i] = i < TEST_WORDS - DIRTY_WORDS ? test_value(i) :
+                                                     ~test_value(i);
     commit_discard_dcache_range(TEST_RAM, TEST_WORDS * 4);
+    /* Only the caches have the last of it: wrong if sleep loses that */
+    for (uint32_t i = TEST_WORDS - DIRTY_WORDS; i < TEST_WORDS; i++)
+        TEST_RAM[i] = test_value(i);
 }
 
 static unsigned int bad_ram_words(void)
@@ -91,6 +92,69 @@ static unsigned int bad_ram_words(void)
     for (uint32_t i = 0; i < TEST_WORDS; i++)
         bad += TEST_RAM[i] != test_value(i);
     return bad;
+}
+
+/* The L2 off and its auxiliary register written, as l2_enable() did after a
+ * sleep: at once, or when it is really off. No memory is written in between.
+ * Returns cpu_pending() after it. */
+uint32_t l2_order(uintptr_t l2, bool wait);
+asm (
+"   .section .text.l2_order, \"ax\", %progbits  \n"
+"   .arm                                        \n"
+"   .global l2_order                            \n"
+"   .type   l2_order, %function                 \n"
+"l2_order:                                      \n"
+"   stmfd   sp!, {r4, lr}                       \n"
+"   mov     r3, #0                              \n"
+"   mov     r2, #0x100000                       \n" /* for all loops */
+"   mcr     p15, 0, r3, c7, c14, 0              \n"
+"   mcr     p15, 0, r3, c7, c10, 4              \n"
+"   mov     r12, #0xff                          \n"
+"   str     r12, [r0, #0x7fc]                   \n"
+"1: ldr     r12, [r0, #0x7fc]                   \n"
+"   tst     r12, #0xff                          \n"
+"   subnes  r2, r2, #1                          \n"
+"   bne     1b                                  \n"
+"   str     r3, [r0, #0x730]                    \n"
+"1: ldr     r12, [r0, #0x730]                   \n"
+"   tst     r12, #1                             \n"
+"   subnes  r2, r2, #1                          \n"
+"   bne     1b                                  \n"
+"   ldr     r4, [r0, #0x104]                    \n"
+"   str     r3, [r0, #0x100]                    \n"
+"   cmp     r1, #0                              \n"
+"   beq     2f                                  \n"
+"1: ldr     r12, [r0, #0x100]                   \n"
+"   tst     r12, #1                             \n"
+"   subnes  r2, r2, #1                          \n"
+"   bne     1b                                  \n"
+"2: str     r4, [r0, #0x104]                    \n"
+"   mcr     p15, 0, r3, c7, c10, 4              \n"
+"1: ldr     r12, [r0, #0x100]                   \n"
+"   tst     r12, #1                             \n"
+"   subnes  r2, r2, #1                          \n"
+"   bne     1b                                  \n"
+"   mrc     p15, 0, r0, c12, c1, 0              \n"
+"   ldmfd   sp!, {r4, pc}                       \n"
+"   .size   l2_order, . - l2_order              \n"
+"   .previous                                   \n"
+);
+
+/* 'A' if that left an abort pending, '+' if not, 'x' if the L2 was off */
+static char try_l2_order(bool wait)
+{
+    char result = 'x';
+    int oldlevel = disable_irq_save();
+
+    take_abort("before the L2 test, not");
+    if (REG32(L2CC_BASE_ADDR + L2_CACHE_CTL_REG) & 1)
+    {
+        result = l2_order(L2CC_BASE_ADDR, wait) & CPU_PENDING_ABORT ? 'A' : '+';
+        l2_enable();
+        take_abort("in the L2 test, not");
+    }
+    restore_irq(oldlevel);
+    return result;
 }
 
 static bool check(bool good, const char *what)
@@ -153,7 +217,7 @@ static const char *test_part(enum imx37_sleep_level level, int part,
 
 static int test_level(enum imx37_sleep_level level)
 {
-    const char *name = lower_voltage ? "5 Stop, low voltage" : levels[level].name;
+    const char *name = levels[level].name;
     struct imx37_sleep_info info[2];
     bool failed = false;
 
@@ -167,6 +231,9 @@ static int test_level(enum imx37_sleep_level level)
     if (!start_wanted())
         return NOT_TRIED;
 
+    uint32_t crc_before, crc_after;
+    bool card = stage_sd_crc(&crc_before);
+    const uint32_t aborts_before = aborts_taken;
     wdt_feed();
     fill_ram();
     wdt_feed();
@@ -185,8 +252,17 @@ static int test_level(enum imx37_sleep_level level)
         missing = test_part(level, 2, &info[1], &failed);
     }
 
+    const uint32_t aborts = aborts_taken - aborts_before;
     unsigned int bad = bad_ram_words();
     wdt_feed();
+    con_clear();
+    for (int i = 0; i < 2; i++)
+        con_printf("Part %d: %u s, timer %u ms, waits %u\n  alarms %u %u, %s\n",
+                   i + 1, info[i].seconds, info[i].timer_ms, info[i].rounds,
+                   info[i].clock_alarms, info[i].timer_alarms,
+                   imx37_slept_name(info[i].slept));
+    con_printf("Aborts at the wait: %lu\n", (unsigned long)aborts);
+    failed |= aborts != 0;
     int status = pmu_read(AS3514_IRQ_ENRD0, 0);
     int mv_after = _battery_voltage();
     con_printf("Battery %d mV before, %d after\n", mv, mv_after);
@@ -209,6 +285,22 @@ static int test_level(enum imx37_sleep_level level)
     failed |= !check(us > 480000 && us < 530000 && current_tick - tick >= HZ / 2,
                      "tick");
 
+    if (stage_sd_crc(&crc_after))
+        failed |= !check(card && crc_after == crc_before, "4 MB of the card");
+    else
+    {
+        failed |= card;
+        con_printf("%s: card not read\n", card ? "BAD" : "--");
+        if (!missing)
+            missing = "No card to read";
+    }
+
+    /* Not part of the result. "A" at once and "+" when waited is what
+     * l2_enable() is based on. */
+    char at_once = try_l2_order(false), waited = try_l2_order(true);
+    con_printf("L2 off, at once %c waited %c status %lx\n", at_once, waited,
+               (unsigned long)abort_status);
+
     /* Not part of the result: the register is a guess, the time only a hint */
     if (level >= SLEEP_WAIT)
         con_printf("Processor without power: %s\n",
@@ -224,47 +316,71 @@ static int test_level(enum imx37_sleep_level level)
     else if (!failed)
         con_printf("Slept %u and %u s, woken by the clock\nand by Power.\n",
                    info[0].seconds, info[1].seconds);
-    con_printf("\nAny button = back\n");
+    con_printf("\nTake a photo. Any button = back\n");
+    con_big(0, LCD_HEIGHT - 30, 3, result == PASSED ? "SLEEP GOOD" :
+                                   result == FAILED ? "SLEEP BAD" : "NOT PROVEN");
     show();
     stage_wait_button(TIMEOUT_BLOCK);
     return result;
 }
 
-/* What system_suspend() in Rockbox does after 2 days */
-static void test_off(void)
+#ifdef SLEEP_LOOP
+/* For the emulator: 20 sleeps at each level, by turns until the clock and until
+ * a button, which is pressed now and then */
+static int test_loop(void)
 {
-    con_clear();
-    con_printf("Switch off while asleep\n\n"
-               "In Rockbox this comes after 2 days,\nhere after %d seconds.\n\n"
-               "The screen goes dark. Press nothing.\nWait 2 minutes, then TAP Power:\n"
-               "- nothing happens: it is off. Good.\n  Hold Power to start it.\n"
-               "- this program is back: BAD\n\n", OFF_SECONDS);
-    con_printf("%s", how_to_restart);
-    if (!start_wanted())
-        return;
+    uint32_t first, crc;
+    int bad = 0;
 
-    struct imx37_sleep_info info;
-    enum imx37_wake wake = imx37_sleep(SLEEP_STOP, true, OFF_SECONDS, NULL,
-                                       &info);
-    wdt_feed();
-    if (wake == WAKE_TIME)
+    lcd_init_device();
+    backlight_hw_init();
+    bool card = stage_sd_crc(&first);
+    for (int level = SLEEP_DOZE; level <= SLEEP_STOP; level++)
     {
-        ramlog_puts("sleep: long enough, switching off");
-        power_off();
+        int woke[3] = { 0 };
+        for (int i = 0; i < 20; i++)
+        {
+            struct imx37_sleep_info info;
+            uint32_t before = aborts_taken;
+            wdt_feed();
+            fill_ram();
+            while (button_read_device() != BUTTON_NONE)
+                sleep(HZ / 50);
+            enum imx37_wake wake = imx37_sleep(level, false, i & 1 ? 30 : 3,
+                                               NULL, &info);
+            wdt_feed();
+            woke[wake == WAKE_TIME ? 0 : wake == WAKE_BUTTON ? 1 : 2]++;
+            unsigned int words = bad_ram_words();
+            wdt_feed();
+            bool same = stage_sd_crc(&crc) && crc == first;
+            if (words || !same || aborts_taken != before || info.rounds > 3 ||
+                (wake != WAKE_TIME && wake != WAKE_BUTTON))
+            {
+                bad++;
+                ramlog_printf("loop: BAD level %d round %d: %s, words %u, card "
+                              "%d, aborts %lu, rounds %u", level, i,
+                              imx37_wake_name(wake), words, same,
+                              (unsigned long)(aborts_taken - before),
+                              info.rounds);
+            }
+        }
+        ramlog_printf("loop: level %d: 20 done, clock %d, button %d, other %d, "
+                      "bad so far %d", level, woke[0], woke[1], woke[2], bad);
     }
-
-    con_clear();
-    con_printf("NOT SWITCHED OFF, woken after %u s by\n%s\n\nAny button = back\n",
-               info.seconds, imx37_wake_name(wake));
-    show();
+    ramlog_printf("loop: END card %d bad %d", card, bad);
     stage_wait_button(TIMEOUT_BLOCK);
+    return bad;
 }
+#endif
 
 int stage_sleep(void)
 {
     int result[SLEEP_STOP + 1] = { 0 };
-    int volt_result = NOT_TRIED;
     int selected = SLEEP_STOP;
+
+#ifdef SLEEP_LOOP
+    return test_loop();
+#endif
 
     con_printf("Starting our own screen driver...\n");
     lcd_init_device();
@@ -275,18 +391,17 @@ int stage_sleep(void)
     while (1)
     {
         con_clear();
-        con_printf("Sleep tests\n\n");
+        con_printf("Sleep test\n\n"
+                   "1. Take the USB cable out.\n"
+                   "2. Press Middle, read, press Middle\n   again. The screen goes dark.\n"
+                   "3. Press nothing. After about %d s it\n   wakes by itself.\n", CLOCK_SECONDS + 2);
+        con_printf("4. It goes dark again. Wait 10 seconds,\n   then tap Power once.\n"
+                   "5. Take a photo of the result.\n\n");
         for (int i = SLEEP_DOZE; i <= SLEEP_STOP; i++)
             con_printf("%c %s: %s\n", i == selected ? '>' : ' ',
                        levels[i].name, words[result[i]]);
-        con_printf("%c 4 Switch off while asleep\n",
-                   selected == OFF_TEST ? '>' : ' ');
-        con_printf("%c 5 Stop, low voltage: %s\n",
-                   selected == VOLT_TEST ? '>' : ' ',
-                   result[SLEEP_STOP] == PASSED ? words[volt_result] :
-                                                  "first 3");
-        con_printf("\nUp/Down = choose\nMiddle = read about it and start\n"
-                   "Power = end\n");
+        con_printf("\nMiddle = go on with the one at >\n"
+                   "Up/Down = another one, not needed\nPower = stop the test\n");
         show();
 
         int button = stage_wait_button(TIMEOUT_BLOCK);
@@ -294,21 +409,8 @@ int stage_sleep(void)
             break;
         else if (button == BUTTON_UP && selected > SLEEP_DOZE)
             selected--;
-        else if (button == BUTTON_DOWN && selected < VOLT_TEST)
+        else if (button == BUTTON_DOWN && selected < SLEEP_STOP)
             selected++;
-        else if (button == BUTTON_SELECT && selected == OFF_TEST)
-            test_off();
-        else if (button == BUTTON_SELECT && selected == VOLT_TEST)
-        {
-            /* Without a good level 3 a failure here would say nothing */
-            if (result[SLEEP_STOP] != PASSED)
-                continue;
-            lower_voltage = true;
-            int rc = test_level(SLEEP_STOP);
-            lower_voltage = false;
-            if (rc != NOT_TRIED)
-                volt_result = rc;
-        }
         else if (button == BUTTON_SELECT)
         {
             int rc = test_level(selected);
@@ -325,8 +427,6 @@ int stage_sleep(void)
         passed += result[i] == PASSED;
         others += result[i] == FAILED || result[i] == NOT_PROVEN;
     }
-    con_printf("5 Stop, low voltage: %s\n", words[volt_result]);
-    others += volt_result == FAILED || volt_result == NOT_PROVEN;
     return passed && !others ? 0 : -1;
 }
 

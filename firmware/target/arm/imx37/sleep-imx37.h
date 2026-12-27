@@ -101,10 +101,10 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
 const char *imx37_wake_name(enum imx37_wake wake);
 const char *imx37_slept_name(enum imx37_slept slept);
 
-/* For test/test-sleep.c, which is also the only one to set lower_voltage */
+/* For test/test-sleep.c */
 bool level_failed(enum imx37_wake wake);
-#ifdef BOOTLOADER
-extern bool lower_voltage;
-#endif
+/* crt0.S */
+extern volatile uint32_t abort_wanted, aborts_taken, abort_status;
+void take_abort(const char *when);
 
 #endif /* SLEEP_IMX37_H */
