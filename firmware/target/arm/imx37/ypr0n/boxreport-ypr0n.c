@@ -57,6 +57,7 @@ const char *box_switch_name(int s)
         [SW_MEMORY_CHECK] = "memory check",
         [SW_FAST_EVENTS]  = "fast events",
         [SW_SD_DETAIL]    = "sd detail",
+        [SW_CPU_SLOW]     = "cpu saves power",
     };
     return names[s];
 }

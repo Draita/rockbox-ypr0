@@ -72,7 +72,7 @@ enum box_end
 };
 
 /* boxswitch-ypr0n.c: for searching on the player with one build. Off is the
- * careful way for the first four. */
+ * careful way for the first four and the CPU's speed. */
 enum box_switch
 {
     SW_CHARGE_350,      /* 350 mA with a cable. Off: stays 55 mA */
@@ -82,6 +82,7 @@ enum box_switch
     SW_MEMORY_CHECK,
     SW_FAST_EVENTS,     /* thread switches, interrupts and clock gates too */
     SW_SD_DETAIL,       /* the steps of a card command, and each data block */
+    SW_CPU_SLOW,        /* 200 MHz at 0.85 V when idle. Off: 532 MHz, 1.05 V */
     SW_COUNT
 };
 

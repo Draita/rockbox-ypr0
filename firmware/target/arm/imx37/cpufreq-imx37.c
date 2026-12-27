@@ -23,6 +23,8 @@
 #include "ccm-imx37.h"
 #include "ramlog.h"
 #include "pcm-ypr0n.h"
+#include "pcm-ypr0n.h"
+#include "blackbox-ypr0n.h"
 
 /* Only in a build with YPR0N_CPUFREQ. The two points of Samsung's kernel (table
  * at 0xc022e578) with its registers, values and order (set_cpu_freq 0xc0036084,
@@ -262,6 +264,10 @@ bool cpufreq_idle(bool wfi)
  * it set and not raise the voltage. So not with interrupts on. */
 void set_cpu_frequency(long frequency)
 {
+#ifdef YPR0N_BOX
+    if (frequency == slow.hz && !box_on(SW_CPU_SLOW))
+        frequency = fast.hz;
+#endif
     if (frequency != 0)
     {
         set_frequency(frequency);
