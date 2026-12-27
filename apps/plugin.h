@@ -969,9 +969,6 @@ struct plugin_api {
 #ifdef USB_ENABLE_HID
     void (*usb_hid_send)(usage_page_t usage_page, int id);
 #endif
-#ifdef USB_ENABLE_AUDIO
-    bool (*usb_audio_get_playing)(void);
-#endif
 
     /* misc */
 #if (CONFIG_PLATFORM & PLATFORM_NATIVE)
@@ -1075,6 +1072,9 @@ struct plugin_api {
 #endif
 #ifdef HAVE_LCD_SCANOUT
     void *(*lcd_get_scanout)(void);
+#endif
+#ifdef USB_ENABLE_AUDIO
+    bool (*usb_audio_get_playing)(void);
 #endif
 };
 

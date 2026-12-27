@@ -1220,9 +1220,6 @@ static const struct plugin_api rockbox_api = {
 #ifdef USB_ENABLE_HID
     usb_hid_send,
 #endif
-#ifdef USB_ENABLE_AUDIO
-    usb_audio_get_playing,
-#endif
 
     /* misc */
 #if (CONFIG_PLATFORM & PLATFORM_NATIVE)
@@ -1317,6 +1314,9 @@ static const struct plugin_api rockbox_api = {
 #endif
 #ifdef HAVE_LCD_SCANOUT
     lcd_get_scanout,
+#endif
+#ifdef USB_ENABLE_AUDIO
+    usb_audio_get_playing,
 #endif
 };
 
