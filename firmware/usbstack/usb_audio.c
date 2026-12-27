@@ -351,27 +351,49 @@ static struct usb_class_driver_ep_allocation ep_allocs[2] = {
 bool alloc_failed = false;
 bool usb_audio_playing = false;
 int tmp_saved_vol;
-/* the player's own volume when the PC connected: the PC may lower it, never raise it */
-static int player_vol;
-/* the volume this code set last: when the player's differs, the user changed it */
-static int usb_set_vol;
+/* The slider in the PC is the player's own volume. The range the PC is told does
+ * not depend on the volume the player has at connect: -60 dB up to 0 dB or the
+ * Volume Limit of Rockbox, whichever is lower. */
+#define VOL_MIN_DB        -60
+#define VOL_PROTECT_TICKS (5*HZ)
+/* the volume of the player when the PC connected: after unplugging never louder */
+static int vol_before;
+static bool vol_muted;
+/* the PC may only lower the volume in the first seconds: what it remembers from
+ * another time must not turn up the player by itself */
+static long vol_since;
 
-static void usb_audio_set_player_volume(int v)
+static int vol_scale(int db)
 {
-    usb_set_vol = v;    /* first: setvol() takes ms, the user may change it meanwhile */
-    global_status.volume = v;
-    setvol();
+    return db * ipow(10, sound_numdecimals(SOUND_VOLUME));
 }
 
-/* the user turned the volume on the player: that is the new limit, never go back above it */
-static void usb_audio_sync_player_vol(void)
+static int vol_min(void)
 {
-    int cur = sound_current(SOUND_VOLUME);
-    if(cur != usb_set_vol)
-    {
-        player_vol = tmp_saved_vol = cur;
-        usb_set_vol = cur;
-    }
+    return MAX(vol_scale(VOL_MIN_DB), sound_min(SOUND_VOLUME));
+}
+
+static int vol_max(void)
+{
+    int m = MIN(MIN(vol_scale(0), sound_max(SOUND_VOLUME)), global_settings.volume_limit);
+    return MAX(m, vol_min());
+}
+
+static int vol_clamp(int v)
+{
+    return MAX(vol_min(), MIN(v, vol_max()));
+}
+
+/* the volume without a mute */
+static int vol_level(void)
+{
+    return vol_muted ? tmp_saved_vol : sound_current(SOUND_VOLUME);
+}
+
+static void vol_apply(int v)
+{
+    global_status.volume = v;
+    setvol();
 }
 
 /* buffers used for usb, queuing and playback */
@@ -924,20 +946,22 @@ static bool feature_unit_set_mute(int value, uint8_t cmd)
     if(value == 1)
     {
         logf("usbaudio: mute !");
-        usb_audio_sync_player_vol();
-        tmp_saved_vol = sound_current(SOUND_VOLUME);
-
-        // setvol does range checking for us!
-        usb_audio_set_player_volume(sound_min(SOUND_VOLUME));
+        if(!vol_muted)
+        {
+            tmp_saved_vol = sound_current(SOUND_VOLUME);
+            vol_muted = true;
+            vol_apply(sound_min(SOUND_VOLUME));
+        }
         return true;
     }
     else if(value == 0)
     {
         logf("usbaudio: not muted !");
-
-        // setvol does range checking for us!
-        usb_audio_sync_player_vol();
-        usb_audio_set_player_volume(MIN(tmp_saved_vol, player_vol));
+        if(vol_muted)
+        {
+            vol_muted = false;
+            vol_apply(tmp_saved_vol);
+        }
         return true;
     }
     else
@@ -955,7 +979,7 @@ static bool feature_unit_get_mute(int *value, uint8_t cmd)
         return false;
     }
 
-    *value = (sound_current(SOUND_VOLUME) == sound_min(SOUND_VOLUME));
+    *value = vol_muted;
     return true;
 }
 
@@ -1008,9 +1032,13 @@ static bool feature_unit_set_volume(int value, uint8_t cmd)
 
     // setvol does range checking for us!
     // we cannot guarantee the host will send us a volume within our range
-    int db = usb_audio_volume_to_db(value, sound_numdecimals(SOUND_VOLUME));
-    usb_audio_sync_player_vol();
-    usb_audio_set_player_volume(MIN(db, player_vol));
+    int v = vol_clamp(usb_audio_volume_to_db(value, sound_numdecimals(SOUND_VOLUME)));
+    if(TIME_BEFORE(current_tick, vol_since + VOL_PROTECT_TICKS) && v > vol_level())
+        v = vol_level();
+    if(vol_muted)
+        tmp_saved_vol = v;
+    else
+        vol_apply(v);
     return true;
 }
 
@@ -1018,9 +1046,9 @@ static bool feature_unit_get_volume(int *value, uint8_t cmd)
 {
     switch(cmd)
     {
-        case USB_AC_CUR_REQ: *value = db_to_usb_audio_volume(sound_current(SOUND_VOLUME), sound_numdecimals(SOUND_VOLUME)); break;
-        case USB_AC_MIN_REQ: *value = db_to_usb_audio_volume(sound_min(SOUND_VOLUME), sound_numdecimals(SOUND_VOLUME)); break;
-        case USB_AC_MAX_REQ: usb_audio_sync_player_vol(); *value = db_to_usb_audio_volume(player_vol, sound_numdecimals(SOUND_VOLUME)); break;
+        case USB_AC_CUR_REQ: *value = db_to_usb_audio_volume(vol_clamp(vol_level()), sound_numdecimals(SOUND_VOLUME)); break;
+        case USB_AC_MIN_REQ: *value = db_to_usb_audio_volume(vol_min(), sound_numdecimals(SOUND_VOLUME)); break;
+        case USB_AC_MAX_REQ: *value = db_to_usb_audio_volume(vol_max(), sound_numdecimals(SOUND_VOLUME)); break;
         case USB_AC_RES_REQ: *value = db_to_usb_audio_volume(sound_steps(SOUND_VOLUME), sound_numdecimals(SOUND_VOLUME)); break;
         default:
             logf("usbaudio: feature unit VOLUME doesn't support %s setting", usb_audio_ac_ctl_req_str(cmd));
@@ -1211,7 +1239,9 @@ static int usb_audio_init_connection(void)
 
     usb_as_playback_intf_alt = 0;
     set_playback_sampling_frequency(HW_SAMPR_DEFAULT);
-    player_vol = tmp_saved_vol = usb_set_vol = sound_current(SOUND_VOLUME);
+    vol_before = tmp_saved_vol = sound_current(SOUND_VOLUME);
+    vol_muted = false;
+    vol_since = current_tick;
     usb_audio_playing = false;
     return 0;
 }
@@ -1243,9 +1273,11 @@ static void usb_audio_disconnect(void)
     usb_audio_free_buf();
     usbaudio_active = false;
 
-    /* the player's own volume comes back, also after a mute or a lower PC volume */
-    usb_audio_sync_player_vol();
-    usb_audio_set_player_volume(player_vol);
+    /* the volume stays as it was set, never louder than before the PC connected;
+     * a mute is undone */
+    int v = MIN(vol_level(), vol_before);
+    vol_muted = false;
+    vol_apply(v);
 }
 
 bool usb_audio_get_active(void)
