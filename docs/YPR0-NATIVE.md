@@ -519,6 +519,56 @@ around the buffer. No two blocks may be equal, or swapped ones would not be seen
 it takes the start of the FAT, else of the files, else one of five places further on.
 If all of those have equal blocks (an empty card) there is no DMA.
 
+**Why they stay off.** Tested in the emulator (card cub, an emulated card that fails
+every 4th read, `SDEVERY=4`, builds of pkg3 with one option each, 58 s):
+
+| Build | Menu reached after | Result |
+|---|---|---|
+| pkg3 with CPUFREQ, no SD option | 11.1 s | ok |
+| `YPR0N_SD_IRQ` | 11.8 s | ok |
+| `YPR0N_SD_WRITE_POLL` | 11.1 s | ok |
+| `YPR0N_SD_HIGH_SPEED` | 21.3 s | "writing off: the check took too long" |
+| `YPR0N_SD_DMA` | never | "No partition found"; the log repeats `sd: cmd18 .. n256 error -2` |
+| all four | never | the same as DMA |
+
+With DMA the check read of 256 blocks fails again each time, and the card is not
+started at all, instead of falling back to reading by the CPU. Until that is
+understood on a real card, DMA and HIGH_SPEED are not in a package. They also gain
+nothing for USB: with the emulated PC (63 kB writes of 2 MB, the card busy for
+0.7, 3, 10, 12 or 25 ms per write command) every option and all four together give
+the same speed as no option (5671, 4662, 3066, 2790, 1757 KB/s), and 7975 KB/s
+for reads. The time is the card's. `YPR0N_SD_WRITE_POLL` was only a guess that the
+wait for a write was lost to the tick; the emulator does not tell, and the USB log
+line below is there to show what a real card does.
+
+## USB session log line
+
+Every build with `YPR0N_USB` counts what a USB session does and writes two lines
+to the RAM log when the cable is pulled (`usb 1631 ms: wr ...` and `usb: rd ...`).
+They go to `last-log.txt` the way the rest of the log does; nothing is written to
+the card for them, and nothing during the session. The counters are plain
+integers, changed in the USB thread. Time is `usec_timer()`.
+
+* `wr N cmds K kB`: calls to the card for writing (up to 64 kB each), and the kB
+  in them.
+* `card busy`: from the last data word of a write command until the card is ready
+  (the end of the data, the stop command, and the status asks): total ms, longest,
+  and how many took under 1, 1 to 10, 10 to 30, over 30 ms. This is the card
+  programming what it was given.
+* `card data`: the rest of the time inside the write calls: commands, the CPU
+  moving the data, the guard.
+* `pc data`: time the driver had nothing to do while a write waited for data.
+* `not on 64 kB`, `under 16 kB`: calls whose first sector is not a multiple of
+  128, and calls of fewer than 32 sectors.
+* `rd`: the same for reads: calls, kB, ms in the calls to the card, ms the driver
+  waited for the PC to take the data, and the two counts.
+* `other waits`: time between commands. `in the driver`: all time inside the
+  driver's handler, the calls to the card included.
+
+In one session: the time of the session is `pc data` + `pc takes` + `other waits` +
+`in the driver`, and `in the driver` holds the write calls (`card busy` + `card
+data`) and the read calls.
+
 DMA only goes to variables and to what is above the image (audio, codec and plugin
 buffer), other buffers are filled by the CPU.
 
