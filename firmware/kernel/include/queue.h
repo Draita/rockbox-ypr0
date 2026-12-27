@@ -77,8 +77,8 @@
 #ifdef SAMSUNG_YPR0N
 /* It switches off soon, see no_press_seconds() */
 #define SYS_NO_PRESS              MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 8)
-/* Soon the battery is too low to write to the card */
-#define SYS_LAST_WRITES           MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 9)
+/* 1: soon the battery is too low to write to the card, 0: no more */
+#define SYS_BATTERY_LOW           MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 9)
 #endif
 #ifdef HAVE_LC_CHECKSUM
 #define SYS_CODEC_REFUSED         MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 7)

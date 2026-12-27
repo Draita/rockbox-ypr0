@@ -399,7 +399,7 @@ bool cpu_pauses_to_save(void)
 #ifdef HAVE_NAND_PRESENT
 #define INTERNAL_FILE   ROCKBOX_DIR "/internal.open"
 
-static bool internal_open, no_file;
+static bool internal_open, low_battery, sleeps;
 
 static void internal_file(void)
 {
@@ -407,7 +407,7 @@ static void internal_file(void)
     if (!sdguard_on_nowait())
         return;
 #endif
-    bool wanted = internal_open && !no_file;
+    bool wanted = internal_open && !low_battery && !sleeps;
     if (file_exists(INTERNAL_FILE) == wanted)
         return;
     if (!wanted)
@@ -427,10 +427,21 @@ void internal_mark(bool on)
     internal_file();
 }
 
-void internal_last_writes(void)
+void internal_low_battery(bool low)
 {
-    no_file = true;
+    low_battery = low;
     internal_file();
+}
+
+void internal_asleep(bool asleep)
+{
+    sleeps = asleep;
+    internal_file();
+}
+
+void internal_forget(void)
+{
+    *(volatile uint32_t *)UNCACHED_ADDR(INTERNAL_ADDR) = 0;
 }
 
 bool internal_start(bool setting)

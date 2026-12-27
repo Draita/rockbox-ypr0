@@ -46,6 +46,7 @@
 #include "sleep-imx37.h"
 #include "suspend.h"
 #ifdef HAVE_NAND_PRESENT
+#include "crash-ypr0n.h"
 #include "nand.h"
 #endif
 
@@ -194,6 +195,9 @@ enum suspend_result system_suspend(const char *mode)
 
 void suspend_power_off(void)
 {
+#ifdef HAVE_NAND_PRESENT
+    internal_forget();
+#endif
     power_off();
     while (1);
 }

@@ -140,12 +140,13 @@ static void battery_tick(void)
         good = true;
     }
 #ifdef HAVE_NAND_PRESENT
-    /* While the card can still be written: see internal_last_writes() */
-    static bool told;
-    if (!told && good && battery_voltage() < battery_level_disksafe + 80)
+    /* While the card can still be written: see internal_low_battery() */
+    static bool low;
+    if (good && (low ? battery_voltage() > battery_level_disksafe + 230 :
+                       battery_voltage() < battery_level_disksafe + 80))
     {
-        told = true;
-        button_queue_post(SYS_LAST_WRITES, 0);
+        low = !low;
+        button_queue_post(SYS_BATTERY_LOW, low);
     }
 #endif
 

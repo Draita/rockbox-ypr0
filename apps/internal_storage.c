@@ -157,17 +157,8 @@ bool internal_open_list(const char *file)
 
 void internal_set(bool on)
 {
-    static bool was = true;
-
-    if (was && !on && nand_state() == NAND_OPEN && nand_take_away(false))
+    if (!on && nand_state() == NAND_OPEN && nand_take_away(false))
         internal_mark(false);
-    was = on;
-}
-
-void internal_sleep(bool sleeps)
-{
-    if (nand_state() == NAND_OPEN)
-        internal_mark(!sleeps);
 }
 
 void internal_tell(void)

@@ -647,7 +647,9 @@ static long sleep_player(void (*callback)(void *), void *parameter)
         }
         talk_shutup();
 
-        internal_sleep(true);
+#ifdef HAVE_NAND_PRESENT
+        internal_asleep(true);
+#endif
         if (sys_suspend_ready())
         {
             SLEEP_LOG("all saved, tick %ld", current_tick);
@@ -669,7 +671,9 @@ static long sleep_player(void (*callback)(void *), void *parameter)
                 sleep(HZ/20);
             }
         }
-        internal_sleep(false);
+#ifdef HAVE_NAND_PRESENT
+        internal_asleep(false);
+#endif
     }
 
     SLEEP_LOG("over, result %d, tick %ld", result, current_tick);
@@ -964,9 +968,9 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
 #endif
 #ifdef SAMSUNG_YPR0N
 #ifdef HAVE_NAND_PRESENT
-        case SYS_LAST_WRITES:
-            internal_last_writes();
-            return SYS_LAST_WRITES;
+        case SYS_BATTERY_LOW:
+            internal_low_battery(button_get_data() != 0);
+            return SYS_BATTERY_LOW;
 #endif
         case SYS_NO_PRESS:
             /* The tick sees the button by itself, so this only shows it */

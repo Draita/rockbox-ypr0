@@ -1073,6 +1073,10 @@ void shutdown_hw(enum shutdown_type sd_type)
         if (storage_disk_is_active())
             storage_spindown(1);
     }
+#ifdef HAVE_NAND_PRESENT
+    else
+        internal_forget();
+#endif
 
 #ifdef HAVE_GUARDED_WRITES
     sdguard_pause();
