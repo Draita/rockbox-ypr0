@@ -253,15 +253,11 @@ static inline int disable_interrupt_save(int mask)
 #if defined(CPU_TCC780X) /* Single core only for now */ \
 || CONFIG_CPU == IMX31L || CONFIG_CPU == DM320 || CONFIG_CPU == AS3525 \
 || CONFIG_CPU == S3C2440 || CONFIG_CPU == S5L8701 || CONFIG_CPU == AS3525v2 \
-|| CONFIG_CPU == S5L8702 || CONFIG_CPU == S5L8720 || CONFIG_CPU == RBVP_CPU \
-|| (CONFIG_CPU == IMX37 && defined(YPR0N_IDLE_WFI))
+|| CONFIG_CPU == S5L8702 || CONFIG_CPU == S5L8720 || CONFIG_CPU == RBVP_CPU
 /* Use the generic ARMv4/v5/v6 wait for IRQ */
 static inline void core_sleep(void)
 {
     asm volatile (
-#if CONFIG_CPU == IMX37
-        "mcr p15, 0, %0, c7, c10, 4 \n" /* First finish all writes, as Linux */
-#endif
         "mcr p15, 0, %0, c7, c0, 4 \n" /* Wait for interrupt */
 #if CONFIG_CPU == IMX31L
         "nop\n nop\n nop\n nop\n nop\n" /* Clean out the pipes */
@@ -274,9 +270,13 @@ static inline void core_sleep(void)
 /* As Samsung's Linux on the YP-R0: its arch_idle (0xc0023b50) returns at once,
  * because mxc_clocks_init (0xc000b914) sets mxc_jtag_enabled. So nobody has shown
  * that the core can be stopped while the rest runs, and it costs power that it
- * isn't. -DYPR0N_IDLE_WFI does stop it. */
+ * isn't. -DYPR0N_IDLE_WFI_SAFE does stop it, see imx37_idle(). */
 static inline void core_sleep(void)
 {
+#if defined(YPR0N_IDLE_WFI_SAFE) && !defined(BOOTLOADER)
+    void imx37_idle(void);
+    imx37_idle();
+#endif
     enable_irq();
     asm volatile ("nop\n nop\n nop\n nop\n");  /* what waits comes in here */
 }

@@ -266,6 +266,64 @@ asm (
 );
 
 
+#if defined(YPR0N_IDLE_WFI_SAFE) && !defined(BOOTLOADER)
+/* Idle: nothing to do until the next interrupt. The same wait as in the light
+ * sleep, with the L1 caches off around it. That costs some tens of
+ * microseconds to clean and fill them again, so only when it may be worth it.
+ *
+ * Interrupts are off since the scheduler found nothing to do. One that comes
+ * in after that ends the wait at once, and is served when core_sleep() lets
+ * them in, with the caches on again. system_wfi_is_wait() has set up that only
+ * the core stops. */
+#define IDLE_LEAST_US   1000
+
+static struct
+{
+    uint32_t waits, asleep_us, since;
+    uint32_t longest_us;
+} idle;
+
+static bool far_enough(uint32_t at)
+{
+    return (int32_t)(at - GPTCNT) >= IDLE_LEAST_US;
+}
+
+void imx37_idle(void)
+{
+    /* With a cable there is no battery to save, and the sound card gets 1000
+     * packets a second */
+    if (pcm_ypr0n_by_cpu() || gpio_read(1, 26) ||
+        !(GPT_IR & GPT_OF1) || !far_enough(GPT_OCR1) ||
+        ((GPT_IR & GPT_OF2) && !far_enough(GPT_OCR2)))
+        return;
+
+    uint32_t start = GPTCNT;
+    sleep_wfi(0);
+    uint32_t us = GPTCNT - start;
+
+    idle.waits++;
+    idle.asleep_us += us;
+    if (us > idle.longest_us)
+        idle.longest_us = us;
+}
+
+/* After each playback and before each sleep. Counts wrap after 71 minutes. */
+void imx37_idle_log(void)
+{
+    int oldlevel = disable_irq_save();
+    uint32_t now = GPTCNT, ms = (now - idle.since) / 1000;
+    uint32_t waits = idle.waits, asleep = idle.asleep_us / 1000;
+    uint32_t longest = idle.longest_us;
+    memset(&idle, 0, sizeof (idle));
+    idle.since = now;
+    restore_irq(oldlevel);
+
+    ramlog_printf("idle: stopped %lu times, %lu of %lu ms, longest %lu us",
+                  (unsigned long)waits, (unsigned long)asleep,
+                  (unsigned long)ms, (unsigned long)longest);
+}
+#endif
+
 /* The timer first, that is what counts */
 static void take_probe(struct probe *p)
 {
@@ -781,6 +839,9 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
     }
 
     ramlog_printf("sleep: level %d, at most %u s", level, max_seconds);
+#if defined(YPR0N_IDLE_WFI_SAFE) && !defined(BOOTLOADER)
+    imx37_idle_log();
+#endif
 #ifdef BOOTLOADER
     audio_ypr0n_mute(true);     /* the sound was never set up */
 #else

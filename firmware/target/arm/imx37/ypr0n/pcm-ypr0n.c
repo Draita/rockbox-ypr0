@@ -28,6 +28,7 @@
 #include "pcm_sink.h"
 #include "pcm-ypr0n.h"
 #include "ramlog.h"
+#include "sleep-imx37.h"
 
 /* SSI2, FIFO 0, sends I2S to the AS3543 and makes bit and frame clock. All
  * values as the player's kernel ends up with for 16 bit stereo (functions at
@@ -130,6 +131,10 @@ static void log_end(const char *who)
                       "longest wait %lu us", seconds, who,
                       pcm_ypr0n_stats.underruns - log_underruns,
                       pcm_ypr0n_stats.longest);
+#ifdef YPR0N_IDLE_WFI_SAFE
+    if (seconds >= 10)
+        imx37_idle_log();
+#endif
 }
 
 /* So many us after the last time is fine */
@@ -588,6 +593,15 @@ static void callback_unlocked(void)
     }
 #endif
     tx_service();
+}
+
+bool pcm_ypr0n_by_cpu(void)
+{
+#ifdef PCM_YPR0N_SDMA
+    if (dma_on)
+        return false;
+#endif
+    return playing;
 }
 
 /* Locking keeps the callback out, the FIFO is still being filled */

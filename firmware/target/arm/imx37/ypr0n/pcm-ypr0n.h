@@ -40,6 +40,9 @@ extern volatile struct pcm_ypr0n_stats pcm_ypr0n_stats;
 bool pcm_ypr0n_can_wait(void);
 void pcm_ypr0n_feed(void);
 
+/* The CPU fills the FIFO: it has something to do every 45 us */
+bool pcm_ypr0n_by_cpu(void);
+
 #ifdef PCM_YPR0N_SDMA
 /* Nothing may play. The SDMA is as before its first use then, the next sound
  * sets it up again. False if that fails. */

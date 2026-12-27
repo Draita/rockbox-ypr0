@@ -107,4 +107,8 @@ bool level_failed(enum imx37_wake wake);
 extern volatile uint32_t abort_wanted, aborts_taken, abort_status;
 void take_abort(const char *when);
 
+/* For core_sleep(), only with -DYPR0N_IDLE_WFI_SAFE */
+void imx37_idle(void);
+void imx37_idle_log(void);
+
 #endif /* SLEEP_IMX37_H */

@@ -26,6 +26,13 @@
 #include "cpucache-arm.h"
 #include "mmu-imx37.h"
 
+#ifdef YPR0N_IDLE_WFI
+#error It hung on the player. YPR0N_IDLE_WFI_SAFE has the L1 caches off.
+#endif
+#if defined(YPR0N_IDLE_WFI_SAFE) && defined(YPR0N_CPUFREQ)
+#error Not yet: if the CPU hangs at 200 MHz, the watchdog resets it at 0.85 V
+#endif
+
 #ifdef YPR0N_CPUFREQ
 #define CPUFREQ_DEFAULT     200000000
 #define CPUFREQ_NORMAL      200000000
