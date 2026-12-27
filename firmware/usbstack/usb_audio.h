@@ -165,6 +165,14 @@ bool usb_audio_get_active(void);
  */
 void usb_audio_user_active(void);
 
+/*
+ * usb_audio_stop_ramp():
+ *
+ * Before audiohw_close(): the gradual volume stops where it is, and does not
+ * start again until the PC connects the next time.
+ */
+void usb_audio_stop_ramp(void);
+
 extern struct usb_class_driver usb_cdrv_audio;
 
 #endif

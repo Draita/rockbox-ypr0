@@ -1353,6 +1353,18 @@ static void usb_audio_disconnect(void)
     mutex_unlock(&vol_mtx);
 }
 
+/* The player is switched off or goes to sleep: the ramp must not touch the
+ * volume (setvol() unmutes the amplifier) after audiohw_close(). Waits for a
+ * step that is under way. */
+void usb_audio_stop_ramp(void)
+{
+    if(!vol_thread_made)
+        return;
+    mutex_lock(&vol_mtx);
+    vol_run = false;
+    mutex_unlock(&vol_mtx);
+}
+
 void usb_audio_user_active(void)
 {
     vol_since = current_tick - VOL_PROTECT_TICKS;

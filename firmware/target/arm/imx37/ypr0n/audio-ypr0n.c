@@ -30,6 +30,9 @@
 #include "ascodec-target.h"
 #include "pcm-ypr0n.h"
 #include "ramlog.h"
+#if defined(USB_ENABLE_AUDIO) && !defined(BOOTLOADER)
+#include "usbstack/usb_audio.h"
+#endif
 
 /** Mute **/
 
@@ -47,6 +50,9 @@ void audio_ypr0n_mute(bool mute)
 
 void audio_ypr0n_close(void)
 {
+#if defined(USB_ENABLE_AUDIO) && !defined(BOOTLOADER)
+    usb_audio_stop_ramp();      /* or it sets the volume after the close */
+#endif
     audio_ypr0n_mute(true);
     audiohw_close();
 #if CONFIG_TUNER
