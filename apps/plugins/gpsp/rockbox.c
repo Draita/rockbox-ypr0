@@ -805,7 +805,7 @@ enum plugin_status plugin_start(const void *parameter)
     }
     /* Quit from the menu of a game under /Games: the Games list again. The
      * save is written first; this is not done for USB, sleep, power off or a crash. */
-    if (quit && !gpsp_crashed && !strncmp(parameter_path, "/Games/", 7))
+    if (quit && !gpsp_crashed && !rb->strncmp(parameter_path, "/Games/", 7))
     {
         if (sram_save() && state_dirty && !sram_locked)
         {

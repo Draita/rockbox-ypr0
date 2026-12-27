@@ -685,7 +685,7 @@ enum plugin_status plugin_start(const void* parameter)
 
     /* Quit from the menu of a game under /Games: the save first, then the Games
      * list again. Not after a crash, USB, sleep or power off. */
-    if (cleanshut && !strncmp((const char *)parameter, "/Games/", 7)
+    if (cleanshut && !rb->strncmp((const char *)parameter, "/Games/", 7)
         && rb->file_exists(PLUGIN_GAMES_DIR "/games.rock"))
     {
         save_before_menu();
