@@ -96,6 +96,9 @@ int button_read_device(void)
 
     if (gpio_read(2, 16)) /* this one is high */
         buttons |= BUTTON_POWER;
+#if defined(YPR0N_BOX) && defined(YPR0N_USB)
+    buttons |= box_usb_buttons();
+#endif
     count_power(buttons & BUTTON_POWER);
 #ifdef YPR0N_BOX
     static int before;

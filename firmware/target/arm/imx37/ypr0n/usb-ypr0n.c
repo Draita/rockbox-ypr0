@@ -43,6 +43,7 @@
 #include "ccm-imx37.h"
 #include "gpio-imx37.h"
 #include "ramlog.h"
+#include "blackbox-ypr0n.h"
 #include "tzic-imx37.h"
 
 #include "usb-phy-imx37.h"
@@ -367,6 +368,9 @@ void usb_init_device(void)
     static long stack[2*DEFAULT_STACK_SIZE / sizeof(long)];
 
     usb_drv_startup();
+#if defined(YPR0N_BOX) && defined(USB_ENABLE_SERIAL)
+    box_usb_start();
+#endif
     create_thread(cable_thread, stack, sizeof(stack), 0, "cable"
                   IF_PRIO(, PRIORITY_SYSTEM) IF_COP(, CPU));
 }

@@ -157,6 +157,29 @@ void ramlog_tail(const char *text, int len, uint32_t sum, uint32_t power)
 }
 #endif
 
+#ifdef YPR0N_DEBUG
+static uint32_t dropped;        /* bytes, in all */
+
+int ramlog_since(uint32_t *from, char *buf, int size)
+{
+    int oldlevel = disable_irq_save();
+    const struct ramlog_head *head = copy_head(0);      /* without the tail */
+    int len = 0;
+
+    if (head->magic == RAMLOG_MAGIC && head->length <= RAMLOG_TEXT_SIZE)
+    {
+        const uint32_t end = dropped + head->length;
+        if (*from < dropped || *from > end)
+            *from = dropped;
+        len = MIN(size, (int)(end - *from));
+        memcpy(buf, copy_text(0) + (*from - dropped), len);
+        *from += len;
+    }
+    restore_irq(oldlevel);
+    return len;
+}
+#endif
+
 void ramlog_write(const char *text, int len)
 {
     if (len <= 0)
@@ -196,6 +219,9 @@ void ramlog_write(const char *text, int len)
             while (drop < length && old[drop - 1] != '\n')
                 drop++;
             head->magic = 0;
+#ifdef YPR0N_DEBUG
+            dropped += i == 0 ? MIN(drop, length) : 0;
+#endif
             length = MAX(length - drop, 0);
             memmove(old, old + drop, length);
             head->length = length;

@@ -52,6 +52,9 @@ extern volatile uint32_t ramlog_total;
  * that this is short. */
 #define RAMLOG_TAIL_SIZE    3072
 #define RAMLOG_FULL         (RAMLOG_TEXT_SIZE - RAMLOG_TAIL_SIZE)
+/* The text after position `from` of all that was ever written, which goes up by
+ * what is returned. What is gone is left out. */
+int ramlog_since(uint32_t *from, char *buf, int size);
 void ramlog_tail(const char *text, int len, uint32_t sum, uint32_t power);
 #else
 #define RAMLOG_FULL         RAMLOG_TEXT_SIZE

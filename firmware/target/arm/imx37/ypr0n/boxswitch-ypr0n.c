@@ -51,8 +51,8 @@
 #endif
 /* Names: box_switch_name() */
 #define DEFAULTS    (1u << SW_MEMORY_CHECK | 1u << SW_FAST_EVENTS | \
-                     1u << SW_SD_DETAIL | IDLE_DEFAULT | \
-                     SLOW_DEFAULT | DEEP_DEFAULT)
+                     1u << SW_SD_DETAIL | 1u << SW_USB_CONSOLE | \
+                     IDLE_DEFAULT | SLOW_DEFAULT | DEEP_DEFAULT)
 
 struct kept { uint32_t magic, values, check; };
 #define KEPT        ((volatile struct kept *)BOX_AT(BOX_SWITCHES))
@@ -73,7 +73,7 @@ uint32_t box_switch_values(void)
 
 static void use(uint32_t v, const char *from)
 {
-    char line[240];
+    char line[280];
     int len = 0;
 
     values = v;
@@ -170,4 +170,20 @@ void box_switches_read(void)
     box_drain();
     use(v, from);
     memcheck_start();       /* if that was off until now */
+}
+
+bool box_switch_set(enum box_switch s)
+{
+    const uint32_t v = values ^ 1u << s;
+    int fd = open(SWITCH_FILE, O_WRONLY|O_CREAT|O_TRUNC, 0666);
+    bool good = fd >= 0;
+
+    if (!good)
+        return false;
+    for (int i = 0; i < SW_COUNT && good; i++)
+        good = fdprintf(fd, "%s = %s\n", box_switch_name(i),
+                        v >> i & 1 ? "on" : "off") > 0;
+    good = close(fd) == 0 && good;
+    box_switches_read();        /* what is there now counts */
+    return good && values == v;
 }

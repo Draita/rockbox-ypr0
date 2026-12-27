@@ -187,7 +187,12 @@ static union line_coding_buffer line_coding;
  * around 100 bytes without boost, we play safe and limit packet size to 32
  * bytes, it doesn't hurt because data can be sent over several transfers.
  */
+#ifdef YPR0N_DEBUG
+#include "blackbox-ypr0n.h"
+#define BUFFER_SIZE 4096
+#else
 #define BUFFER_SIZE 512
+#endif
 #define TRANSIT_BUFFER_SIZE 32
 #define RECV_BUFFER_SIZE 32
 static unsigned char send_buffer[BUFFER_SIZE];
@@ -297,6 +302,9 @@ static bool usb_serial_control_request(struct usb_ctrlrequest* req, uint8_t* req
             if (req->wLength == 0)
             {
                 /* wValue holds Control Signal Bitmap that is simply ignored here */
+#ifdef YPR0N_DEBUG
+                box_usb_open(req->wValue & 1);  /* DTR: a program has the port */
+#endif
                 usb_core_control_response(USB_CONTROL_ACK, NULL, 0);
                 handled = true;
             }
@@ -346,7 +354,17 @@ static void usb_serial_init(void)
 static void usb_serial_disconnect(void)
 {
     active = false;
+#ifdef YPR0N_DEBUG
+    box_usb_open(false);
+#endif
 }
+
+#ifdef YPR0N_DEBUG
+int usb_serial_space(void)
+{
+    return active ? BUFFER_SIZE - (buffer_length + buffer_transitlength) : 0;
+}
+#endif
 
 static void sendout(void)
 {
@@ -412,6 +430,10 @@ static void usb_serial_transfer_complete(int ep,int dir, int status, int length)
         case USB_DIR_OUT:
             logf("serial: %s", receive_buffer);
             /* Data received. TODO : Do something with it ? */
+#ifdef YPR0N_DEBUG
+            if(status == 0)
+                box_usb_received(receive_buffer, MIN(length, RECV_BUFFER_SIZE));
+#endif
 
             /* Get the next bit */
             usb_drv_recv_nonblocking(EP_OUT, receive_buffer, RECV_BUFFER_SIZE);

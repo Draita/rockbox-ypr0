@@ -1390,6 +1390,9 @@ target/arm/imx37/ypr0n/blackbox-ypr0n.c
 target/arm/imx37/ypr0n/boxswitch-ypr0n.c
 target/arm/imx37/ypr0n/boxtail-ypr0n.c
 target/arm/imx37/ypr0n/boxthreads-ypr0n.c
+#ifdef YPR0N_USB
+target/arm/imx37/ypr0n/boxusb-ypr0n.c
+#endif
 target/arm/imx37/ypr0n/memcheck-ypr0n.c
 #ifdef BOX_TEST
 target/arm/imx37/ypr0n/test/test-box.c

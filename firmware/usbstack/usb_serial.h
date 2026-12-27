@@ -23,6 +23,9 @@
 #include "usb_class_driver.h"
 
 void usb_serial_send(const unsigned char *data, int length);
+#ifdef YPR0N_DEBUG
+int usb_serial_space(void);     /* bytes that usb_serial_send() takes now */
+#endif
 
 extern struct usb_class_driver usb_cdrv_serial;
 

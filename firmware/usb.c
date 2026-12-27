@@ -218,7 +218,26 @@ static inline void usb_handle_hotswap(long id, int drive)
 /* Known when the cable goes in, before the drivers are chosen */
 bool usb_as_sound_card(void)
 {
+#ifdef YPR0N_DEBUG
+    if (!box_on(SW_USB_AUDIO) || box_on(SW_USB_CONSOLE))
+        return false;
+#endif
     return global_settings.usb_audio == 1;
+}
+#endif
+
+#ifdef USB_PRODUCT_ID_CONSOLE
+/* The serial port alone, or not at all: the card stays with Rockbox then */
+static void usb_configure_console(void)
+{
+    usb_serial = box_on(SW_USB_CONSOLE);
+    if(usb_serial)
+    {
+        usb_core_enable_driver(USB_DRIVER_MASS_STORAGE, false);
+        usb_core_enable_driver(USB_DRIVER_HID, false);
+        usb_core_enable_driver(USB_DRIVER_AUDIO, false);
+    }
+    usb_core_enable_driver(USB_DRIVER_SERIAL, usb_serial);
 }
 #endif
 
@@ -262,6 +281,9 @@ static inline void usb_configure_drivers(int for_state)
         usb_core_enable_driver(USB_DRIVER_CHARGING_ONLY, true);
 #endif
 
+#ifdef USB_PRODUCT_ID_CONSOLE
+        usb_configure_console();
+#endif
         usb_attach();
         break;
         /* USB_POWERED: */
@@ -298,6 +320,9 @@ static inline void usb_configure_drivers(int for_state)
         usb_core_enable_driver(USB_DRIVER_CHARGING_ONLY, false);
 #endif
 
+#ifdef USB_PRODUCT_ID_CONSOLE
+        usb_configure_console();
+#endif
         usb_attach();
         break;
         /* USB_INSERTED: */

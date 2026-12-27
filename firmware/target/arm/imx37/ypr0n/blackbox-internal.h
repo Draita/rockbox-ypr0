@@ -161,6 +161,10 @@ bool box_thread(int n);
 void box_threads(void);
 /* The last ones of a list, the oldest first, and how long ago in us */
 int box_recent(int list, int want, struct box_event *e, int64_t *age);
+/* How many there were in all, how many are kept, and one by its number */
+uint32_t box_count(int list);
+int box_size(int list);
+void box_get(int list, uint32_t number, struct box_event *e);
 /* boxtail-ypr0n.c: a small piece each tick, for the RAM log; and all at once */
 void box_tail_step(void);
 void box_tell_stuck(const char *why, long ms);

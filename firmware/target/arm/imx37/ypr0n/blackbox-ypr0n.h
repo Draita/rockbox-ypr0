@@ -83,6 +83,7 @@ enum box_switch
     SW_FAST_EVENTS,     /* thread switches, interrupts and clock gates too */
     SW_SD_DETAIL,       /* the steps of a card command, and each data block */
     SW_CPU_SLOW,        /* 200 MHz at 0.85 V when idle. Off: 532 MHz, 1.05 V */
+    SW_USB_CONSOLE,     /* a serial port for the PC, boxusb-ypr0n.c. Off: the card */
     SW_COUNT
 };
 
@@ -142,6 +143,15 @@ void memcheck_step(void);
 bool box_on(enum box_switch s);
 void box_switches_start(void);              /* those of the last start */
 void box_switches_read(void);               /* from the card */
+/* The other way round, also in debug.txt. False: that can't be written. */
+bool box_switch_set(enum box_switch s);
+const char *box_switch_name(int s);
+
+/* boxusb-ypr0n.c */
+void box_usb_start(void);
+int box_usb_buttons(void);                  /* that the PC presses */
+void box_usb_open(bool open);
+void box_usb_received(const unsigned char *data, int length);
 
 /* Test builds hang on purpose, -DBOX_TEST=n: see box_test() */
 #ifdef BOX_TEST

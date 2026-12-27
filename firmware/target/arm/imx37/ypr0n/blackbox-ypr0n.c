@@ -28,6 +28,9 @@
 #include "system.h"
 #include "kernel.h"
 #include "thread.h"
+#ifndef PCM_YPR0N_SDMA
+#include "pcm-ypr0n.h"
+#endif
 #include "blackbox-internal.h"
 #include "ramlog.h"
 #include "start-ypr0n.h"
@@ -124,6 +127,21 @@ static uint32_t record(int list, enum box_kind kind, uint32_t a, uint32_t b)
 uint32_t box_event(enum box_kind kind, uint32_t a, uint32_t b)
 {
     return mine ? record(list_of(kind), kind, a, b) : 0;
+}
+
+uint32_t box_count(int list)
+{
+    return counts[list];
+}
+
+int box_size(int list)
+{
+    return sizes[list];
+}
+
+void box_get(int list, uint32_t number, struct box_event *e)
+{
+    *e = starts[list][number & (sizes[list] - 1)];
 }
 
 /* The marks see to it that there are never more than 30 minutes between two */
@@ -446,7 +464,18 @@ void box_tick(void)
     static uint32_t spent;
     const uint32_t begin = GPTCNT;
 
+#if defined(HAVE_ADJUSTABLE_CPU_FREQ) && !defined(PCM_YPR0N_SDMA)
+    /* At 200 MHz a step takes about as long as the sound's FIFO lasts, so fill
+     * it first, as cpufreq-imx37.c does. Else in the next tick. */
+    if (pcm_ypr0n_can_wait())
+    {
+        pcm_ypr0n_feed();
+        box_tail_step();
+        pcm_ypr0n_feed();
+    }
+#else
     box_tail_step();
+#endif
     watch();
 
     /* What it costs, without the stores above */

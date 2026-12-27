@@ -172,6 +172,10 @@
 #define USB_ISO_RECV_SLOTS      40      /* packets of the sound card, 1 ms each */
 #define USB_PRODUCT_ID_AUDIO    0x5125  /* as a sound card; the drive is 0x5124. Not in the public usb.ids list */
 #endif
+#ifdef YPR0N_DEBUG
+#define USB_ENABLE_SERIAL       /* for boxusb-ypr0n.c, instead of the drive */
+#define USB_PRODUCT_ID_CONSOLE  0x5126  /* a device of its own for Windows. Not in the public usb.ids list */
+#endif
 #define USB_FAIL_SOFT          /* what goes wrong ends USB, not Rockbox */
 #define USB_STORAGE_OWN_BUFFER  /* 128 kB: a plugin may hold all other memory */
 #define USB_EXTRA_STACK         0x800 /* checks the card after a PC had it */

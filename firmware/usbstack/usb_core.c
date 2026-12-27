@@ -552,6 +552,18 @@ void usb_core_enable_driver(int driver, bool enabled)
     if(driver == USB_DRIVER_AUDIO)
         device_descriptor.idProduct = enabled ? USB_PRODUCT_ID_AUDIO : USB_PRODUCT_ID;
 #endif
+#ifdef USB_PRODUCT_ID_CONSOLE
+    /* The same, and the class that says that interfaces belong together: Windows
+     * then takes its own driver for serial ports. The last one to be set. */
+    if(driver == USB_DRIVER_SERIAL)
+    {
+        device_descriptor.bDeviceClass = enabled ? USB_CLASS_MISC : USB_CLASS_PER_INTERFACE;
+        device_descriptor.bDeviceSubClass = enabled ? 2 : 0;
+        device_descriptor.bDeviceProtocol = enabled ? 1 : 0;
+        if(enabled)
+            device_descriptor.idProduct = USB_PRODUCT_ID_CONSOLE;
+    }
+#endif
 }
 
 bool usb_core_driver_enabled(int driver)

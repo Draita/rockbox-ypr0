@@ -804,6 +804,7 @@ or save. The reset reason can't be used: the player says "switched on" each time
 | `memory check` | on | code, constants, free RAM and stacks, a round in some seconds |
 | `fast events` | on | thread switches, interrupts, clock gates |
 | `cpu saves power` | as built | on: 200 MHz at 0.85 V when there is little to do. Off: always 532 MHz at 1.05 V. Works at the next change of speed |
+| `usb console` | on | with a PC it is a serial port, see below. Off: the PC gets the card |
 | `sd detail` | on | steps of a card command, data blocks. Off: only begin and end of a command, nothing between the data words |
 
 A line that isn't understood makes the whole file invalid: then the defaults. None
@@ -815,3 +816,21 @@ Built with `-DYPR0N_BOX_SAVER` it records nothing, but keeps its hands off
 after the check of the card. As the debug build: one at each start, in 20 s at most
 with the reading back, the newest first. If that fails the box stays in
 RAM, and the next try writes less.
+
+### USB console
+
+With the switch `usb console` on the debug build is a serial port (CDC-ACM, product
+0x5126) and Rockbox keeps the card. `ypr0n/pc/console.py` on Windows needs no driver
+and no Python package: start it, start the player, then put the cable in. With the
+cable in at the start the player goes to LightROM. It writes all with the PC's time to
+a file: the RAM log, the events (without `fast`), and each second where the threads
+are, the battery and how often the sound ran dry.
+
+Commands, a fixed list: `info`, `status`, `threads`, `screen` (a picture on the PC),
+`key NAME [MS]` (as from the button driver, 3 s at most), `switch [NAME = on]`
+(writes `debug.txt`, the only write), `live on|off|fast`.
+
+After a hang the PC has what came until some 10 ms before it, not the step that hangs:
+that is in the RAM, for the next start. Sleep can be asked for but is refused with a
+cable in; that, the start and charging without a PC can't be tested this way. The
+traffic itself changes the timing a little.

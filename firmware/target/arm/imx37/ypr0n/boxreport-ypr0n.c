@@ -58,6 +58,7 @@ const char *box_switch_name(int s)
         [SW_FAST_EVENTS]  = "fast events",
         [SW_SD_DETAIL]    = "sd detail",
         [SW_CPU_SLOW]     = "cpu saves power",
+        [SW_USB_CONSOLE]  = "usb console",
     };
     return names[s];
 }
