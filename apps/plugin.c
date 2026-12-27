@@ -940,13 +940,6 @@ static const struct plugin_api rockbox_api = {
 #endif
     &cpu_frequency,
 
-#ifdef HAVE_ADJUSTABLE_CPU_FREQ
-#ifdef CPU_BOOST_LOGGING
-    cpu_boost_,
-#else
-    cpu_boost,
-#endif
-#endif /* HAVE_ADJUSTABLE_CPU_FREQ */
 #endif /* PLATFORM_NATIVE */
 #ifdef HAVE_SCHEDULER_BOOSTCTRL
     trigger_cpu_boost,
@@ -1317,6 +1310,9 @@ static const struct plugin_api rockbox_api = {
 #endif
 #ifdef USB_ENABLE_AUDIO
     usb_audio_get_playing,
+#endif
+#if defined(SAMSUNG_YPR0N) && defined(HAVE_ADJUSTABLE_CPU_FREQ)
+    cpu_boost,
 #endif
 };
 

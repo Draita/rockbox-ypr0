@@ -182,12 +182,7 @@ int plugin_open(const char *plugin, const char *parameter);
  * any new functions "waiting" at the end of the list.
  */
 #define PLUGIN_API_VERSION_NORMAL 288
-#if defined(SAMSUNG_YPR0N) && defined(HAVE_ADJUSTABLE_CPU_FREQ)
-/* The plugins of the other build don't fit */
-#define PLUGIN_API_VERSION (10000 + PLUGIN_API_VERSION_NORMAL)
-#else
 #define PLUGIN_API_VERSION PLUGIN_API_VERSION_NORMAL
-#endif
 
 /* 239 Marks the removal of ARCHOS HWCODEC and CHARCELL */
 
@@ -622,13 +617,6 @@ struct plugin_api {
     int (*system_memory_guard)(int newmode);
 #endif
     long *cpu_frequency;
-#ifdef HAVE_ADJUSTABLE_CPU_FREQ
-#ifdef CPU_BOOST_LOGGING
-    void (*cpu_boost_)(bool on_off,char*location,int line);
-#else
-    void (*cpu_boost)(bool on_off);
-#endif
-#endif /* HAVE_ADJUSTABLE_CPU_FREQ */
 #endif /* PLATFORM_NATIVE */
 #ifdef HAVE_SCHEDULER_BOOSTCTRL
     void (*trigger_cpu_boost)(void);
@@ -1081,6 +1069,13 @@ struct plugin_api {
 #endif
 #ifdef USB_ENABLE_AUDIO
     bool (*usb_audio_get_playing)(void);
+#endif
+#if defined(SAMSUNG_YPR0N) && defined(HAVE_ADJUSTABLE_CPU_FREQ)
+    /* At the end like every entry which depends on an option here: the table of
+     * a build without it stays as it is, and so do the plugins of that build
+     * which are not in the package (aarhusmap.rock). A plugin of this build is
+     * longer (api_size) and is refused by a build without. */
+    void (*cpu_boost)(bool on_off);
 #endif
 };
 
