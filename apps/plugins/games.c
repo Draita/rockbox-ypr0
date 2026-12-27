@@ -212,7 +212,7 @@ static const char *list_name(int sel, void *data, char *buf, size_t len)
     const struct game *g = &games[sel];
     (void)data;
     if (!count)
-        return "Put games in the Games folder on the SD card";
+        return sel ? "Put them in Games on the SD." : "No games yet.";
     rb->snprintf(buf, len, "%s  %s", g->name, mark_name[(int)g->kind]);
     return buf;
 }
@@ -232,8 +232,6 @@ enum plugin_status plugin_start(const void *parameter)
 {
     struct gui_synclist lists;
     size_t bufsize;
-    long t0;
-    char title[40];
     int button, r;
 
     (void)parameter;
@@ -246,20 +244,16 @@ enum plugin_status plugin_start(const void *parameter)
         return PLUGIN_ERROR;
     }
 
-    t0 = *rb->current_tick;
     count = 0;
     reads_left = MAX_DIR_READS;
     load_last();
     scan_dir(GAMES_ROOT, 0);
     tell_apart();
     rb->qsort(games, count, sizeof(struct game), cmp_games);
-    rb->snprintf(title, sizeof(title), "Games  %d  %ld ms", count,
-                 (*rb->current_tick - t0) * 1000 / HZ);
 
-    /* the one line of an empty folder scrolls: it is longer than the screen */
-    rb->gui_synclist_init(&lists, list_name, NULL, count == 0, 1, NULL);
-    rb->gui_synclist_set_title(&lists, title, Icon_NOICON);
-    rb->gui_synclist_set_nb_items(&lists, count ? count : 1);
+    rb->gui_synclist_init(&lists, list_name, NULL, false, 1, NULL);
+    rb->gui_synclist_set_title(&lists, "Games", Icon_NOICON);
+    rb->gui_synclist_set_nb_items(&lists, count ? count : 2);
     rb->gui_synclist_select_item(&lists, 0);
 
     for (;;) {
