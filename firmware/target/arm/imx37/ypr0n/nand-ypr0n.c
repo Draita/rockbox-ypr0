@@ -46,7 +46,8 @@
 #include "ftl-ypr0n.h"
 
 /* One of these at a time: a read, the sleep, the power off */
-static struct mutex nand_lock;
+static struct semaphore nand_free;
+static bool held;
 /* Opening, one at a time; it says whether this one opened it */
 static struct mutex open_lock;
 static bool locks_ready;
@@ -97,22 +98,32 @@ void nand_open_background(void)
 }
 
 /* Sleep and power off: no read is under way while it is held. A read that
- * comes then waits. */
-void nand_hold(bool on)
+ * comes then waits. False if that isn't so within a second, as when a power off
+ * that hangs has it for good and is asked for again. Going on is safe then too:
+ * a page is always read as a whole before another thread runs. */
+bool nand_hold(bool on)
 {
     if (!locks_ready)
-        return;
-    if (on)
-        mutex_lock(&nand_lock);
-    else
-        mutex_unlock(&nand_lock);
+        return true;
+    if (!on)
+    {
+        if (held)
+        {
+            held = false;
+            semaphore_release(&nand_free);
+        }
+        return true;
+    }
+    if (semaphore_wait(&nand_free, HZ) != OBJ_WAIT_SUCCEEDED)
+        return false;
+    return held = true;
 }
 
 int nand_init(void)
 {
     if (!locks_ready)
     {
-        mutex_init(&nand_lock);
+        semaphore_init(&nand_free, 1, 1);
         mutex_init(&open_lock);
         locks_ready = true;
     }
@@ -153,9 +164,9 @@ int nand_read_sectors(int drive, sector_t start, int count, void *buf)
     (void)drive;
     if (start > UINT32_MAX || !locks_ready)
         return -1;
-    mutex_lock(&nand_lock);
+    semaphore_wait(&nand_free, TIMEOUT_BLOCK);
     int rc = flash_ypr0n_read((uint32_t)start, count, buf);
-    mutex_unlock(&nand_lock);
+    semaphore_release(&nand_free);
     return rc;
 }
 

@@ -53,7 +53,7 @@ bool nand_present(IF_MD_NONVOID(int drive));
 void nand_set_led_enabled(bool enabled);
 bool nand_open(void);
 void nand_open_background(void);
-void nand_hold(bool on);
+bool nand_hold(bool on);
 #endif
 
 long nand_last_disk_activity(void);
