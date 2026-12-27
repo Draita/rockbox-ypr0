@@ -243,6 +243,10 @@ static void ssi_isr(void)
  * the FIFO lasts 91 us. So each buffer goes in two parts: most of it from where
  * it is, then an interrupt, and the last TAIL_SIZE from a copy. While those
  * play the next buffer is put behind it.
+ *
+ * The descriptors as mxc_dma_set_config makes them (0xc003019c): with BD_CONT,
+ * or the script stops after each one, and BD_EXTD, 12 bytes. The kernel has no
+ * chain without them.
  */
 #define DMA_CHANNEL         31
 #define DMA_PRIORITY        2
@@ -255,7 +259,8 @@ static void ssi_isr(void)
 static void dma_callback(void);
 
 /* Two buffers of two parts */
-static struct buffer_descriptor dma_bd[4] NOCACHEBSS_ATTR;
+static struct buffer_descriptor_extd dma_bd[4] NOCACHEBSS_ATTR;
+#define DMA_STATUS          (BD_DONE | BD_CONT | BD_EXTD)
 static uint32_t dma_tail[2][TAIL_SIZE / 4] NOCACHEBSS_ATTR;
 static struct channel_descriptor dma_cd =
 {
@@ -298,7 +303,7 @@ static void dma_next(void)
     const char *addr = dma_piece + dma_piece_size;
     size_t size = MIN(dma_left, DMA_MAX);
     size_t tail = MIN(size / 2, TAIL_SIZE) & ~3u;
-    struct buffer_descriptor *bd = &dma_bd[2 * dma_slot];
+    struct buffer_descriptor_extd *bd = &dma_bd[2 * dma_slot];
     uint32_t *copy = dma_tail[dma_slot];
 
     dma_piece = addr;
@@ -306,8 +311,8 @@ static void dma_next(void)
     dma_left -= size;
 
     memcpy(copy, addr + size - tail, tail);
-    bd[1].buf_addr = addr_virt_to_phys((uintptr_t)copy);
-    bd[0].buf_addr = addr_virt_to_phys((uintptr_t)addr);
+    bd[1].bd.buf_addr = addr_virt_to_phys((uintptr_t)copy);
+    bd[0].bd.buf_addr = addr_virt_to_phys((uintptr_t)addr);
     size -= tail;
     dma_wait = (dma_tail_size + size) / 4 * 10000 / 441;
     dma_tail_size = tail;
@@ -316,13 +321,13 @@ static void dma_next(void)
         *copy = 0;
         tail = 4;
     }
-    bd[1].mode = (struct mode_count)
-        { .count = tail, .status = BD_DONE | (dma_slot ? BD_WRAP : 0),
+    bd[1].bd.mode = (struct mode_count)
+        { .count = tail, .status = DMA_STATUS | (dma_slot ? BD_WRAP : 0),
           .command = TRANSFER_16BIT };
     /* Last: the SDMA may be waiting for this one already */
     asm volatile ("mcr p15, 0, %0, c7, c10, 4" : : "r"(0));
-    bd[0].mode = (struct mode_count)
-        { .count = size, .status = BD_DONE | BD_INTR,
+    bd[0].bd.mode = (struct mode_count)
+        { .count = size, .status = DMA_STATUS | BD_INTR,
           .command = TRANSFER_16BIT };
     asm volatile ("mcr p15, 0, %0, c7, c10, 4" : : "r"(0));
 
@@ -395,7 +400,7 @@ static void dma_callback(void)
     if (!playing || !dma_on || callback_pending)
         return;
 
-    unsigned int status = dma_bd[2 * (dma_slot ^ 1)].mode.status;
+    unsigned int status = dma_bd[2 * (dma_slot ^ 1)].bd.mode.status;
     if (status & BD_DONE)
         return;         /* one from before */
 
@@ -444,7 +449,7 @@ static bool dma_set_up(void)
     int old = disable_irq_save();
     /* audio_ypr0n_init() has given it access to the SSI */
     if (!dma_ready && sdma_init() &&
-        sdma_channel_init(DMA_CHANNEL, &dma_cd, dma_bd))
+        sdma_channel_init(DMA_CHANNEL, &dma_cd, &dma_bd[0].bd))
     {
         sdma_channel_set_priority(DMA_CHANNEL, DMA_PRIORITY);
         dma_ready = true;
@@ -503,7 +508,7 @@ static void dma_stop(void)
         callback_pending = false;
         /* At the end of a track its last tail is still playing */
         for (int i = 0; dma_at_end && i < 2000 &&
-             (dma_bd[2 * (dma_slot ^ 1) + 1].mode.status & BD_DONE); i++)
+             (dma_bd[2 * (dma_slot ^ 1) + 1].bd.mode.status & BD_DONE); i++)
             udelay(1);
         sdma_channel_stop(DMA_CHANNEL);
         SSI_SIER = 0;

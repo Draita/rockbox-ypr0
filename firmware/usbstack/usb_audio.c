@@ -515,6 +515,62 @@ static struct
     unsigned long packets, bad, underflows, overflows, longest;
     int least, most;    /* packets waiting while it played */
 } session;
+
+/* The sound comes up from silence and goes back to it: a jump is a pop */
+#define FADE_FRAMES 1024    /* 23 ms */
+static int faded_in;        /* frames, up to FADE_FRAMES */
+static bool fading_out;     /* only what waits is still played */
+
+/* Frames louder or softer from 0 to FADE_FRAMES, in steps of 1/scale */
+static void fade(int16_t *p, int frames, int from, int step, int scale)
+{
+    for (; frames > 0; frames--, from += step)
+    {
+        int vol = MAX(MIN(from, scale), 0) * 256 / scale;
+        p[0] = p[0] * vol / 256;
+        p[1] = p[1] * vol / 256;
+        p += 2;
+    }
+}
+
+static void fade_in(void *buf, int frames)
+{
+    if (rx_usb_idx == rx_play_idx && playback_audio_underflow)
+        faded_in = 0;
+    if (faded_in >= FADE_FRAMES)
+        return;
+    fade(buf, frames, faded_in, 1, FADE_FRAMES);
+    faded_in += frames;
+}
+
+/* By a thread, before the stream is stopped */
+static void fade_out(void)
+{
+    int oldlevel = disable_irq_save();
+    bool plays = usb_audio_playing && !playback_audio_underflow;
+    if (plays)
+    {
+        int left = 0;
+        fading_out = true;
+        for (int i = rx_play_idx; i != rx_usb_idx; i = (i + 1) % NR_BUFFERS)
+            left += dsp_buf_size[i] / 4;
+        const int all = left;
+        for (int i = rx_play_idx; i != rx_usb_idx; i = (i + 1) % NR_BUFFERS)
+        {
+            int frames = dsp_buf_size[i] / 4;
+            fade((int16_t *)dsp_buf + i * REAL_DSP_BUF_SIZE / sizeof (*dsp_buf),
+                 frames, left - 1, -1, all);
+            left -= frames;
+        }
+    }
+    restore_irq(oldlevel);
+
+    /* 31 packets at most, then what the mixer has */
+    for (int i = 0; plays && i < HZ/20 && !playback_audio_underflow; i++)
+        sleep(1);
+    if (plays)
+        sleep(HZ/50);
+}
 #endif
 
 /* for blocking normal playback */
@@ -788,7 +844,8 @@ static void playback_audio_get_more(const void **start, size_t *size)
     {
         logf("usbaudio: playback underflow");
 #ifdef SAMSUNG_YPR0N
-        session.underflows++;
+        if (!fading_out)
+            session.underflows++;
 #endif
         playback_audio_underflow = true;
         *start = NULL;
@@ -833,6 +890,7 @@ static void usb_audio_start_playback(void)
     last_frame = -1;
 #ifdef SAMSUNG_YPR0N
     memset(&session, 0, sizeof (session));
+    fading_out = false;
     session.least = NR_BUFFERS;
 #endif
     buffers_filled_min = -1;
@@ -859,6 +917,9 @@ static void usb_audio_start_playback(void)
 static void usb_audio_stop_playback(void)
 {
     logf("usbaudio: stop playback");
+#ifdef SAMSUNG_YPR0N
+    fade_out();
+#endif
     if(usb_audio_playing)
     {
         mixer_channel_stop(PCM_MIXER_CHAN_USBAUDIO);
@@ -1520,7 +1581,11 @@ static bool usb_audio_fast_transfer_complete(int ep, int dir, int status, int le
         if (status != 0 || length == 0)
             session.bad++;
 #endif
-        if (status != 0 || length == 0)
+        bool drop = status != 0 || length == 0;
+#ifdef SAMSUNG_YPR0N
+        drop = drop || fading_out;
+#endif
+        if (drop)
         {
             /* Nothing usable was received. Drop it, but keep receiving:
              * returning without re-arming the endpoint stops reception
@@ -1553,6 +1618,9 @@ static bool usb_audio_fast_transfer_complete(int ep, int dir, int status, int le
 
         dsp_process(dsp, &src, &dst, false);
         dsp_buf_size[rx_usb_idx] = dst.remcount * 2 * sizeof(*dsp_buf); // need value in bytes
+#ifdef SAMSUNG_YPR0N
+        fade_in(dsp_buf + (rx_usb_idx * REAL_DSP_BUF_SIZE/sizeof(*dsp_buf)), dst.remcount);
+#endif
 
         rx_usb_idx = (rx_usb_idx + 1) % NR_BUFFERS;
 
@@ -1577,7 +1645,11 @@ static bool usb_audio_fast_transfer_complete(int ep, int dir, int status, int le
             usb_rx_overflow = true;
         }
         /* if audio underflowed and prebuffering is done, restart audio */
-        if(playback_audio_underflow && prebuffering_done())
+        if(playback_audio_underflow && prebuffering_done()
+#ifdef SAMSUNG_YPR0N
+           && !fading_out
+#endif
+          )
         {
             logf("usbaudio: prebuffering done");
             playback_audio_underflow = false;

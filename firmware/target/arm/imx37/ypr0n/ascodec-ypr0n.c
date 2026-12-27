@@ -152,8 +152,6 @@ static int charger_write(int value)
     static int logged;
     static bool known;
     int rc = 0, now = 0;
-    /* Nothing in between. I2C is polled and has time limits. */
-    int irq = disable_interrupt_save(IRQ_FIQ_STATUS);
 
     ascodec_lock();
     int old = pmu_read(AS3543_CHARGER, 1);
@@ -164,17 +162,24 @@ static int charger_write(int value)
     {
         int gate = rc = select_sub(1);
         if (rc >= 0)
+        {
+            /* 0x19.2 is something else: only if 0x19.1 is really selected,
+             * and nothing in between. This takes 0.6 ms. All of it with
+             * interrupts off took 3.4, too long for the sound. The lock is
+             * enough for the rest: in an interrupt only power_off() uses this
+             * chip, and that doesn't come back. */
+            int irq = disable_interrupt_save(IRQ_FIQ_STATUS);
             rc = read_reg(PMU_SELECT);
-        /* 0x19.2 is something else: only if 0x19.1 is really selected */
-        if (rc >= 0)
-            rc = (rc & (PMU_SELECT_GATE | 7)) == (gate | 1) ?
-                 i2c_write_pmu(AS3543_CHARGER, value) : PMU_REFUSED;
+            if (rc >= 0)
+                rc = (rc & (PMU_SELECT_GATE | 7)) == (gate | 1) ?
+                     i2c_write_pmu(AS3543_CHARGER, value) : PMU_REFUSED;
+            restore_interrupt(irq);
+        }
         if (rc >= 0 && !gate)
             rc = i2c_write_pmu(PMU_SELECT, 1 | PMU_SELECT_GATE);
         now = pmu_read(AS3543_CHARGER, 1);
     }
     ascodec_unlock();
-    restore_interrupt(irq);
 
     if (old == value)
         return 0;

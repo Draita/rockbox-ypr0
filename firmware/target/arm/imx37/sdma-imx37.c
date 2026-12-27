@@ -370,8 +370,15 @@ bool sdma_channel_stop(unsigned int channel)
     enabled_ints &= ~bit;
     restore_irq(old);
 
+    struct buffer_descriptor *bd = channels[channel].bd;
     for (unsigned int i = 0; i < channels[channel].cd->bd_count; i++)
-        channels[channel].bd[i].mode.status &= ~BD_DONE;
+    {
+        unsigned int status = bd->mode.status;
+        bd->mode.status = status & ~BD_DONE;
+        bd = (void *)((char *)bd +
+                      (status & BD_EXTD ? sizeof (struct buffer_descriptor_extd)
+                                        : sizeof (*bd)));
+    }
 
     SDMA_STOP_STAT = bit;
     bool stopped = wait_clear(0x08, bit);
