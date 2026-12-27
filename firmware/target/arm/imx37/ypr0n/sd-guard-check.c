@@ -654,9 +654,16 @@ static const char * reserve(void)
 
     /* What stays comes first, so that no hole is left before it */
 #ifdef YPR0N_USB_HW
-    /* A PC had the card: all from the start */
-    if (mem_maps > 0)
-        mem_maps = core_free(mem_maps);
+    /* A PC had the card: all from the start. The memory of the check at the
+     * start may not have been given back yet (the main thread does that, when
+     * it gets to it): it is now, with its handles, here and not twice. Else
+     * those handles would be lost, and the main thread's reclaim() would free
+     * the memory of this check while it runs. */
+    if (sdg_again)
+    {
+        sdg_free_mem(true);
+        sdg.freed = true;
+    }
     sdg.free = 0;
     memset(sdg.roots, 0, sizeof(sdg.roots));
     memset(&sdg_twice, 0, sizeof(sdg_twice));
