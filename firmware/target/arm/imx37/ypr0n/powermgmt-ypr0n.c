@@ -164,6 +164,9 @@ static void battery_tick(void)
 #endif
 
     disable_interrupt(IRQ_FIQ_STATUS);
+    /* The wait below is 10 s and wdt_tick() does not run in it: the high
+     * voltage first, so a watchdog restart in it finds that one */
+    set_cpu_frequency(0);
     gpio_mute(true);
     gpio_radio_off();
     ramlog_puts("battery: no measurement for 60 s, restart");
