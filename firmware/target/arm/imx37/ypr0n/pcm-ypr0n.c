@@ -104,8 +104,6 @@ static void tx_drain(void)
         udelay(1);
 }
 
-#ifndef PCM_YPR0N_SDMA
-
 static const uint16_t *next_word;
 static size_t words_left;
 
@@ -187,8 +185,280 @@ static void ssi_isr(void)
         SSI_SIER = 0;
 }
 
+#ifdef PCM_YPR0N_SDMA
+
+#include "mmu-imx37.h"
+#include "sdma-imx37.h"
+#include "ramlog.h"
+
+/*
+ * The SDMA feeds the SSI, the interrupt above only does if that goes wrong.
+ *
+ * As Samsung's kernel (entry 31 of its table, 0xc022e2d8): channel, priority,
+ * request, 4 bytes at a time when 4 words of the FIFO are free, the script of
+ * the ROM. It has two periods waiting at the start and adds one after each
+ * (imx_pcm_trigger 0xc018217c, audio_dma_irq 0xc01822dc), so its interrupt may
+ * be late. Rockbox only has the next buffer once this one has been read, and
+ * the FIFO lasts 91 us. So each buffer goes in two parts: most of it from where
+ * it is, then an interrupt, and the last TAIL_SIZE from a copy. While those
+ * play the next buffer is put behind it.
+ */
+#define DMA_CHANNEL         31
+#define DMA_PRIORITY        2
+#define DMA_WML             4
+/* The length field has 16 bits; whole frames */
+#define DMA_MAX             0xfffc
+#define TAIL_SIZE           256         /* 64 frames, 1.45 ms */
+#define DMA_MAX_DRY         3           /* then it isn't good enough */
+
+static void dma_callback(void);
+
+/* Two buffers of two parts */
+static struct buffer_descriptor dma_bd[4] NOCACHEBSS_ATTR;
+static uint32_t dma_tail[2][TAIL_SIZE / 4] NOCACHEBSS_ATTR;
+static struct channel_descriptor dma_cd =
+{
+    .bd_count  = ARRAYLEN(dma_bd),
+    .callback  = dma_callback,
+    .shp_addr  = SSI2_BASE_ADDR,
+    .wml       = DMA_WML,
+    .per_type  = SDMA_PER_SSI_SHP,
+    .tran_type = SDMA_TRAN_EMI_2_PER,
+    .event_id1 = SDMA_REQ_SSI2_TX1,
+};
+
+static bool dma_on;                 /* false: the interrupt does it */
+static unsigned int dma_slot;       /* the next one to use, 0 or 1 */
+static const char *dma_piece;       /* the last one given to the SDMA */
+static size_t dma_piece_size;       /* 0 when it has been read */
+static size_t dma_left;             /* of the buffer, after that piece */
+static long dma_deadline;
+static int dma_dry;
+static bool dma_at_end;             /* the callback may have no more */
+
+/* Start with a FIFO full of silence, so that the SDMA is in time and the
+ * first sample is a left one */
+static void tx_start_silent(void)
+{
+    SSI_SIER = 0;
+    udelay(5);          /* for the 4 bytes it may be moving */
+    tx_reset();
+    for (unsigned int i = 0; i < FIFO_SIZE; i++)
+        SSI_STX0 = 0;
+    SSI_SIER = SIER_TDMAE;
+    tx_go();
+}
+
+static void dma_next(void)
+{
+    const char *addr = dma_piece + dma_piece_size;
+    size_t size = MIN(dma_left, DMA_MAX);
+    size_t tail = MIN(size / 2, TAIL_SIZE) & ~3u;
+    struct buffer_descriptor *bd = &dma_bd[2 * dma_slot];
+    uint32_t *copy = dma_tail[dma_slot];
+
+    dma_piece = addr;
+    dma_piece_size = size;
+    dma_left -= size;
+
+    memcpy(copy, addr + size - tail, tail);
+    bd[1].buf_addr = addr_virt_to_phys((uintptr_t)copy);
+    bd[0].buf_addr = addr_virt_to_phys((uintptr_t)addr);
+    size -= tail;
+    if (!tail)          /* a single frame, and one of silence */
+    {
+        *copy = 0;
+        tail = 4;
+    }
+    bd[1].mode = (struct mode_count)
+        { .count = tail, .status = BD_DONE | (dma_slot ? BD_WRAP : 0),
+          .command = TRANSFER_16BIT };
+    /* Last: the SDMA may be waiting for this one already */
+    asm volatile ("mcr p15, 0, %0, c7, c10, 4" : : "r"(0));
+    bd[0].mode = (struct mode_count)
+        { .count = size, .status = BD_DONE | BD_INTR,
+          .command = TRANSFER_16BIT };
+    asm volatile ("mcr p15, 0, %0, c7, c10, 4" : : "r"(0));
+
+    dma_slot ^= 1;
+    dma_deadline = current_tick + dma_piece_size / 4 * HZ / 44100 + HZ/20;
+    sdma_channel_run(DMA_CHANNEL);
+}
+
+static void dma_buffer(const void *addr, size_t size)
+{
+    commit_dcache_range(addr, size);
+    dma_piece = addr;
+    dma_piece_size = 0;
+    dma_left = size & ~3u;
+    dma_next();
+}
+
+/* With interrupts off. The interrupt of the SSI goes on where the SDMA was, or
+ * at the start of what it was reading if it stands still. */
+static void dma_give_up(const char *why)
+{
+    dma_on = false;
+    sdma_channel_stop(DMA_CHANNEL);
+    ramlog_printf("sound: no DMA any more, %s", why);
+
+    SSI_SIER = 0;
+    if (!playing || callback_pending)
+        return;
+    udelay(5);
+    tx_reset();
+    next_word = (const void *)dma_piece;
+    words_left = (dma_piece_size + dma_left) / 2;
+    tx_service();
+}
+
+/* With interrupts off, when the last buffer has been read */
+static void dma_next_buffer(void)
+{
+    const void *addr;
+    size_t size;
+
+    do
+    {
+        dma_at_end = true;
+        bool more = pcm_play_dma_complete_callback(PCM_DMAST_OK, &addr, &size);
+        dma_at_end = false;
+        if (!more)
+            return;     /* and it has called sink_stop() */
+    }
+    while (size < 4);
+
+    dma_buffer(addr, size);
+    pcm_play_dma_status_callback(PCM_DMAST_STARTED);
+}
+
+/* It ran dry: left and right may have changed places */
+static bool dma_was_dry(void)
+{
+    if (!(SSI_SISR & SISR_TUE0))
+        return false;
+
+    pcm_ypr0n_stats.underruns++;
+    tx_start_silent();
+    return true;
+}
+
+/* Most of a buffer has been read, its tail is playing */
+static void dma_callback(void)
+{
+    if (!playing || !dma_on || callback_pending)
+        return;
+
+    unsigned int status = dma_bd[2 * (dma_slot ^ 1)].mode.status;
+    if (status & BD_DONE)
+        return;         /* one from before */
+
+    if (status & BD_RROR)
+    {
+        dma_give_up("an error");
+        return;
+    }
+
+    pcm_ypr0n_stats.frames += dma_piece_size / 4;
+    dma_piece += dma_piece_size;
+    dma_piece_size = 0;
+
+    if (dma_was_dry())
+    {
+        ramlog_printf("sound: ran dry with DMA, %d", ++dma_dry);
+        if (dma_dry >= DMA_MAX_DRY)
+        {
+            dma_give_up("too late");
+            return;
+        }
+    }
+
+    if (dma_left)
+        dma_next();
+    else if (locked)
+        callback_pending = true;
+    else
+        dma_next_buffer();
+}
+
+/* From the tick: does it still move? */
+static void dma_watch(void)
+{
+    int old = disable_irq_save();
+    if (dma_on && playing && !callback_pending &&
+        TIME_AFTER(current_tick, dma_deadline))
+        dma_give_up("it stands still");
+    restore_irq(old);
+}
+
+static bool dma_play(const void *addr, size_t size)
+{
+    if (!dma_on)
+        return false;
+
+    int old = disable_irq_save();
+    playing = false;
+    callback_pending = false;
+    words_left = 0;
+    sdma_channel_stop(DMA_CHANNEL);
+    restore_irq(old);
+
+    bool good = sdma_channel_reset(DMA_CHANNEL);
+
+    old = disable_irq_save();
+    if (!good)
+        dma_give_up("it doesn't start");
+    else
+    {
+        dma_slot = 0;
+        playing = true;
+        tx_start_silent();
+        dma_buffer(addr, size);
+    }
+    restore_irq(old);
+    return good;
+}
+
+static void dma_stop(void)
+{
+    int old = disable_irq_save();
+
+    if (playing)
+    {
+        playing = false;
+        callback_pending = false;
+        /* At the end of a track its last tail is still playing */
+        for (int i = 0; dma_at_end && i < 2000 &&
+             (dma_bd[2 * (dma_slot ^ 1) + 1].mode.status & BD_DONE); i++)
+            udelay(1);
+        sdma_channel_stop(DMA_CHANNEL);
+        SSI_SIER = 0;
+        tx_drain();
+    }
+    SSI_SCR = SCR_OFF;
+
+    restore_irq(old);
+}
+
+static void dma_init(void)
+{
+    /* audio_ypr0n_init() has given it access to the SSI */
+    dma_on = sdma_init() && sdma_channel_init(DMA_CHANNEL, &dma_cd, dma_bd);
+    ramlog_puts(dma_on ? "sound: DMA" : "sound: no DMA");
+    if (!dma_on)
+        return;
+    sdma_channel_set_priority(DMA_CHANNEL, DMA_PRIORITY);
+    tick_add_task(dma_watch);
+}
+
+#endif /* PCM_YPR0N_SDMA */
+
 static void sink_play(const void *addr, size_t size)
 {
+#ifdef PCM_YPR0N_SDMA
+    if (dma_play(addr, size))
+        return;
+#endif
     int old = disable_irq_save();
 
     SSI_SIER = 0;
@@ -205,6 +475,13 @@ static void sink_play(const void *addr, size_t size)
 
 static void sink_stop(void)
 {
+#ifdef PCM_YPR0N_SDMA
+    if (dma_on)
+    {
+        dma_stop();
+        return;
+    }
+#endif
     int old = disable_irq_save();
 
     if (playing)
@@ -223,150 +500,25 @@ static void sink_stop(void)
 static void feeder_init(void)
 {
     tzic_enable_int(INT_SSI2, INT_PRIO_HIGH, ssi_isr);
+#ifdef PCM_YPR0N_SDMA
+    dma_init();
+#endif
 }
 
 static void callback_unlocked(void)
 {
+#ifdef PCM_YPR0N_SDMA
+    if (dma_on)
+    {
+        int old = disable_irq_save();
+        dma_was_dry();          /* somebody held the lock, not its fault */
+        dma_next_buffer();
+        restore_irq(old);
+        return;
+    }
+#endif
     tx_service();
 }
-
-#else /* PCM_YPR0N_SDMA */
-
-#include "mmu-imx37.h"
-#include "sdma-imx37.h"
-
-/* As entry 31 of the kernel's table (0xc022e2d8) */
-#define DMA_CHANNEL         31
-#define DMA_PRIORITY        2
-#define DMA_WML             4
-/* The length field has 16 bits; whole frames */
-#define DMA_MAX             0xfffc
-
-static void dma_callback(void);
-
-static struct buffer_descriptor dma_bd NOCACHEBSS_ATTR;
-static struct channel_descriptor dma_cd =
-{
-    .bd_count  = 1,
-    .callback  = dma_callback,
-    .shp_addr  = SSI2_BASE_ADDR,
-    .wml       = DMA_WML,
-    .per_type  = SDMA_PER_SSI_SHP,
-    .tran_type = SDMA_TRAN_EMI_2_PER,
-    .event_id1 = SDMA_REQ_SSI2_TX1,
-};
-
-static uint32_t dma_addr;
-static size_t dma_left;
-static size_t dma_size;
-
-/* Start with a FIFO full of silence, so that the SDMA is in time and the
- * first sample is a left one */
-static void tx_start_silent(void)
-{
-    SSI_SIER = 0;
-    tx_reset();
-    for (unsigned int i = 0; i < FIFO_SIZE; i++)
-        SSI_STX0 = 0;
-    SSI_SIER = SIER_TDMAE;
-    tx_go();
-}
-
-static void dma_next(void)
-{
-    if (SSI_SISR & SISR_TUE0)
-    {
-        /* It ran dry, left and right may have changed places */
-        pcm_ypr0n_stats.underruns++;
-        tx_drain();
-        tx_start_silent();
-    }
-
-    dma_size = MIN(dma_left, DMA_MAX);
-    dma_bd.buf_addr = dma_addr;
-    dma_bd.mode = (struct mode_count)
-        { .count = dma_size, .status = BD_DONE | BD_WRAP | BD_INTR,
-          .command = TRANSFER_16BIT };
-    dma_addr += dma_size;
-    dma_left -= dma_size;
-    sdma_channel_run(DMA_CHANNEL);
-}
-
-static void dma_buffer(const void *addr, size_t size)
-{
-    commit_dcache_range(addr, size);
-    dma_addr = addr_virt_to_phys((uintptr_t)addr);
-    dma_left = size;
-    dma_next();
-}
-
-static void next_buffer(enum pcm_dma_status status)
-{
-    const void *addr;
-    size_t size;
-
-    if (pcm_play_dma_complete_callback(status, &addr, &size))
-    {
-        dma_buffer(addr, size);
-        pcm_play_dma_status_callback(PCM_DMAST_STARTED);
-    }
-}
-
-static void dma_callback(void)
-{
-    if (!playing)
-        return;
-
-    pcm_ypr0n_stats.frames += dma_size / 4;
-
-    if (dma_left)
-        dma_next();
-    else if (locked)
-        callback_pending = true;
-    else
-        next_buffer(dma_bd.mode.status & BD_RROR ? PCM_DMAST_ERR_DMA :
-                                                   PCM_DMAST_OK);
-}
-
-static void sink_play(const void *addr, size_t size)
-{
-    sdma_channel_stop(DMA_CHANNEL);
-    callback_pending = false;
-    if (!sdma_channel_reset(DMA_CHANNEL))
-        return;
-
-    int old = disable_irq_save();
-    playing = true;
-    tx_start_silent();
-    dma_buffer(addr, size);
-    restore_irq(old);
-}
-
-static void sink_stop(void)
-{
-    if (playing)
-    {
-        playing = false;
-        callback_pending = false;
-        sdma_channel_stop(DMA_CHANNEL);
-        SSI_SIER = 0;
-        tx_drain();
-    }
-    SSI_SCR = SCR_OFF;
-}
-
-static void feeder_init(void)
-{
-    if (sdma_init() && sdma_channel_init(DMA_CHANNEL, &dma_cd, &dma_bd))
-        sdma_channel_set_priority(DMA_CHANNEL, DMA_PRIORITY);
-}
-
-static void callback_unlocked(void)
-{
-    next_buffer(PCM_DMAST_OK);
-}
-
-#endif /* PCM_YPR0N_SDMA */
 
 /* Locking keeps the callback out, the FIFO is still being filled */
 static void sink_lock(void)

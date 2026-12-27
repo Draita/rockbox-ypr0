@@ -43,6 +43,9 @@
 /* Hosted targets need larger buffers for decent performance due to
    OS locking/scheduling overhead */
 #define MIX_FRAME_SAMPLES 1024
+#elif defined(SAMSUNG_YPR0N) && defined(PCM_YPR0N_SDMA)
+/* 43 interrupts per second instead of 172. As the hosted version does. */
+#define MIX_FRAME_SAMPLES 1024
 #else
 /* Assume HW DMA engine is available or sufficient latency exists in the
    PCM pathway */

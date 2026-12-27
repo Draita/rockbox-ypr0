@@ -42,6 +42,7 @@
 #define SDMA_RESET          SDMA_REG(0x24)
 #define SDMA_CONFIG         SDMA_REG(0x38)
 #define SDMA_CONFIG_ACR     (1 << 4)
+#define SDMA_CONFIG_CSM_DYNAMIC 3   /* saves only what changed */
 #define SDMA_CHN0ADDR       SDMA_REG(0x5c)
 #define SDMA_CHNPRI(n)      SDMA_REG(0x100 + 4 * (n))
 /* Not at 0x80 as in the i.MX31, and 48 of them (kernel 0xc00311f8) */
@@ -271,6 +272,10 @@ bool sdma_init(void)
      * IPG clock. Static context switches, as the kernel (flags at 0xc022f2e4
      * are 0). */
     SDMA_CONFIG = ccm_get_ahb() / ccm_get_ipg() < 2 ? SDMA_CONFIG_ACR : 0;
+#ifdef PCM_YPR0N_SDMA
+    /* But dynamic ones once it runs (0xc003327c; it reads 3 then) */
+    SDMA_CONFIG |= SDMA_CONFIG_CSM_DYNAMIC;
+#endif
 
     memset(ccb_array, 0, sizeof (ccb_array));
     ccb_array[0].status = CCB_OPENED;

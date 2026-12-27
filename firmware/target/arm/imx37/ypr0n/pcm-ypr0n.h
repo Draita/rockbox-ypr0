@@ -23,7 +23,7 @@
 #include <stdbool.h>
 
 /* The SSI plays from its interrupt, 22050 of them per second. Build with
- * -DPCM_YPR0N_SDMA to let the SDMA feed it. */
+ * -DPCM_YPR0N_SDMA to let the SDMA feed it: 43 interrupts per second. */
 
 struct pcm_ypr0n_stats
 {

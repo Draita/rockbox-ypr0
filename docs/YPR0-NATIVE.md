@@ -210,7 +210,8 @@ decoded sound runs low. `cpufreq-imx37.c`:
 - Up: voltage, 300 us, PLL1. Down: PLL1, voltage. Never fast unless GPIO1
   has the pin set, never the low voltage unless the CPU is at 200 MHz.
 - The CPU has 24 MHz while the PLL locks, about 0.1 ms. Interrupts are off then,
-  or they would come too late for the sound's FIFO, which it fills itself.
+  or they would come too late for the sound's FIFO, which it fills itself
+  (unless the SDMA does).
 - Only the CPU runs from PLL1. If any clock is not as expected it does nothing.
 - A PLL that doesn't lock within 10 ms: back to 532 MHz, and no more switching.
   If that doesn't lock either the CPU stays on the 24 MHz crystal.
@@ -237,6 +238,40 @@ Read in the kernel, and seen when it ran in the emulator:
   266 us, so here it is 300 us.
 - 200 MHz by a divider of the 532 MHz isn't something this kernel does, so it
   is not known to be safe at 0.85 V.
+
+## Sound by the SDMA
+Off by default: `-DPCM_YPR0N_SDMA`. Otherwise the CPU fills the FIFO of SSI2 from
+its interrupt, some 21,800 times per second. With it the SDMA does, and there is
+one interrupt per buffer: 43 per second, as the mixer's blocks are then 1024
+frames, the size of the hosted version. **Not tried on a player yet.** It was
+written along with the interrupt, which was the safer start, and stayed off.
+
+What Samsung's kernel does, and `pcm-ypr0n.c` too:
+
+| What | Value | Kernel |
+|---|---|---|
+| Access to SSI2 for CPU and SDMA | SPBA + 0x14 = 5 | 0xC000BE3C-0xC000BE44 |
+| Context switching | dynamic, CONFIG = 3 | `iapi_Init` 0xC003327C |
+| Channel, priority, request | 31, 2, 25 | table entry at 0xC022E2D8 |
+| Script | 961 of the ROM, memory to the shared bus | `mxc_sdma_get_script_info` 0xC00269EC |
+| Bytes per request | 4 | same entry |
+| FIFO asks when | 4 words are free (SFCSR 0x00640064) | `imx_ssi_startup` 0xC0183000 |
+| Waiting descriptors | two periods at the start, one more after each | `imx_pcm_trigger` 0xC018217C, `audio_dma_irq` 0xC01822DC |
+
+- Rockbox has the next buffer only when this one has been read, and the FIFO lasts
+  91 us. So the last 64 frames (1.45 ms) of each buffer are copied, and the
+  interrupt comes when the rest has been read: it may be that late. That is also
+  enough for `YPR0N_CPUFREQ`, which has interrupts off for 0.1 ms.
+- The buffer is cleaned from the caches first. The descriptors and copies are not
+  cached.
+- It goes back to the interrupt, until the next start, when: the SDMA can't be set
+  up, its descriptor has an error, a buffer isn't read 50 ms after it should have
+  been, or the FIFO ran dry three times. The log says "sound: no DMA any more" and why.
+- After a crash nobody gives it a next buffer: it stops after what it has, within
+  50 ms with the mixer's blocks, and the watchdog's or MBoot's reset ends it.
+- With other options: the card's SDMA channel is 30 with priority 1, so the sound
+  goes first. SDMA and SPBA keep their clock gates. With `YPR0N_BUS_LOW` the SDMA
+  has a 25 MHz bus, as in LightROM while it plays with the screen off.
 
 ## Sleep in Rockbox
 Off by default: Settings, General Settings, System, "Sleep Instead of Power

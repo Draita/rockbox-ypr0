@@ -22,9 +22,7 @@
 #include "imx37.h"
 #include "ccm-imx37.h"
 #include "ramlog.h"
-#ifndef PCM_YPR0N_SDMA
 #include "pcm-ypr0n.h"
-#endif
 
 /* Only in a build with YPR0N_CPUFREQ. The two points of Samsung's kernel (table
  * at 0xc022e578) with its registers, values and order (set_cpu_freq 0xc0036084,
@@ -81,7 +79,6 @@ static void set_voltage(bool high)
  * feeds the sound, and this waits until there is enough to feed. */
 static int irq_off_with_sound(void)
 {
-#ifndef PCM_YPR0N_SDMA
     for (int i = 0; i < 100; i++)
     {
         int oldlevel = disable_irq_save();
@@ -90,7 +87,6 @@ static int irq_off_with_sound(void)
         restore_irq(oldlevel);
         udelay(10);
     }
-#endif
     return disable_irq_save();
 }
 
@@ -135,9 +131,7 @@ static bool set_pll(const struct point *p)
         for (int i = 0; i < 100000 && us < 10000 &&
                         (us < 100 || !(PLL_CTL & CTL_LOCKED)); i++)
         {
-#ifndef PCM_YPR0N_SDMA
             pcm_ypr0n_feed();
-#endif
             us = usec_timer() - start;
         }
 
