@@ -178,7 +178,12 @@ static struct lp_regs lp_for_level(enum imx37_sleep_level level,
 /* Clean the L1 and wait for an interrupt, as v6_flush_kern_cache_all and
  * cpu_v6_do_idle (kernel 0xc00222f0, 0xc0022804). With l2 != 0 the L2 is
  * cleaned and switched off in between, no memory may be written from the first
- * instruction on. Returns 0, or -1 when the L2 didn't answer. */
+ * instruction on. Returns 0, or -1 when the L2 didn't answer.
+ *
+ * The L1 is off meanwhile, as in Linux 3.0's arch_idle for the i.MX31 and 35.
+ * Freescale's errata for those (TLSbo65953, ENGcm09472): when the core keeps
+ * its clock, the interrupt that ends the wait can spoil a line of the cache.
+ * Nothing is known about the i.MX37. In doze it keeps its clock. */
 int sleep_wfi(uintptr_t l2);
 asm (
 "   .section .text.sleep_wfi, \"ax\", %progbits \n"
@@ -188,6 +193,10 @@ asm (
 "   .type   sleep_wfi, %function                \n"
 "sleep_wfi:                                     \n"
 "   mov     r3, #0                              \n"
+"   mrc     p15, 0, r12, c1, c0, 0              \n"
+"   bic     r2, r12, #0x1000                    \n" /* L1 I off */
+"   bic     r2, r2, #0x0004                     \n" /* L1 D off, its lines */
+"   mcr     p15, 0, r2, c1, c0, 0               \n" /* stay until dropped */
 "   mcr     p15, 0, r3, c7, c14, 0              \n" /* clean and drop L1 D */
 "   mcr     p15, 0, r3, c7, c10, 4              \n" /* drain write buffer */
 "   cmp     r0, #0                              \n"
@@ -200,8 +209,7 @@ asm (
 "   beq     2f                                  \n"
 "   subs    r2, r2, #1                          \n"
 "   bne     1b                                  \n"
-"   mvn     r0, #0                              \n"
-"   bx      lr                                  \n"
+"   b       9f                                  \n"
 "2: str     r3, [r0, #0x730]                    \n" /* drain its buffers */
 "   mov     r2, #0x100000                       \n"
 "1: ldr     r1, [r0, #0x730]                    \n"
@@ -209,8 +217,7 @@ asm (
 "   beq     2f                                  \n"
 "   subs    r2, r2, #1                          \n"
 "   bne     1b                                  \n"
-"   mvn     r0, #0                              \n"
-"   bx      lr                                  \n"
+"   b       9f                                  \n"
 "2: str     r3, [r0, #0x100]                    \n" /* off, but not at */
 "   mov     r2, #0x100000                       \n" /* once: wait for it */
 "1: ldr     r1, [r0, #0x100]                    \n"
@@ -220,6 +227,8 @@ asm (
 "   bne     1b                                  \n"
 "   mov     r1, #1                              \n" /* then leave it on */
 "   str     r1, [r0, #0x100]                    \n"
+"9: mcr     p15, 0, r12, c1, c0, 0              \n" /* L1 on */
+"   mcr     p15, 0, r3, c7, c5, 4               \n"
 "   mvn     r0, #0                              \n"
 "   bx      lr                                  \n"
 "3: mrs     r1, cpsr                            \n"
@@ -234,8 +243,22 @@ asm (
 "   .endr                                       \n"
 "   mcr     p15, 0, r3, c7, c10, 4              \n"
 "   mcr     p15, 0, r3, c7, c0, 4               \n" /* asleep */
+"   .rept   7                                   \n"
 "   nop                                         \n"
+"   .endr                                       \n"
+"   mcr     p15, 0, r3, c7, c6, 0               \n" /* drop L1 D: empty, but */
+"   mrs     r1, cpsr                            \n" /* perhaps had no power */
+"   cpsid   aif                                 \n"
+"   mcr     p15, 0, r3, c7, c5, 0               \n" /* and L1 I, as above */
+"   mcr     p15, 0, r3, c7, c5, 0               \n"
+"   mcr     p15, 0, r3, c7, c5, 0               \n"
+"   mcr     p15, 0, r3, c7, c5, 0               \n"
+"   msr     cpsr_cx, r1                         \n"
+"   .rept   11                                  \n"
 "   nop                                         \n"
+"   .endr                                       \n"
+"   mcr     p15, 0, r12, c1, c0, 0              \n" /* L1 on */
+"   mcr     p15, 0, r3, c7, c5, 4               \n"
 "   mov     r0, #0                              \n"
 "   bx      lr                                  \n"
 "   .size   sleep_wfi, . - sleep_wfi            \n"
