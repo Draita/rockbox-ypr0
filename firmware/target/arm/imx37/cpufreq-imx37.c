@@ -176,7 +176,7 @@ static bool state_is_known(void)
 
 /* 0 is for a crash, a restart and power off: fast, and it stays that way. From
  * any context then, also in the middle of another call. */
-void set_cpu_frequency(long frequency)
+static void set_frequency(long frequency)
 {
     static bool for_good;
 
@@ -210,4 +210,19 @@ void set_cpu_frequency(long frequency)
         udelay(300);
         for (int i = 0; i < 3 && !set_pll(&fast); i++);
     }
+}
+
+/* Going fast for good sets for_good first and the voltage after it: an
+ * interrupt in between that also calls this with 0 (a restart) would find
+ * it set and not raise the voltage. So not with interrupts on. */
+void set_cpu_frequency(long frequency)
+{
+    if (frequency != 0)
+    {
+        set_frequency(frequency);
+        return;
+    }
+    int oldlevel = disable_irq_save();
+    set_frequency(0);
+    restore_irq(oldlevel);
 }

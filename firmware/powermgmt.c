@@ -31,6 +31,9 @@
 #include "power.h"
 #include "audio.h"
 #include "usb.h"
+#ifdef YPR0N_USB_AUDIO
+#include "usbstack/usb_audio.h"
+#endif
 #include "powermgmt.h"
 #include "guarded_writes.h"
 #ifdef HAVE_GUARDED_WRITES
@@ -1074,6 +1077,9 @@ void shutdown_hw(enum shutdown_type sd_type)
     sdguard_pause();
 #endif
 
+#ifdef YPR0N_USB_AUDIO
+    usb_audio_stop_ramp();      /* before the close, as audio_ypr0n_close() */
+#endif
     audiohw_close();
 
     /* If HD is still active we try to wait for spindown, otherwise the
