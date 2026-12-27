@@ -81,7 +81,7 @@ static void guard_start(void)
             unsigned long cs = fat_get_cluster_size(IF_MV(0));
             unsigned long maxc = (GUARD_MEM_SIZE - 72 * 1024) / 5 * 8;
             unsigned long gb = cs ? (unsigned long)((uint64_t)maxc * cs / 1000000000) : 0;
-            snprintf(ro_line, sizeof (ro_line), "Read only, card too big\n(up to %lu GB)", gb);
+            snprintf(ro_line, sizeof (ro_line), "Read only: too big\n(up to %lu GB)", gb);
             ramlog_printf("usb: %lu kB clusters, %lu GB at most", cs / 1024, gb);
         }
     }
