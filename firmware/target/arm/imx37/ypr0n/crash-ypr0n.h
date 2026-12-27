@@ -46,5 +46,8 @@ void crash_log_checked(void);
 #endif
 /* At a normal end, before writing stops: that file too if the card had errors */
 void crash_switch_off(void);
+/* Appends what is new in the RAM log to native-log.txt on the card. In a
+ * thread, while the card can be written; otherwise it does nothing. */
+void native_log_save(void);
 
 #endif /* CRASH_YPR0N_H */

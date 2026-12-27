@@ -36,6 +36,8 @@
 #include "ramlog.h"
 #include "crash-ypr0n.h"
 #include "sd-target.h"
+#include "power.h"
+#include "powermgmt.h"
 #include "../../../../kernel/thread-internal.h"
 
 #define CRASH_FILE      ROCKBOX_DIR "/crash.txt"
@@ -296,8 +298,62 @@ static void save_log(void)
         ramlog_puts(log_waits);
 }
 
+#define LINES_FILE      ROCKBOX_DIR "/native-log.txt"
+#define LINES_OLD       ROCKBOX_DIR "/native-log-old.txt"
+#define LINES_MAX       0x100000
+
+#ifndef YPR0N_BUILD
+#define YPR0N_BUILD     0
+#endif
+
+/* What is new in the RAM log goes behind the same file that LightROM keeps, so
+ * that it can be read without starting that. By a thread, with a good battery;
+ * what goes wrong is left. */
+void native_log_save(void)
+{
+#ifdef HAVE_GUARDED_WRITES
+    static char copy[RAMLOG_TEXT_SIZE];
+    static uint32_t saved;
+
+    if (!sdguard_on() || ramlog_total == saved)
+        return;
+
+    int oldlevel = disable_irq_save();
+    const struct ramlog_head *head = ramlog_find();
+    int len = head ? (int)MIN(head->length, ramlog_total - saved) : 0;
+    if (len > 0)
+        memcpy(copy, (const char *)(head + 1) + head->length - len, len);
+    uint32_t total = ramlog_total;
+    restore_irq(oldlevel);
+    if (len <= 0)
+        return;
+
+    int fd = open(LINES_FILE, O_WRONLY|O_CREAT|O_APPEND, 0666);
+    if (fd >= 0 && lseek(fd, 0, SEEK_END) > LINES_MAX)
+    {
+        close(fd);
+        remove(LINES_OLD);
+        if (rename(LINES_FILE, LINES_OLD) < 0)
+            return;
+        fd = open(LINES_FILE, O_WRONLY|O_CREAT|O_APPEND, 0666);
+    }
+    if (fd < 0)
+        return;
+
+    struct tm *tm = get_time();
+    fdprintf(fd, "\n=== %s native %s, build %d, %04d-%02d-%02d %02d:%02d, "
+             "%d mV\n", saved ? "the same start," : "a start of",
+             RBVERSION, YPR0N_BUILD, tm->tm_year + 1900, tm->tm_mon + 1,
+             tm->tm_mday, tm->tm_hour, tm->tm_min, _battery_voltage());
+    bool good = write(fd, copy, len) == len;
+    if (close(fd) == 0 && good)
+        saved = total;
+#endif
+}
+
 void crash_switch_off(void)
 {
+    native_log_save();
     if (sd_ypr0n_errors())
         save_log();
 }

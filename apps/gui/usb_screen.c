@@ -50,6 +50,7 @@
 #include "sound.h"
 #include "usbstack/usb_audio.h"
 #include "statusbar-skinned.h"
+#include "crash-ypr0n.h"
 #endif
 
 #ifdef HAVE_REMOTE_LCD
@@ -373,6 +374,10 @@ void gui_usb_screen_run(bool early_usb, intptr_t seqnum)
         viewportmanager_theme_undo(i, false);
     }
 
+#ifdef YPR0N_USB_AUDIO
+    if (sound_card)
+        native_log_save();
+#endif
     pop_current_activity();
 #ifdef SIMULATOR
     in_usb_screen = false;

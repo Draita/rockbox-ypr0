@@ -115,6 +115,8 @@ void ramlog_init(void)
     }
 }
 
+volatile uint32_t ramlog_total;
+
 void ramlog_write(const char *text, int len)
 {
     if (len <= 0)
@@ -126,6 +128,7 @@ void ramlog_write(const char *text, int len)
     }
 
     int oldlevel = disable_irq_save();
+    ramlog_total += len;
 
     /* One copy after the other, so that a reset in between leaves two good */
     for (int i = 0; i < RAMLOG_COPIES; i++)

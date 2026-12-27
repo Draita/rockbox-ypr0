@@ -43,6 +43,8 @@ void ramlog_init(void);
 void ramlog_write(const char *text, int len);
 void ramlog_puts(const char *text);             /* adds a newline */
 void ramlog_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* Bytes written since this start */
+extern volatile uint32_t ramlog_total;
 /* The best copy, or NULL */
 const struct ramlog_head *ramlog_find(void);
 
