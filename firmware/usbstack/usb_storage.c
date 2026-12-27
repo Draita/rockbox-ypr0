@@ -439,7 +439,13 @@ static bool check_disk_present(IF_MD_NONVOID(int volume))
 static void usb_storage_notify_hotswap(int volume,bool inserted)
 {
     logf("notify %d",inserted);
-    if(inserted && check_disk_present(IF_MD(volume))) {
+    bool present = inserted && check_disk_present(IF_MD(volume));
+    /* nobody tells again that it is there */
+    for(int i = 0; inserted && !present && i < 3; i++) {
+        sleep(HZ/10);
+        present = check_disk_present(IF_MD(volume));
+    }
+    if(present) {
         ejected[volume] = false;
 #ifdef USB_STORAGE_ONLY
         changed[volume] = true;
