@@ -401,6 +401,9 @@ int main(void)
 #elif defined(YPR0N_FLASH_PROBE)
     con_printf("Flash probe instead\n");
     int rc = stage_flash();
+#elif defined(YPR0N_PIN_PROBE)
+    con_printf("Voltage pin probe instead\n");
+    int rc = stage_pin();
 #else
     int rc = stages[stage].run();
 #endif

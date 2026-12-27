@@ -108,7 +108,7 @@ static const struct block
     { SDMA_BASE_ADDR,   4, true },
 #endif
 
-#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+#if defined(HAVE_ADJUSTABLE_CPU_FREQ) || defined(YPR0N_PIN_PROBE)
     { PLL1_BASE_ADDR,   4, true },      /* only cpufreq-imx37.c */
 #else
     { PLL1_BASE_ADDR,   4, false },

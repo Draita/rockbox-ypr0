@@ -1372,6 +1372,10 @@ target/arm/imx37/ypr0n/ftl-ypr0n.c
 target/arm/imx37/ypr0n/nand-ypr0n.c
 #endif
 #endif
+#ifdef YPR0N_PIN_PROBE
+target/arm/imx37/cpufreq-imx37.c
+target/arm/imx37/ypr0n/pin-probe.c
+#endif
 #ifdef YPR0N_MENU
 target/arm/imx37/ypr0n/native-jump.S
 target/arm/imx37/ypr0n/native-start.c
