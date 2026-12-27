@@ -107,6 +107,10 @@ bool usb_drive_pc_here(void)
     static long since;
     static int type;
 
+    /* A dropout of the cable: the PC still has the drive, or has it again */
+    if (usb_detect() == USB_INSERTED)
+        return true;
+
     if (!gpio_read(1, 26))
     {
         cable = known = opened = false;
@@ -149,15 +153,16 @@ enum usb_drive usb_drive_state(void)
     static bool pc_came, asked;
     static int type;
 
-    if (!gpio_read(1, 26))
-    {
-        pc_came = asked = false;
-        return USB_NO_CABLE;
-    }
+    /* First, as the cable thread leaves out short dropouts of the cable */
     if (usb_detect() == USB_INSERTED)
     {
         pc_came = true;
         return USB_CONNECTED;
+    }
+    if (!gpio_read(1, 26))
+    {
+        pc_came = asked = false;
+        return USB_NO_CABLE;
     }
     if (pc_came)
         return USB_EJECTED;             /* the PC let go, cable still in */

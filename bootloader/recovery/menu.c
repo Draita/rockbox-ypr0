@@ -1,5 +1,8 @@
 /* Recovery: buttons, the list to choose from, switch off after a minute */
 #include "recovery.h"
+#ifdef YPR0N_USB_HW
+#include "usb.h"
+#endif
 
 /** Buttons **/
 
@@ -114,6 +117,19 @@ int menu(void)
 
     while (1)
     {
+#ifdef YPR0N_USB_HW
+        /* A PC plugged in while we wait: the USB Drive opens by itself.
+         * Before the time is looked at: never off while a PC has the card. */
+        if (usb_drive_pc_here())
+        {
+            open_why = "A PC was connected";
+            return ITEM_USB;
+        }
+        /* Nor while the card is checked after a PC */
+        if (!usb_ypr0n_is_off())
+            last = current_tick;
+#endif
+
         int left = MENU_TIME - (current_tick - last) / HZ;
         if (left <= 0 || current_tick >= MENU_MAX * HZ)
         {
@@ -135,15 +151,6 @@ int menu(void)
             pins = now;
             draw_pins();
         }
-
-#ifdef YPR0N_USB_HW
-        /* A PC plugged in while we wait: the USB Drive opens by itself */
-        if (usb_drive_pc_here())
-        {
-            open_why = "A PC was connected";
-            return ITEM_USB;
-        }
-#endif
 
         int keys = wait_button(HZ/10);
         if (!keys)
