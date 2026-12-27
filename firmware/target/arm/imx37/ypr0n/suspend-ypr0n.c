@@ -148,12 +148,14 @@ enum suspend_result system_suspend(const char *mode)
         else if (wake == SLEEP_BUTTON_HELD ||
                  (wake > 0 && (wake != WAKE_UNKNOWN || info.seconds > 0)))
             result = SUSPEND_OK;
+        ramlog_puts("resume: card");
         sd_ypr0n_resume();
 #ifdef HAVE_NAND_PRESENT
         nand_hold(false);
 #endif
     }
 
+    ramlog_puts("resume: screen");
     backlight_hw_on();
     return result;
 }
@@ -166,8 +168,11 @@ void suspend_power_off(void)
 
 bool system_resume(void)
 {
+    ramlog_puts("resume: radio");
     radio_ypr0n_resume();
+    ramlog_puts("resume: sound");
     audio_ypr0n_reopen();
+    ramlog_puts("resume: done");
     backlight_on_ignore(false, 0);
     backlight_on();
     return true;

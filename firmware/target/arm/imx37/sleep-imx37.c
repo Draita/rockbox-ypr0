@@ -284,6 +284,11 @@ void take_abort(const char *when)
                       (unsigned long)abort_status);
 }
 
+/* In the first round each step is in the log at once: a sleep without an end
+ * shows if the wait came back, and what came last after it */
+static bool first_round;
+#define STEP_LOG(text)  do { if (first_round) ramlog_puts(text); } while (0)
+
 /* Once. Interrupts are off in the CPU, that doesn't stop them from waking. */
 static bool sleep_once(enum imx37_sleep_level level, const struct lp_regs *found)
 {
@@ -310,16 +315,20 @@ static bool sleep_once(enum imx37_sleep_level level, const struct lp_regs *found
      * power (EMPGC1) is not known, so nothing may be in it. */
     bool l2 = level >= SLEEP_WAIT &&
               (REG32(L2CC_BASE_ADDR + L2_CACHE_CTL_REG) & 1);
+    STEP_LOG(l2 ? "sleep: waits, L2 off" : "sleep: waits");
     take_probe(&before_wait);
     take_abort("before");
     int rc = sleep_wfi(l2 ? L2CC_BASE_ADDR : 0);
     take_probe(&after_wait);
+    STEP_LOG("sleep: the wait ended");
     if (level >= SLEEP_WAIT)
         TZIC_DSMINT = 0;
     lp_write(found);
+    STEP_LOG("sleep: clocks as before");
     if (l2 && rc == 0 && !l2_enable())
         ramlog_puts("sleep: L2 cache doesn't come back");
     take_abort("after");
+    STEP_LOG("sleep: L2 as before");
     return rc == 0;
 }
 
@@ -581,6 +590,7 @@ static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
             GPT_IR = GPT_OF2;
         }
 
+        first_round = info->rounds == 0;
         if (!sleep_once(level, lp))
         {
             wake = SLEEP_NOT_READY;
