@@ -829,7 +829,7 @@ struct user_settings
     int usb_keypad_mode;
 #endif
 
-#if defined(USB_ENABLE_AUDIO) || defined(HAVE_HOST_USB_AUDIO)
+#if (defined(USB_ENABLE_AUDIO) || defined(HAVE_HOST_USB_AUDIO)) && !defined(SAMSUNG_YPR0N)
     int usb_audio;
 #endif
 
@@ -965,6 +965,9 @@ struct user_settings
      * middle they moved every field after them, for plugins built without */
     bool usb_hid;
     int usb_keypad_mode;
+#endif
+#if defined(USB_ENABLE_AUDIO) && defined(SAMSUNG_YPR0N)
+    int usb_audio;
 #endif
 };
 
