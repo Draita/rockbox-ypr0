@@ -85,8 +85,6 @@ class Controller:
             at = 3 * (v >> 20 & 3)
             if v & 7 in (2, 4):
                 self.shown = self.shown & ~(7 << at) | (v & 7 | 2) << at
-                if v & 7 == 2:
-                    self.shown &= ~(4 << at)
             return self.readback(v & ~0x7FF8 | self.shown << 3)
         return None
 

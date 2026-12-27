@@ -405,7 +405,7 @@ def controller():
     # A chip that is too slow must not keep the card's drive waiting
     o = Ours(n.clone())
     o.poke("shim_page_us", 20000)
-    why = o.open()
+    why = o.open(500)
     check(why == "too slow", why)
     check(o.c.r32(o.sym["current_tick"]) < 520, "waited too long")
     return "; ".join(seen)
