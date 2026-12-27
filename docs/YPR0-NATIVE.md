@@ -792,5 +792,8 @@ or save. The reset reason can't be used: the player says "switched on" each time
 A line that isn't understood makes the whole file invalid: then the defaults. None
 of them switches a protection off.
 
-The normal Rockbox uses that RAM for music, so it erases what a freeze left, except
-for the summary in the RAM log.
+The normal Rockbox uses that RAM for music, so it would erase what a freeze left.
+Built with `-DYPR0N_BOX_SAVER` it records nothing, but keeps its hands off
+0x40420000-0x40530000 (1.1 MB less buffer) and saves a black box at its start,
+after the check of the card and in 20 s at most. If that fails the box stays in
+RAM, and the next try writes less.

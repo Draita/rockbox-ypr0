@@ -28,7 +28,7 @@
 #include "blackbox-internal.h"
 #include "ramlog.h"
 
-static struct box_bank *mine;           /* this session's */
+static struct box_bank *mine;           /* this session's, if it records */
 
 static uint32_t head_check(const struct box_head *h)
 {
@@ -73,6 +73,7 @@ bool box_unsaved(const struct box_bank *bank)
            end != BOX_SAVED;
 }
 
+#ifdef YPR0N_BOX
 void box_end(enum box_end end)
 {
     if (mine && box_ended(mine) == BOX_RUNS)
@@ -154,3 +155,4 @@ void box_start(uint32_t reset_reason)
     box_record_in(use);
     box_text(waiting ? "start, unsaved" : "start");
 }
+#endif /* YPR0N_BOX */

@@ -37,6 +37,7 @@
 #define BOX_BANKS       0x40430000
 #define BOX_BANK_SIZE   0x40000
 #define BOX_BANK_COUNT  4
+#define BOX_BANKS_END   0x40530000      /* also in imx37.h */
 #define BOX_COPY        0x40540000      /* of the code, memcheck-ypr0n.c */
 
 /* Strongly ordered: a write has arrived before the next one starts */
@@ -136,7 +137,11 @@ void box_keep_live(void);
 enum box_end box_ended(const struct box_bank *bank);
 /* It ended in a way that somebody wants to know about, and isn't saved */
 bool box_unsaved(const struct box_bank *bank);
+#ifdef YPR0N_BOX
 struct box_bank *box_mine(void);        /* this session's, or NULL */
+#else
+#define box_mine()      ((struct box_bank *)NULL)
+#endif
 void box_record_in(struct box_bank *bank);
 void box_new_switches(uint32_t values);
 void box_threads(void);                 /* boxthreads-ypr0n.c, to LIVE */

@@ -1394,7 +1394,7 @@ target/arm/imx37/ypr0n/memcheck-ypr0n.c
 target/arm/imx37/ypr0n/test/test-box.c
 #endif
 #endif
-#ifdef YPR0N_DEBUG
+#if defined(YPR0N_DEBUG) || defined(YPR0N_BOX_SAVER)
 target/arm/imx37/ypr0n/boxbank-ypr0n.c
 target/arm/imx37/ypr0n/boxfile-ypr0n.c
 target/arm/imx37/ypr0n/boxline-ypr0n.c

@@ -181,8 +181,12 @@ static bool save(const struct box_bank *bank, uint32_t tries)
 
 void box_save(void)
 {
+#ifdef YPR0N_BOX
     if (!box_mine())
         ramlog_puts("box: no free place, this session is not recorded");
+#else
+    box_keep_live();        /* else box_start() has done that */
+#endif
 
     /* the oldest first */
     for (int k = 0; k < BOX_BANK_COUNT; k++)

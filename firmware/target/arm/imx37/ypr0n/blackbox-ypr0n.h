@@ -18,7 +18,9 @@
  *
  ****************************************************************************/
 /* Black box, only with -DYPR0N_DEBUG: what the player did last, in RAM that a
- * reset leaves alone, for the next start to write to the card. */
+ * reset leaves alone, for the next start to write to the card. A build with only
+ * -DYPR0N_BOX_SAVER records nothing: it leaves that RAM alone, and at its start
+ * writes what the debug build left there. */
 #ifndef BLACKBOX_YPR0N_H
 #define BLACKBOX_YPR0N_H
 
@@ -28,8 +30,12 @@
     !defined(CODEC)
 #define YPR0N_BOX
 #endif
+#if defined(YPR0N_BOX) || (defined(YPR0N_BOX_SAVER) && !defined(BOOTLOADER) && \
+    !defined(PLUGIN) && !defined(CODEC))
+#define YPR0N_BOX_SAVES
+#endif
 
-#ifdef YPR0N_BOX
+#ifdef YPR0N_BOX_SAVES
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -84,6 +90,9 @@ enum box_sd_step        /* what a command is about to do */
 /* boxfile-ypr0n.c: main thread, once the card may be written */
 void box_save(void);
 
+#endif /* YPR0N_BOX_SAVES */
+
+#ifdef YPR0N_BOX
 /* All of these can be used anywhere, also with interrupts off. When they return
  * the event is in the RAM itself: so call them before what may hang. */
 uint32_t box_event(enum box_kind kind, uint32_t a, uint32_t b);

@@ -66,6 +66,8 @@
 #define RESERVED_START      0x40410000
 #if defined(YPR0N_DEBUG) && !defined(BOOTLOADER)
 #define RESERVED_END        0x40700000 /* the black box, blackbox-internal.h */
+#elif defined(YPR0N_BOX_SAVER) && !defined(BOOTLOADER)
+#define RESERVED_END        0x40530000 /* BOX_BANKS_END: until it is saved */
 #else
 #define RESERVED_END        0x40420000
 #endif

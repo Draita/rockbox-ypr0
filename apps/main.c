@@ -1072,7 +1072,7 @@ static void init(void)
 #ifdef SAMSUNG_YPR0N
     CHART(">crash_report");
     crash_report();     /* if the last run ended in one */
-#ifdef YPR0N_BOX
+#ifdef YPR0N_BOX_SAVES
     CHART(">box_save");
     box_save();         /* what it did before that. Takes 20 s at most */
 #endif
