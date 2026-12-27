@@ -3765,6 +3765,16 @@ void fat_recalc_free(IF_MV_NONVOID(int volume))
     if (!fat_bpb)
         return;
 
+#ifdef HAVE_NAND_PRESENT
+    /* Nothing can be written there: not worth reading the whole FAT */
+    if (fat_bpb->drive > 0 && storage_readonly(fat_bpb->drive))
+    {
+        if (fat_bpb->fsinfo.freecount == 0xffffffff)
+            fat_bpb->fsinfo.freecount = 0;
+        return;
+    }
+#endif
+
     dc_lock_cache();
     fat_recalc_free_internal(fat_bpb);
     dc_unlock_cache();
