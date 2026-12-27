@@ -62,7 +62,8 @@
 #define CTX_SHP_ADDR        8
 #define CTX_WML             9
 
-/* Loading a context takes microseconds */
+/* Loading a context takes microseconds. By the clock as well: a round of
+ * udelay(1) can take two. */
 #define TIMEOUT_US          2000
 
 /* Laid out for the script code: 16 bytes per channel */
@@ -113,7 +114,9 @@ static void sdma_isr(void)
 
 static bool wait_clear(uint32_t offset, uint32_t mask)
 {
-    for (int i = 0; i < TIMEOUT_US; i++)
+    uint32_t start = GPTCNT;
+
+    for (int i = 0; i < TIMEOUT_US && GPTCNT - start < TIMEOUT_US; i++)
     {
         if (!(SDMA_REG(offset) & mask))
             return true;
@@ -165,7 +168,8 @@ static bool channel_open(unsigned int channel)
     return channel > 0 && channel < CH_NUM && channels[channel].cd != NULL;
 }
 
-/* Run a channel 0 command. Not from an interrupt. */
+/* Run a channel 0 command. There is one descriptor for all: with interrupts
+ * off, once more than one channel is in use. */
 static bool channel0(int command, uint32_t buf, uint32_t start, int count)
 {
     c0_bd.buf_addr_ext = start;
@@ -197,7 +201,7 @@ bool sdma_read_words(uint32_t *buf, uint32_t start, int count)
     return channel0(C0_GETDM, phys(buf), start, count);
 }
 
-static bool setup_channel(unsigned int channel)
+static bool load_channel(unsigned int channel)
 {
     struct channel_descriptor *cd = channels[channel].cd;
     int pc = script_pc(cd->per_type, cd->tran_type);
@@ -239,6 +243,16 @@ static bool setup_channel(unsigned int channel)
     }
 
     return true;
+}
+
+/* The USB interrupt starts the sound of the sound card, and may come while a
+ * thread sets up the card's channel. Both use context_buf and c0_bd. */
+static bool setup_channel(unsigned int channel)
+{
+    int old = disable_irq_save();
+    bool good = load_channel(channel);
+    restore_irq(old);
+    return good;
 }
 
 bool sdma_init(void)

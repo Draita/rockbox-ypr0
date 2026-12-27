@@ -270,7 +270,8 @@ What Samsung's kernel does, and `pcm-ypr0n.c` too:
 - After a crash nobody gives it a next buffer: it stops after what it has, within
   50 ms with the mixer's blocks, and the watchdog's or MBoot's reset ends it.
 - With other options: the card's SDMA channel is 30 with priority 1, so the sound
-  goes first. SDMA and SPBA keep their clock gates. With `YPR0N_BUS_LOW` the SDMA
+  goes first. Both are set up with interrupts off, as the sound card's sound starts
+  from the USB interrupt. SDMA and SPBA keep their clock gates. With `YPR0N_BUS_LOW` the SDMA
   has a 25 MHz bus, as in LightROM while it plays with the screen off.
 
 ## Sleep in Rockbox
