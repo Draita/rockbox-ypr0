@@ -60,8 +60,9 @@ unsigned short percent_to_volt_charge[11] =
 
 #ifndef BOOTLOADER
 /** Without the battery's voltage nothing switches off in time. So a bus error
- ** may last a while, but not longer than this since the last measurement that
- ** really succeeded. **/
+ ** may last a while: this long since a measurement was started and failed, or,
+ ** when nobody measures (a hang, a plugin without a pause), twice this long
+ ** since the last one that really succeeded (see age in battery_tick()). **/
 #define BATTERY_LOST    (HZ * 60)
 
 static volatile long last_measured; /* tick */
