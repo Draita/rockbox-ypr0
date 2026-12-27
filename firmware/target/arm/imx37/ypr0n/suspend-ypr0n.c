@@ -68,14 +68,19 @@ enum suspend_result suspend_check(const char *mode)
 {
     int status = pmu_read(AS3514_IRQ_ENRD0, 0);
 
+    /* This comes first of all. A press after the one that asked for the sleep
+     * takes it back. */
+    button_watch_power();
     if (level_by_name(mode) < 0 || status < 0 || !pmu_identified())
         return SUSPEND_FAILED;
     return (status & CHG_STATUS) || gpio_read(1, 26) ? SUSPEND_EXT_POWER :
                                                        SUSPEND_OK;
 }
 
+enum released { RELEASED, STILL_HELD, TAPPED };
+
 /* All buttons up for half a second, then the screen off */
-static bool wait_released(void)
+static enum released wait_released(void)
 {
     long start = current_tick, end = start + 15*HZ;
 
@@ -88,7 +93,9 @@ static bool wait_released(void)
         up = button_read_device() == BUTTON_NONE ? up + 1 : 0;
         /* the battery or the sleep timer can ask for a real power off */
         if (TIME_AFTER(current_tick, end) || !sys_suspend_pending())
-            return false;
+            return STILL_HELD;
+        if (button_power_tapped())
+            return TAPPED;
     }
 
     /* Until here each repeat of the button keeps the light on */
@@ -102,7 +109,7 @@ static bool wait_released(void)
     /* The light comes on at waking before anything is drawn: not with the
      * message still there */
     memset((void *)FRAME, 0, FRAME_BYTES);
-    return true;
+    return RELEASED;
 }
 
 /* Asleep this long, the player switches off. All is saved by then. */
@@ -124,7 +131,14 @@ enum suspend_result system_suspend(const char *mode)
 
     mixer_reset();
 
-    if (!wait_released())
+    enum released released = wait_released();
+    if (released == TAPPED)
+    {
+        ramlog_puts("sleep: not begun, Power was pressed");
+        button_drop_press();
+        result = SUSPEND_OK;
+    }
+    else if (released == STILL_HELD)
         ;
 #ifdef HAVE_GUARDED_WRITES
     else if (!sdguard_pause())
@@ -143,6 +157,8 @@ enum suspend_result system_suspend(const char *mode)
                                            SLEEP_MOST_SECONDS, check_battery,
                                            &info);
         cpu_boost(false);
+        if (wake == SLEEP_BUTTON_HELD)
+            button_drop_press();
 
         /* The screen and the sound are still off, and stay it */
         if (wake == WAKE_TIME ||

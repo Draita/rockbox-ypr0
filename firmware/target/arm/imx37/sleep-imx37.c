@@ -349,19 +349,13 @@ static void enable_wake_int(int irq)
     TZIC_ENSET(irq / 32) = 1u << (irq % 32);
 }
 
-/* Everything but the two pins, see arm_pins() */
+/* Everything but the two pins, see watch_pins() */
 static void prepare(struct saved *s, bool clock)
 {
     for (int i = 0; i < TZIC_NUM_INTS / 32; i++)
     {
         s->enabled[i] = TZIC_ENSET(i);
         TZIC_ENCLEAR(i) = 0xffffffff;
-    }
-
-    for (int i = 0; i < NUM_PINS; i++)
-    {
-        s->icr[i] = PORT_REG(wake_pins[i].port, GPIO_ICR2);
-        s->imr[i] = PORT_REG(wake_pins[i].port, GPIO_IMR);
     }
 
     s->gpt_ir = GPT_IR;
@@ -377,21 +371,44 @@ static void prepare(struct saved *s, bool clock)
     s->lp = lp_read();
 }
 
-/* From here on a press of Power is remembered until pin_woke() looks. So this
- * is the last thing before sleep: what was pressed while the clock's alarm was
- * tested is over, or seen by the caller. */
-static void arm_pins(const struct saved *s)
+/* From here on a press of Power is remembered until pin_woke() looks, however
+ * short. The status bit doesn't need the interrupt to be on. */
+static void watch_pins(struct saved *s)
 {
     for (int i = 0; i < NUM_PINS; i++)
     {
         int port = wake_pins[i].port, pin = wake_pins[i].pin;
         int shift = (pin - 16) * 2;
+
+        s->icr[i] = PORT_REG(port, GPIO_ICR2);
+        s->imr[i] = PORT_REG(port, GPIO_IMR);
         /* High level: unlike an edge that needs no clock to be noticed */
         PORT_REG(port, GPIO_ICR2) = (s->icr[i] & ~(3u << shift)) |
                                     (uint32_t)GPIO_INT_HIGH_LEVEL << shift;
         PORT_REG(port, GPIO_ISR) = 1u << pin;
-        PORT_REG(port, GPIO_IMR) = 1u << pin;
-        enable_wake_int(INT_GPIO1_HIGH + (port - 1) * 2);
+    }
+}
+
+/* Now they can wake as well, also with what is remembered of Power. The cable
+ * only counts if it is in. */
+static void arm_pins(void)
+{
+    PORT_REG(1, GPIO_ISR) = 1u << 26;
+    for (int i = 0; i < NUM_PINS; i++)
+    {
+        PORT_REG(wake_pins[i].port, GPIO_IMR) = 1u << wake_pins[i].pin;
+        enable_wake_int(INT_GPIO1_HIGH + (wake_pins[i].port - 1) * 2);
+    }
+}
+
+static void put_back_pins(const struct saved *s)
+{
+    for (int i = 0; i < NUM_PINS; i++)
+    {
+        int port = wake_pins[i].port;
+        PORT_REG(port, GPIO_IMR) = s->imr[i];
+        PORT_REG(port, GPIO_ICR2) = s->icr[i];
+        PORT_REG(port, GPIO_ISR) = 1u << wake_pins[i].pin;
     }
 }
 
@@ -414,13 +431,7 @@ static void put_back(const struct saved *s)
     GPT_SR = GPT_OF1 | GPT_OF2;
     GPT_IR = s->gpt_ir;
 
-    for (int i = 0; i < NUM_PINS; i++)
-    {
-        int port = wake_pins[i].port;
-        PORT_REG(port, GPIO_IMR) = s->imr[i];
-        PORT_REG(port, GPIO_ICR2) = s->icr[i];
-        PORT_REG(port, GPIO_ISR) = 1u << wake_pins[i].pin;
-    }
+    put_back_pins(s);
 
     for (int i = 0; i < TZIC_NUM_INTS / 32; i++)
     {
@@ -759,7 +770,14 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
     ascodec_lock();             /* no transfer may be under way */
     int oldlevel = disable_irq_save();
 
-    wake = button_or_cable();   /* switching the screen off took time */
+    /* Switching the screen off took time. The pins remember from here on, the
+     * tick has counted until here. */
+    watch_pins(&saved);
+    wake = button_or_cable();
+#ifndef BOOTLOADER
+    if (wake >= 0 && button_power_tapped())
+        wake = SLEEP_BUTTON_HELD;
+#endif
     bool clock = SRTC_LPCR & LPCR_EN_LP;
     if (wake >= 0)
     {
@@ -774,10 +792,13 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
         }
         log_registers("before");
 
-        /* The alarm's test took 2 seconds, so look at the buttons again. A tap
-         * that is over by now is forgotten. */
-        arm_pins(&saved);
+        /* The alarm's test took 2 seconds, so look at the buttons again, and
+         * for a tap that is over by now. One that comes after this still ends
+         * the wait at once. */
+        arm_pins();
         enum imx37_wake now = button_or_cable();
+        if (now >= 0 && pin_woke(0))
+            now = SLEEP_BUTTON_HELD;
         if (now < 0)
             wake = now;
         else
@@ -796,6 +817,8 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
         }
         put_back(&saved);
     }
+    else
+        put_back_pins(&saved);
 
     restore_irq(oldlevel);
     ascodec_unlock();
@@ -808,15 +831,8 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
         return wake;
     backlight_hw_on();
 
-    /* The press that woke is not meant for anybody. Not for ever: holding the
-     * button is also a way to reset. */
-    for (int i = 0; i < 250 && button_read_device() != BUTTON_NONE; i++)
-    {
-        wdt_feed();
-        sleep(HZ / 50);
-    }
-    sleep(HZ / 10);
-    button_clear_queue();
+    /* Not for ever: holding the button is also a way to reset */
+    button_drop_press();
     return wake;
 }
 
@@ -842,7 +858,7 @@ const char *imx37_wake_name(enum imx37_wake wake)
     case WAKE_CHECK:            return "check failed";
     case WAKE_UNKNOWN:          return "unknown reason";
     case SLEEP_EXTERNAL_POWER:  return "external power present";
-    case SLEEP_BUTTON_HELD:     return "a button is held";
+    case SLEEP_BUTTON_HELD:     return "a button is or was held";
     case SLEEP_PMU_ERROR:       return "power chip doesn't answer";
     case SLEEP_WATCHDOG:        return "watchdog not running";
     case SLEEP_RAM_SETUP:       return "memory setup is different";
