@@ -52,6 +52,9 @@ const char *box_switch_name(int s)
     {
         [SW_CHARGE_350]   = "charge 350 mA",
         [SW_IDLE_WFI]     = "idle stops cpu",
+#ifdef YPR0N_BOX
+        [SW_IDLE_PLAIN]   = "idle stops cpu l1 on",
+#endif
         [SW_USB_AUDIO]    = "usb audio",
         [SW_DEEP_SLEEP]   = "deep sleep",
         [SW_MEMORY_CHECK] = "memory check",

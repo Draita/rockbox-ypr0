@@ -76,7 +76,8 @@ enum box_end
 enum box_switch
 {
     SW_CHARGE_350,      /* 350 mA with a cable. Off: stays 55 mA */
-    SW_IDLE_WFI,        /* stops the CPU when idle. Off: runs on, as Linux */
+    SW_IDLE_WFI,        /* stops the CPU when idle, with its L1 caches off: see
+                         * imx37_idle(). Off: runs on, as Linux */
     SW_USB_AUDIO,       /* off: always the drive */
     SW_DEEP_SLEEP,      /* level 3. Off: level 1 in its place */
     SW_MEMORY_CHECK,
@@ -84,6 +85,9 @@ enum box_switch
     SW_SD_DETAIL,       /* the steps of a card command, and each data block */
     SW_CPU_SLOW,        /* 200 MHz at 0.85 V when idle. Off: 532 MHz, 1.05 V */
     SW_USB_CONSOLE,     /* a serial port for the PC, boxusb-ypr0n.c. Off: the card */
+#ifdef YPR0N_BOX        /* the saver only knows those above */
+    SW_IDLE_PLAIN,      /* the same with the L1 on. That hung on the player. */
+#endif
     SW_COUNT
 };
 
@@ -145,6 +149,30 @@ void box_switches_start(void);              /* those of the last start */
 void box_switches_read(void);               /* from the card */
 /* Also in debug.txt. False: that can't be written, and nothing changed. */
 bool box_switch_set(enum box_switch s, bool on);
+/* Only one of these is ever on, the last one: a CPU that hangs at the low voltage
+ * is also reset at it */
+#define SW_RISKY    (1u << SW_IDLE_WFI | 1u << SW_IDLE_PLAIN | 1u << SW_CPU_SLOW)
+/* Not from the USB console, and in the menu only with box_real_press() */
+#define SW_BY_HAND  (SW_RISKY | 1u << SW_USB_CONSOLE)
+static inline bool box_stops_cpu(void)
+{
+    return box_on(SW_IDLE_WFI) || box_on(SW_IDLE_PLAIN);
+}
+/* It was on in a session that hung, so it was switched off. Tells it once, and
+ * changes debug.txt. For the start screen. */
+bool box_idle_dropped(void);
+/* boxbank-ypr0n.c: that session, before box_start() used its place */
+bool box_idle_hung(void);
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+bool cpu_is_fast(void);                     /* cpufreq-imx37.c */
+#else
+#define cpu_is_fast()   true                /* it never changes */
+#endif
+
+/* button-ypr0n.c. Select on the player itself, not from the PC: let go first,
+ * then pressed, within so many ticks. */
+bool box_real_press(int ticks);
+unsigned int box_presses(void);             /* since the start, repeats not */
 const char *box_switch_name(int s);
 
 /* boxfile-ypr0n.c: the name of the newest file. False: there is none. */

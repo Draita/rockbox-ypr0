@@ -271,7 +271,7 @@ asm (
 );
 
 
-#if defined(YPR0N_IDLE_WFI_SAFE) && !defined(BOOTLOADER)
+#if (defined(YPR0N_IDLE_WFI_SAFE) || defined(YPR0N_BOX)) && !defined(BOOTLOADER)
 /* Idle: nothing to do until the next interrupt. The same wait as in the light
  * sleep, with the L1 caches off around it. That costs some tens of
  * microseconds to clean and fill them again, so only when it may be worth it.
@@ -874,7 +874,7 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
     }
 
     ramlog_printf("sleep: level %d, at most %u s", level, max_seconds);
-#if defined(YPR0N_IDLE_WFI_SAFE) && !defined(BOOTLOADER)
+#if (defined(YPR0N_IDLE_WFI_SAFE) || defined(YPR0N_BOX)) && !defined(BOOTLOADER)
     imx37_idle_log();
 #endif
     box_text("slp:sound off");

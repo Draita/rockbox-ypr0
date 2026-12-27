@@ -34,8 +34,9 @@
 
 #define SWITCH_FILE "/.rocknative/debug/debug.txt"
 
-/* As the normal build with the same options, but SW_IDLE_WFI and SW_CPU_SLOW are
- * always off: a build that stops the CPU when idle froze on a player. */
+/* As the normal build with the same options, but those of SW_RISKY are always off:
+ * a build that stops the CPU when idle froze on a player. */
+#define SW_IDLE     (1u << SW_IDLE_WFI | 1u << SW_IDLE_PLAIN)
 #ifdef YPR0N_DEEPSLEEP
 #define DEEP_DEFAULT (1u << SW_DEEP_SLEEP)
 #else
@@ -64,6 +65,15 @@ uint32_t box_switch_values(void)
     return values;
 }
 
+static bool drop_idle, dropped;
+
+static uint32_t with(uint32_t v, enum box_switch s, bool on)
+{
+    if (on && (SW_RISKY >> s & 1))
+        v &= ~SW_RISKY;
+    return (v & ~(1u << s)) | (uint32_t)on << s;
+}
+
 static void use(uint32_t v, const char *from)
 {
     char line[280];
@@ -82,9 +92,10 @@ void box_switches_start(void)
     uint32_t v = KEPT->values;
 
     mutex_init(&one);
+    drop_idle = box_idle_hung();
     if (KEPT->magic == KEPT_MAGIC && KEPT->check == KEPT_CHECK(v) &&
-        v < 1u << SW_COUNT)
-        use(v, "switches of the last start");
+        v < 1u << SW_COUNT && !((v & SW_RISKY) & ((v & SW_RISKY) - 1)))
+        use(drop_idle ? v & ~SW_IDLE : v, "switches of the last start");
     else
         use(DEFAULTS, "default switches");
 }
@@ -118,10 +129,23 @@ static bool read_line(char *line, uint32_t *v)
     for (int i = 0; i < SW_COUNT; i++)
         if (!strcasecmp(line, box_switch_name(i)))
         {
-            *v = (*v & ~(1u << i)) | on << i;
+            *v = with(*v, i, on);
             return true;
         }
     return false;
+}
+
+static bool write_file(uint32_t v)
+{
+    int fd = open(SWITCH_FILE, O_WRONLY|O_CREAT|O_TRUNC, 0666);
+    bool good = fd >= 0;
+
+    if (!good)
+        return false;
+    for (int i = 0; i < SW_COUNT && good; i++)
+        good = fdprintf(fd, "%s = %s\n", box_switch_name(i),
+                        v >> i & 1 ? "on" : "off") > 0;
+    return close(fd) == 0 && good;
 }
 
 static void read_file(void)
@@ -157,6 +181,15 @@ static void read_file(void)
         }
     }
 
+    /* Once at each start: whoever switches it on again after that gets it */
+    if (drop_idle && (v & SW_IDLE))
+    {
+        v &= ~SW_IDLE;
+        dropped = true;
+        ramlog_puts("debug: IDLE STOPS CPU IS OFF AGAIN, the last session hung");
+    }
+    drop_idle = false;
+
     KEPT->magic = 0;
     KEPT->values = v;
     KEPT->check = KEPT_CHECK(v);
@@ -173,23 +206,10 @@ void box_switches_read(void)
     mutex_unlock(&one);
 }
 
-static bool write_file(uint32_t v)
-{
-    int fd = open(SWITCH_FILE, O_WRONLY|O_CREAT|O_TRUNC, 0666);
-    bool good = fd >= 0;
-
-    if (!good)
-        return false;
-    for (int i = 0; i < SW_COUNT && good; i++)
-        good = fdprintf(fd, "%s = %s\n", box_switch_name(i),
-                        v >> i & 1 ? "on" : "off") > 0;
-    return close(fd) == 0 && good;
-}
-
 bool box_switch_set(enum box_switch s, bool on)
 {
     mutex_lock(&one);
-    const uint32_t v = (values & ~(1u << s)) | (uint32_t)on << s;
+    const uint32_t v = with(values, s, on);
     bool good = v == values;
     if (!good)
     {
@@ -199,4 +219,16 @@ bool box_switch_set(enum box_switch s, bool on)
     }
     mutex_unlock(&one);
     return good;
+}
+
+/* The card can't be written yet when the switches are read */
+bool box_idle_dropped(void)
+{
+    mutex_lock(&one);
+    const bool was = dropped;
+    if (dropped && !write_file(values))
+        ramlog_puts("debug: it is still on in debug.txt, that can't be written");
+    dropped = false;
+    mutex_unlock(&one);
+    return was;
 }

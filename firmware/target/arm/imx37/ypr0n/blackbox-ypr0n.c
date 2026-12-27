@@ -28,6 +28,7 @@
 #include "system.h"
 #include "kernel.h"
 #include "thread.h"
+#include "sleep-imx37.h"
 #include "blackbox-internal.h"
 #include "ramlog.h"
 #include "start-ypr0n.h"
@@ -313,22 +314,21 @@ void box_idle(void)
         is_idle = true;
         LIVE->thread = now_running | 0x100;
     }
-    if (box_on(SW_IDLE_WFI))
+    if (box_stops_cpu() && cpu_is_fast())
     {
         if (mine)
             LIVE->wfi = 1;
         slept = true;
-        asm volatile ("mcr p15, 0, %0, c7, c10, 4 \n"
-                      "mcr p15, 0, %0, c7, c0, 4 \n" : : "r"(0));
+        if (box_on(SW_IDLE_WFI))
+            imx37_idle();
+        else
+            asm volatile ("mcr p15, 0, %0, c7, c10, 4 \n"
+                          "mcr p15, 0, %0, c7, c0, 4 \n" : : "r"(0));
         if (mine)
             LIVE->wfi = 0;
-        enable_irq();
     }
-    else
-    {
-        enable_irq();
-        asm volatile ("nop\n nop\n nop\n nop\n");
-    }
+    enable_irq();
+    asm volatile ("nop\n nop\n nop\n nop\n");
     memcheck_step();
 }
 

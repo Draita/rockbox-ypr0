@@ -86,6 +86,40 @@ void button_drop_press(void)
     button_clear_queue();
 }
 
+#ifdef YPR0N_BOX
+static volatile unsigned int all_presses;
+static volatile int pins;               /* at the last look, without the PC's */
+
+unsigned int box_presses(void)
+{
+    return all_presses;
+}
+
+/* The pins, which the tick reads, 30 ms the same. So nothing that waits in the queue
+ * counts. */
+bool box_real_press(int ticks)
+{
+    const long end = current_tick + ticks;
+    bool released = false, good = false;
+    int same = 0, before = -1;
+
+    while (!good && TIME_BEFORE(current_tick, end))
+    {
+        const int now = pins;
+        same = now == before ? same + 1 : 0;
+        before = now;
+        if (same >= 3)
+        {
+            released = released || now == BUTTON_NONE;
+            good = released && now == BUTTON_SELECT;
+        }
+        sleep(1);
+    }
+    button_drop_press();
+    return good;
+}
+#endif
+
 int button_read_device(void)
 {
     int buttons = BUTTON_NONE;
@@ -96,6 +130,9 @@ int button_read_device(void)
 
     if (gpio_read(2, 16)) /* this one is high */
         buttons |= BUTTON_POWER;
+#ifdef YPR0N_BOX
+    pins = buttons;
+#endif
 #if defined(YPR0N_BOX) && defined(YPR0N_USB)
     buttons |= box_usb_buttons();
 #endif
@@ -104,6 +141,8 @@ int button_read_device(void)
     static int before;
     if (buttons != before)
         box_event(BOX_BUTTON, buttons, 0);
+    if (buttons && !before)
+        all_presses++;
     before = buttons;
 #endif
 

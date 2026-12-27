@@ -798,7 +798,8 @@ or save. The reset reason can't be used: the player says "switched on" each time
 | Switch | Default | |
 |---|---|---|
 | `charge 350 mA` | off | on: 350 mA. Off: 55 mA |
-| `idle stops cpu` | off | on: WFI when idle. **This probably freezes the player**: a build that did it froze. To test only, with the black box |
+| `idle stops cpu` | off | on: WFI when idle, with the L1 caches off, not with a cable in (`imx37_idle()`). **It can freeze the player**, to test only |
+| `idle stops cpu l1 on` | off | the same as a build did that **froze the player**, for comparing the two |
 | `usb audio` | off | on: the setting counts. Off: always the drive |
 | `deep sleep` | as built | on: level 3. Off: level 1 |
 | `memory check` | on | code, constants, free RAM and stacks, a round in some seconds |
@@ -809,6 +810,14 @@ or save. The reset reason can't be used: the player says "switched on" each time
 
 A line that isn't understood makes the whole file invalid: then the defaults. None
 of them switches a protection off.
+
+Of the two `idle` switches and `cpu saves power` only one is ever on, the last one: a
+CPU that hangs in the wait is reset at the voltage that it has, so that must be the
+high one. The wait also looks at the clock and the voltage itself. After a session
+that hung with an `idle` switch on both are off again at the next start, also in the
+file, and the start screen tells. That needs the RAM: not after 15 s of Power or an
+empty battery. These three and `usb console` can't be changed by the USB console; in
+the menu they ask for Select on the player itself.
 
 The normal Rockbox uses that RAM for music, so it would erase what a freeze left.
 Built with `-DYPR0N_BOX_SAVER` it records nothing, but keeps its hands off
@@ -862,3 +871,11 @@ After a hang the PC has what came until some 10 ms before it, not the step that 
 that is in the RAM, for the next start. Sleep can be asked for but is refused with a
 cable in; that, the start and charging without a PC can't be tested this way. The
 traffic itself changes the timing a little.
+
+### Slots of LightROM's test menu
+
+`native-6` (`boot/ypr0n-rockbox.r0n`) asks the loader for stage 6 and an image with
+`IMAGE_KIND_ROCKBOX`, `native-7` (`boot/ypr0n-menu.r0n`) for stage 1 and
+`IMAGE_KIND_TEST`. Size limit, address, watchdog and checks are the same, and Rockbox
+doesn't look at the stage. With `-DYPR0N_TEST_SLOT` an image has the kind for
+`native-7`. The guard in flash refuses that kind, so it can't become the normal Rockbox.

@@ -30,7 +30,7 @@ start:
     .word   IMAGE_MAGIC
     .word   _loadaddress
     .word   _imagesize
-#ifdef BOOTLOADER
+#if defined(BOOTLOADER) || defined(YPR0N_TEST_SLOT) /* see the docs, "Debug build" */
     .word   IMAGE_KIND_TEST
 #else
     .word   IMAGE_KIND_ROCKBOX

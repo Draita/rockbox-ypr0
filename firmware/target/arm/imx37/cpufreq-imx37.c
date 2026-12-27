@@ -264,7 +264,7 @@ bool cpufreq_idle(bool wfi)
 void set_cpu_frequency(long frequency)
 {
 #ifdef YPR0N_BOX
-    if (frequency == slow.hz && !box_on(SW_CPU_SLOW))
+    if (frequency == slow.hz && (!box_on(SW_CPU_SLOW) || box_stops_cpu()))
         frequency = fast.hz;
 #endif
     if (frequency != 0)
@@ -276,3 +276,13 @@ void set_cpu_frequency(long frequency)
     set_frequency(0);
     restore_irq(oldlevel);
 }
+
+#ifdef YPR0N_BOX
+/* With interrupts off. A CPU that hangs in a wait is reset by the watchdog at the
+ * voltage that it has then: that must be the high one. */
+bool cpu_is_fast(void)
+{
+    return cpu_frequency == fast.hz && !(CCM_CCSR & CCSR_PLL1_STEP) &&
+           (GPIO1_GDIR & VOLTAGE_PIN) && (GPIO1_DR & VOLTAGE_PIN);
+}
+#endif

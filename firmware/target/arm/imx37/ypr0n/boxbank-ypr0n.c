@@ -149,6 +149,33 @@ static uint32_t image_id(void)
     return sum;
 }
 
+#define WDOG_WRSR_TOUT  (1 << 1)        /* as in system-imx37.c */
+
+static bool idle_hung;
+
+bool box_idle_hung(void)
+{
+    return idle_hung;
+}
+
+/* Did the last session stop the CPU when idle, and not end by itself? Saved: only
+ * those that didn't are. After a watchdog reset nobody asks further. */
+static bool look_at_last(uint32_t reset_reason)
+{
+    const struct box_bank *last = NULL;
+
+    for (int i = 0; i < BOX_BANK_COUNT; i++)
+    {
+        const struct box_bank *b = box_bank(i);
+        if (b && (!last || b->head.session > last->head.session))
+            last = b;
+    }
+    if (reset_reason & WDOG_WRSR_TOUT)
+        return true;
+    return last && box_ended(last) != BOX_OFF && box_ended(last) != BOX_RESTART &&
+           (last->head.switches & (1u << SW_IDLE_WFI | 1u << SW_IDLE_PLAIN));
+}
+
 void box_start(uint32_t reset_reason)
 {
     extern char _end[];
@@ -161,6 +188,7 @@ void box_start(uint32_t reset_reason)
     if ((uint32_t)_end > RAMLOG_ADDR || sizeof (struct box_bank) > BOX_BANK_SIZE)
         return;
 
+    idle_hung = look_at_last(reset_reason);
     box_keep_live();
     for (int i = 0; i < BOX_BANK_COUNT; i++)
     {

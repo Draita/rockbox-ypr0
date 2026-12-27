@@ -306,7 +306,9 @@ static void change_switch(char *arg)
             if (!strcasecmp(arg, box_switch_name(i)) &&
                 (on || !strcasecmp(value, "off")))
             {
-                if (!box_switch_set(i, on))
+                if (SW_BY_HAND >> i & 1)
+                    say("# not changed, only by hand: Switches in the start screen\n");
+                else if (!box_switch_set(i, on))
                     say("# not changed, debug.txt can't be written\n");
                 break;
             }

@@ -57,10 +57,26 @@ static int switch_pressed(int action, struct gui_synclist *lists)
     if (action == ACTION_STD_OK)
     {
         const int s = gui_synclist_get_sel_pos(lists);
-        if (!box_switch_set(s, !box_on(s)))
+        const bool on = !box_on(s);
+
+        if (SW_BY_HAND >> s & 1)
+        {
+            if (on && (s == SW_IDLE_WFI || s == SW_IDLE_PLAIN))
+                splash(0, "This can freeze the player. "
+                          "Press Select on the player to do it");
+            else if (!on && s == SW_USB_CONSOLE)
+                splash(0, "A PC can then change all on the card. "
+                          "Press Select on the player to do it");
+            else
+                splash(0, "Press Select on the player to do it");
+            if (!box_real_press(HZ*8))
+            {
+                splash(HZ, "Not changed");
+                return ACTION_REDRAW;
+            }
+        }
+        if (!box_switch_set(s, on))
             splash(HZ*3, "Can't be saved, so not changed");
-        else if (s == SW_IDLE_WFI && box_on(s))
-            splash(HZ*4, "This probably freezes the player. To test only");
         return ACTION_REDRAW;
     }
     return action;
@@ -78,6 +94,7 @@ static void show_switches(void)
 
 /* Nobody there, as after a restart in a pocket: then normal use */
 static long last_press;
+static unsigned int presses;
 static bool nobody;
 
 static int wait_for_press(int action, const struct menu_item_ex *item,
@@ -85,8 +102,12 @@ static int wait_for_press(int action, const struct menu_item_ex *item,
 {
     (void)item;
     (void)lists;
-    if (action != ACTION_NONE)
+    /* Not the actions: a button that is stuck gives those for ever */
+    if (presses != box_presses())
+    {
+        presses = box_presses();
         last_press = current_tick;
+    }
     else if (TIME_AFTER(current_tick, last_press + HZ*60))
     {
         nobody = true;
@@ -102,6 +123,8 @@ void box_menu(void)
                         "Show last black box", "Switches");
     int selected = 0;
 
+    if (box_idle_dropped())
+        splash(HZ*4, "The last session hung: \"idle stops cpu\" is off again");
     while (1)
     {
         last_press = current_tick;
