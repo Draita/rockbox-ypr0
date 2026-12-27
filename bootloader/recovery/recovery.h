@@ -45,7 +45,7 @@
  * data tell them apart. See utils/ypr0tools/startmenu. */
 
 #define MENU_TIME       55          /* seconds without a key: switch off */
-#define MENU_MAX        300         /* in the menu, e.g. for a pin that floats */
+#define MENU_MAX        300         /* without a PC, e.g. for a pin that floats */
 #define POWER_TIME      20          /* to hold Power for the restart */
 #define PAGE_TIME       20
 #define HANG_TIME       45          /* less than the loader's watchdog, 60 */
@@ -77,6 +77,9 @@ extern const char * const items[];
 
 /* Why the USB Drive opened: set by menu() before it returns that item */
 extern const char *open_why;
+
+/* The tick from which MENU_MAX counts, menu.c */
+extern long max_since;
 
 /* Why the menu is up: the reason text, first line shown. Set in main.c and
  * start.c. */

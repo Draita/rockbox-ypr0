@@ -99,10 +99,14 @@ static void draw_item(int i, int selected)
 }
 /* Switches off when nobody chooses, as the buttons may not work: that
  * always ends. A restart would need Power held. */
+/* MENU_MAX counts from here: the start, or the last time a PC had the card.
+ * Not from entering the menu: a cable that bounces does that all the time. */
+long max_since;
+
 int menu(void)
 {
     int selected = 0, shown = -1;
-    long start = current_tick, last = start;
+    long last = current_tick;
 
     draw_page("START MENU", "");
     for (unsigned int i = 0; i < ARRAYLEN(items); i++)
@@ -117,9 +121,14 @@ int menu(void)
 
     while (1)
     {
+        if (current_tick - max_since >= MENU_MAX * HZ)
+        {
+            ramlog_puts("menu: on for too long");
+            return ITEM_OFF;
+        }
 #ifdef YPR0N_USB_HW
         /* A PC plugged in while we wait: the USB Drive opens by itself.
-         * Before the time is looked at: never off while a PC has the card. */
+         * Before the countdown: it is not for who has a PC connected. */
         if (usb_drive_pc_here())
         {
             open_why = "A PC was connected";
@@ -131,7 +140,7 @@ int menu(void)
 #endif
 
         int left = MENU_TIME - (current_tick - last) / HZ;
-        if (left <= 0 || current_tick - start >= MENU_MAX * HZ)
+        if (left <= 0)
         {
             ramlog_puts("menu: nobody chose");
             return ITEM_OFF;

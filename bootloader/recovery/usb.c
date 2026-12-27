@@ -255,7 +255,11 @@ void usb_drive_run(const char *why)
         }
         if (keys || (st != USB_NO_CABLE && st != USB_CHARGER))
             idle = current_tick;
-        else if (!TIME_BEFORE(current_tick, idle + MENU_TIME * HZ))
+        if (usb_exclusive_storage())    /* a PC has configured us */
+            max_since = current_tick;
+        if (st != USB_CONNECTED &&
+            (!TIME_BEFORE(current_tick, idle + MENU_TIME * HZ) ||
+             current_tick - max_since >= MENU_MAX * HZ))
         {
             ramlog_puts("usb: nobody came");
             switch_off();
