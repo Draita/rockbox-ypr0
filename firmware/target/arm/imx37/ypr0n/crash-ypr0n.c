@@ -519,6 +519,9 @@ void native_log_save(void)
         return;
 
     int oldlevel = disable_irq_save();
+#ifdef YPR0N_DEBUG
+    ramlog_tail("", 0, 0, 1);   /* that isn't in ramlog_total */
+#endif
     const struct ramlog_head *head = ramlog_find();
     int len = head ? (int)MIN(head->length, ramlog_total - saved) : 0;
     if (len > 0)

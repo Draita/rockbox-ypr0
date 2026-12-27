@@ -94,8 +94,8 @@ static void tell_reset(uint32_t reason)
 {
     say("  Reason of the reset before it: %s (%lx)\n",
         reason & 2 ? "the watchdog" : reason & 1 ? "a restart by software" :
-        reason & 0x10 ? "switched on (the player says so after any reset, so "
-                        "it tells nothing)" : "other", (unsigned long)reason);
+        reason & 0x10 ? "switched on (also with Power after a hang: the "
+                        "player goes off then)" : "other", (unsigned long)reason);
 }
 
 static void tell_threads(const struct box_live *live, int64_t dead)
@@ -268,6 +268,9 @@ void box_report(const struct box_bank *bank, int max_lines)
         tm->tm_min, tm->tm_sec, RBVERSION);
     say("Addresses are of build %.47s\n", bank->head.version);
     say("\nHOW IT ENDED: %s\n", end < ARRAYLEN(ends) && ends[end] ? ends[end] : "?");
+    say(" After a freeze the player goes off by itself. Press Power shortly then, and "
+        "soon:\n this is in RAM, that lasted 35 s without power, longer isn't "
+        "measured. Don't hold it.\n");
 
     for (int l = 0; l < LISTS; l++)
     {

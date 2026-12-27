@@ -462,10 +462,8 @@ void box_tick(void)
 
     static uint32_t spent;
     const uint32_t begin = GPTCNT;
-
     box_tail_tick();
     watch();
-
     /* What it costs, without the stores above */
     const uint32_t us = GPTCNT - begin;
     spent += us;

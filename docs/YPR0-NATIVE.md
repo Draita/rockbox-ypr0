@@ -791,7 +791,15 @@ tick, unless that thread stands still) and some 2 s old at most, so that LightRO
 `last-log.txt` have it without any change there.
 
 How a session ended is marked in its bank, only after a clean switch-off, restart
-or save. The reset reason can't be used: the player says "switched on" each time.
+or save. The reset reason isn't used for that: after a watchdog or software reset the
+real player goes OFF, because MBoot wants the Power button, and the next start then
+says "switched on" (0x10).
+
+So after a freeze: wait until the player is off, press Power shortly (not long) and
+soon. The RAM was still good after 18 and 35 s; longer isn't measured. What starts
+then, the normal Rockbox with `-DYPR0N_BOX_SAVER` or the debug build, saves the report.
+Pieces that the RAM lost are left out, by their checksums; with a damaged header the
+whole box is lost.
 
 `/.rocknative/debug/debug.txt` has the switches, lines of `name = on` or `name = off`:
 
@@ -821,7 +829,8 @@ the menu they ask for Select on the player itself.
 
 The normal Rockbox uses that RAM for music, so it would erase what a freeze left.
 Built with `-DYPR0N_BOX_SAVER` it records nothing, but keeps its hands off
-0x40420000-0x40530000 (1.1 MB less buffer) and saves a black box at its start,
+0x40420000-0x40530000 (1.1 MB less buffer) and saves a black box at its start (so only
+of freezes in the debug build; of its own there is `last-log.txt`, as before),
 after the check of the card. As the debug build: one at each start, in 20 s at most
 with the reading back, the newest first. If that fails the box stays in
 RAM, and the next try writes less.

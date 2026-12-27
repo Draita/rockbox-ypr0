@@ -181,4 +181,5 @@ void box_tell_stuck(const char *why, long ms)
             ramlog_puts(line);
         }
     }
+    ramlog_puts("If it goes off: press Power shortly, soon");
 }
