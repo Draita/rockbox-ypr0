@@ -9,6 +9,10 @@ abrepeat.c
 bookmark.c
 core_keymap.c
 debug_menu.c
+#ifdef YPR0N_DEBUG
+box_menu.c
+box_selftest.c
+#endif
 filetypes.c
 fileop.c
 #ifdef HAVE_TOUCHSCREEN

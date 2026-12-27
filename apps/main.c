@@ -17,6 +17,9 @@
  * KIND, either express or implied.
  *
  ****************************************************************************/
+#ifdef YPR0N_DEBUG
+#include "box_debug.h"
+#endif
 #include "config.h"
 #include "system.h"
 
@@ -309,6 +312,9 @@ int main(void)
     CHART(">root_menu");
 #ifdef SAMSUNG_YPR0N
     start_menu_next();
+#ifdef YPR0N_DEBUG
+    box_menu();
+#endif
 #endif
 #ifdef HAVE_NAND_PRESENT
     internal_tell();

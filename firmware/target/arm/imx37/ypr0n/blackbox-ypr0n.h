@@ -147,6 +147,9 @@ void box_switches_read(void);               /* from the card */
 bool box_switch_set(enum box_switch s);
 const char *box_switch_name(int s);
 
+/* boxfile-ypr0n.c: the name of the newest file. False: there is none. */
+bool box_newest(char *name, int size);
+
 /* boxusb-ypr0n.c */
 void box_usb_start(void);
 int box_usb_buttons(void);                  /* that the PC presses */

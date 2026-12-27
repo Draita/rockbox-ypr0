@@ -817,6 +817,22 @@ after the check of the card. As the debug build: one at each start, in 20 s at m
 with the reading back, the newest first. If that fails the box stays in
 RAM, and the next try writes less.
 
+### Start screen and self test
+
+The debug build starts with a menu that says DEBUG: normal use, self test, the last
+black box, switches. The self test runs until a button is pressed: it reads the whole
+card in pieces, each twice, and compares; writes and removes a file in
+`/.rocknative/debug/test` (64 MB in all at most), saves settings (500 times at most),
+plays up to 10 tracks at -50 dB, switches the light, draws, waits. The order is random
+from a seed that is in the RAM log, with a line for each round. It stops below 20%
+battery, 10% with a cable, and when a PC gets the card. It doesn't sleep, restart or
+change charging or voltage.
+
+A "Debug" item in the start menu in flash would have to: look at 0x40430000 on for the
+banks *before* anything uses that RAM (`box_place()`, `box_unsaved()`); show how the
+last session ended, with `box_report()`; save it if the card is writable; and start the
+debug build with the RAM untouched up to 0x40700000. Not built.
+
 ### USB console
 
 With the switch `usb console` on the debug build is a serial port (CDC-ACM, product

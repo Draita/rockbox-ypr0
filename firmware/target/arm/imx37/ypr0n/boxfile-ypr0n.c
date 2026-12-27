@@ -180,6 +180,17 @@ static bool save(const struct box_bank *bank, uint32_t tries)
 }
 #endif
 
+#ifdef YPR0N_BOX
+bool box_newest(char *name, int size)
+{
+    int highest, lowest;
+    if (!look(&highest, &lowest))
+        return false;
+    file_name(name, size, highest);
+    return true;
+}
+#endif
+
 void box_save(void)
 {
 #ifdef YPR0N_BOX
