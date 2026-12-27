@@ -678,7 +678,7 @@ builds compared), except for the following.
 | Music in the internal memory | not there | rule 1 |
 | USB | none, unless built with `-DYPR0N_USB` | see "USB" |
 | Card | seen as `/`, hosted as `/mnt/mmc` | playlists of the hosted build are understood, the settings go through the same tool |
-| CPU | always 532 MHz, but it stops when idle | rule 3. Under Linux 200 or 532 MHz, and it never stops (`mxc_jtag_enabled`) |
+| CPU | always 532 MHz, and it only stops when idle with `-DYPR0N_IDLE_WFI` | rule 3. Under Linux 200 or 532 MHz, and it never stops (`mxc_jtag_enabled`) |
 | Directory cache, database in RAM | there | hosted Linux has its own cache |
 
 ## Game Boy emulators

@@ -254,7 +254,7 @@ static inline int disable_interrupt_save(int mask)
 || CONFIG_CPU == IMX31L || CONFIG_CPU == DM320 || CONFIG_CPU == AS3525 \
 || CONFIG_CPU == S3C2440 || CONFIG_CPU == S5L8701 || CONFIG_CPU == AS3525v2 \
 || CONFIG_CPU == S5L8702 || CONFIG_CPU == S5L8720 || CONFIG_CPU == RBVP_CPU \
-|| CONFIG_CPU == IMX37
+|| (CONFIG_CPU == IMX37 && defined(YPR0N_IDLE_WFI))
 /* Use the generic ARMv4/v5/v6 wait for IRQ */
 static inline void core_sleep(void)
 {
@@ -269,6 +269,16 @@ static inline void core_sleep(void)
         : : "r"(0)
     );
     enable_irq();
+}
+#elif CONFIG_CPU == IMX37
+/* As Samsung's Linux on the YP-R0: its arch_idle (0xc0023b50) returns at once,
+ * because mxc_clocks_init (0xc000b914) sets mxc_jtag_enabled. So nobody has shown
+ * that the core can be stopped while the rest runs, and it costs power that it
+ * isn't. -DYPR0N_IDLE_WFI does stop it. */
+static inline void core_sleep(void)
+{
+    enable_irq();
+    asm volatile ("nop\n nop\n nop\n nop\n");  /* what waits comes in here */
 }
 #else
 /* Skip this if special code is required and implemented */

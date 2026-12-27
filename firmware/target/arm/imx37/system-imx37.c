@@ -203,6 +203,12 @@ void system_wfi_is_wait(void)
 }
 
 /** Start **/
+#ifdef YPR0N_IDLE_WFI
+#define IDLE_NAME   "stops the CPU"
+#else
+#define IDLE_NAME   "runs on"
+#endif
+
 void system_init(void)
 {
 #ifndef YPR0N_MENU /* that has its own limit too, see button_tick() */
@@ -232,10 +238,14 @@ void system_init(void)
     gpio_init();
     cold_board();
 
-    ramlog_puts("L2 cache...");
+    ramlog_printf("L2 cache: was %s, pending %lx, idle %s",
+                  REG32(L2CC_BASE_ADDR + L2_CACHE_CTL_REG) & 1 ? "on" : "off",
+                  (unsigned long)cpu_pending(), IDLE_NAME);
     /* It can be on even so. l2_timeout() sees to it when it's needed. */
     if (!l2_enable())
         ramlog_puts("L2 cache: no answer");
+    if (cpu_pending() & CPU_PENDING_ABORT)
+        ramlog_puts("L2 cache: an abort is pending");
 
 #ifndef BOOTLOADER
     /* Some screens don't look at the buttons for a while */
