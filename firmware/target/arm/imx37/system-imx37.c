@@ -126,6 +126,8 @@ void wdt_arm(unsigned int seconds)
 
 void system_reboot(void)
 {
+    set_cpu_frequency(0);   /* MBoot expects the high voltage; first, the
+                               steps below take time */
 #ifdef HAVE_GUARDED_WRITES
     sdguard_finish();
 #endif
@@ -133,7 +135,6 @@ void system_reboot(void)
     usb_ypr0n_disconnect();
 #endif
     disable_interrupt(IRQ_FIQ_STATUS);
-    set_cpu_frequency(0);   /* MBoot expects the high voltage */
 #ifndef BOOTLOADER
     ramlog_puts("restart"); /* so it was not the watchdog, see crash_look() */
 #endif
