@@ -84,7 +84,10 @@ void wdt_log_hang(void)
 void wdt_tick(void)
 {
     if (current_tick - wdt_fed == HZ * 120)
+    {
+        set_cpu_frequency(0);   /* as in system_reboot() */
         wdt_log_hang();
+    }
 }
 
 void wdt_main_waits(void)
@@ -130,6 +133,7 @@ void system_reboot(void)
     usb_ypr0n_disconnect();
 #endif
     disable_interrupt(IRQ_FIQ_STATUS);
+    set_cpu_frequency(0);   /* MBoot expects the high voltage */
 #ifndef BOOTLOADER
     ramlog_puts("restart"); /* so it was not the watchdog, see crash_look() */
 #endif
@@ -213,11 +217,9 @@ void system_init(void)
     cold_board();
 
     ramlog_puts("L2 cache...");
+    /* It can be on even so. l2_timeout() sees to it when it's needed. */
     if (!l2_enable())
-    {
-        l2_wait_limit = 1;
-        ramlog_puts("L2 cache: no answer, stays off");
-    }
+        ramlog_puts("L2 cache: no answer");
 
 #ifndef BOOTLOADER
     /* Some screens don't look at the buttons for a while */
@@ -257,6 +259,7 @@ void NORETURN_ATTR USED_ATTR exception_handler(unsigned int num,
 #ifdef HAVE_GUARDED_WRITES
     sdguard_kill();
 #endif
+    set_cpu_frequency(0);   /* in case the low voltage is the reason */
     gpio_mute(true);
     gpio_radio_off();
 

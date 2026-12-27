@@ -543,6 +543,12 @@ void usb_core_handle_transfer_completion(
 void usb_core_enable_driver(int driver, bool enabled)
 {
     drivers[driver]->enabled = enabled;
+#ifdef USB_PRODUCT_ID_AUDIO
+    /* Windows keeps what it decided for a VID/PID that has no serial number: the sound card
+     * is a different device, so it gets its own product id */
+    if(driver == USB_DRIVER_AUDIO)
+        device_descriptor.idProduct = enabled ? USB_PRODUCT_ID_AUDIO : USB_PRODUCT_ID;
+#endif
 }
 
 bool usb_core_driver_enabled(int driver)

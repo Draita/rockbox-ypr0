@@ -123,6 +123,11 @@ static bool usb_serial = false;
 #ifdef USB_ENABLE_AUDIO
 static int usb_audio = 0;
 #endif
+#if defined(YPR0N_USB_AUDIO) && defined(USB_ENABLE_AUDIO) && defined(USB_ENABLE_STORAGE)
+/* One at a time: the usb-dac setting "always" means sound card, the rest
+ * (default "never") the drive. The card is only given to a PC as a drive. */
+#define YPR0N_CARD_AS_SOUND (usb_audio == 1)
+#endif
 static bool usb_host_present = false;
 static int usb_num_acks_to_expect = 0;
 static uint32_t usb_broadcast_seqnum = 0x80000000;
@@ -217,8 +222,11 @@ static inline void usb_configure_drivers(int for_state)
         usb_core_enable_driver(USB_DRIVER_MASS_STORAGE, false);
 #endif
 #ifdef USB_ENABLE_HID
-#ifdef USB_ENABLE_CHARGING_ONLY
+#if defined(USB_ENABLE_CHARGING_ONLY)
         usb_core_enable_driver(USB_DRIVER_HID, false);
+#elif defined(YPR0N_CARD_AS_SOUND)
+        /* the keys of the player reach the PC as media keys, only as a sound card */
+        usb_core_enable_driver(USB_DRIVER_HID, usb_hid && YPR0N_CARD_AS_SOUND);
 #else
         usb_core_enable_driver(USB_DRIVER_HID, true);
 #endif /* USB_ENABLE_CHARGING_ONLY */
@@ -227,7 +235,11 @@ static inline void usb_configure_drivers(int for_state)
         usb_core_enable_driver(USB_DRIVER_SERIAL, usb_serial);
 #endif
 #ifdef USB_ENABLE_AUDIO
+#ifdef YPR0N_CARD_AS_SOUND
+        usb_core_enable_driver(USB_DRIVER_AUDIO, YPR0N_CARD_AS_SOUND);
+#else
         usb_core_enable_driver(USB_DRIVER_AUDIO, (usb_audio == 1) || (usb_audio == 2)); // while "always" or "only in charge-only mode"
+#endif
 #endif /* USB_ENABLE_AUDIO */
 #ifdef USB_ENABLE_IAP
         usb_core_enable_driver(USB_DRIVER_IAP, false);
@@ -243,16 +255,28 @@ static inline void usb_configure_drivers(int for_state)
 
     case USB_INSERTED:
 #ifdef USB_ENABLE_STORAGE
+#ifdef YPR0N_CARD_AS_SOUND
+        usb_core_enable_driver(USB_DRIVER_MASS_STORAGE, !YPR0N_CARD_AS_SOUND);
+#else
         usb_core_enable_driver(USB_DRIVER_MASS_STORAGE, true);
 #endif
+#endif
 #ifdef USB_ENABLE_HID
+#ifdef YPR0N_CARD_AS_SOUND
+        usb_core_enable_driver(USB_DRIVER_HID, usb_hid && YPR0N_CARD_AS_SOUND); /* none next to the drive */
+#else
         usb_core_enable_driver(USB_DRIVER_HID, usb_hid);
+#endif
 #endif
 #ifdef USB_ENABLE_SERIAL
         usb_core_enable_driver(USB_DRIVER_SERIAL, usb_serial);
 #endif
 #ifdef USB_ENABLE_AUDIO
+#ifdef YPR0N_CARD_AS_SOUND
+        usb_core_enable_driver(USB_DRIVER_AUDIO, YPR0N_CARD_AS_SOUND);
+#else
         usb_core_enable_driver(USB_DRIVER_AUDIO, (usb_audio == 1) || (usb_audio == 3)); // while "always" or "only in mass-storage mode"
+#endif
 #endif /* USB_ENABLE_AUDIO */
 #ifdef USB_ENABLE_IAP
         usb_core_enable_driver(USB_DRIVER_IAP, true);
@@ -273,10 +297,25 @@ static inline void usb_configure_drivers(int for_state)
     }
 }
 
+#ifdef YPR0N_CARD_AS_SOUND
+/* as a sound card the card stays with Rockbox: only the screens are told */
+static bool usb_slave_sound;
+#endif
+
 static inline void usb_slave_mode(bool on)
 {
-    int rc = 0;
+    int rc;
 
+#ifdef YPR0N_CARD_AS_SOUND
+    if(on)
+        usb_slave_sound = YPR0N_CARD_AS_SOUND;
+    if(usb_slave_sound)
+    {
+        if(!on)
+            usb_slave_sound = false;
+        return;
+    }
+#endif
     if(on)
     {
 #ifdef YPR0N_USB_HW
@@ -286,19 +325,11 @@ static inline void usb_slave_mode(bool on)
     }
     else
     {
-        /* Leaving exclusive mode: the card is mounted again */
-#if defined(BOOTLOADER) && defined(YPR0N_USB_HW)
-        /* The start menu mounts nothing: no file system runs there (the
-         * mount crashed it), the card is read raw. */
-        (void)rc;
-#else
+        /* Entered exclusive mode */
         rc = disk_mount_all();
-#endif
 #ifdef YPR0N_USB_HW
-#if !(defined(BOOTLOADER))
         /* The card can be out, or formatted in a way Rockbox doesn't know */
         usb_card_back(rc > 0);
-#endif
 #else
         if(rc <= 0) /* no partition */
             panicf("mount: %d",rc);
@@ -404,15 +435,9 @@ static inline void usb_slave_mode(bool on)
             panicf("storage: %d",rc);
 
         sleep(HZ/10);
-#if defined(BOOTLOADER) && defined(YPR0N_USB_HW)
-        /* The start menu mounts nothing: it has no disk cache for it, and
-         * it reads the card raw. Mounting here crashed it. */
-        (void)rc;
-#else
         rc = disk_mount_all();
         if(rc <= 0) /* no partition */
             panicf("mount: %d",rc);
-#endif
     }
 }
 #endif /* HAVE_USBSTACK */
@@ -542,6 +567,9 @@ static void NORETURN_ATTR usb_thread(void)
                 usb_slave_mode(true);
                 exclusive_storage_enabled = true;
 #ifdef USB_ENABLE_STORAGE
+#ifdef YPR0N_CARD_AS_SOUND
+                if(!usb_slave_sound)
+#endif
                 usb_signal_class_notify(USB_DRIVER_MASS_STORAGE, 0);
 #endif
             }
@@ -917,6 +945,9 @@ void usb_request_exclusive_storage(void)
         usb_slave_mode(true);
         exclusive_storage_enabled = true;
 #ifdef USB_ENABLE_STORAGE
+#ifdef YPR0N_CARD_AS_SOUND
+        if(!usb_slave_sound)
+#endif
         usb_signal_class_notify(USB_DRIVER_MASS_STORAGE, 0);
 #endif
     }

@@ -35,6 +35,7 @@
 #include "mmu-imx37.h"
 #include "ramlog.h"
 #include "crash-ypr0n.h"
+#include "sd-target.h"
 #include "../../../../kernel/thread-internal.h"
 
 #define CRASH_FILE      ROCKBOX_DIR "/crash.txt"
@@ -46,6 +47,15 @@ static const char started[] = "\nRockbox starts, ";
 static const char next_start[] = "\nnative start";
 static const char saving[] = "crash: saving";
 static const char saved[] = "crash: saved";
+
+static const char forced[] = "forced off";
+static const char log_waits[] = "log: waits";
+static const char log_saving[] = "log: saving";
+static const char log_saved[] = "log: saved";
+static const char log_failed[] = "log: not saved";
+
+#define LOG_FILE        ROCKBOX_DIR "/last-log.txt"
+static bool keep_log;           /* the last session's is worth saving */
 
 static char note[NOTE_MAX + 1];
 static const char *reason;      /* NULL: nothing to tell */
@@ -175,6 +185,19 @@ void crash_look(bool watchdog)
     if (end < 0)
         end = len;
 
+    /* All of the log is kept unless Rockbox ended because somebody wanted it
+     * to: after a crash, the watchdog, Power held for long, the reset pin. Also
+     * if the last one could not save it. Not if saving is what went wrong. */
+    if ((complete || len > RAMLOG_TEXT_SIZE / 2) &&
+        (find(text, from, end, log_saving) < 0 ||
+         find(text, from, end, log_saved) >= 0 ||
+         find(text, from, end, log_failed) >= 0))
+        keep_log = find(text, from, end, log_waits) >= 0 ||
+                   find(text, from, end, log_failed) >= 0 ||
+                   find(text, from, end, forced) >= 0 ||
+                   (find(text, from, end, "\npower off") < 0 &&
+                    find(text, from, end, "\nrestart") < 0);
+
     for (unsigned int i = 0; i < ARRAYLEN(signs) && at < 0; i++)
     {
         at = find(text, from, end, signs[i].text);
@@ -239,8 +262,62 @@ static bool save(void)
 }
 #endif
 
+/* All of the RAM log, in place of the one before */
+static void save_log(void)
+{
+    static char copy[RAMLOG_TEXT_SIZE];
+    bool good = false;
+    int fd = -1;
+
+#ifdef HAVE_GUARDED_WRITES
+    if (sdguard_on())
+    {
+        ramlog_puts(log_saving);
+        /* it may move while the card is busy */
+        int oldlevel = disable_irq_save();
+        const struct ramlog_head *head = ramlog_find();
+        int len = head ? (int)head->length : 0;
+        if (head)
+            memcpy(copy, head + 1, len);
+        restore_irq(oldlevel);
+
+        fd = open(LOG_FILE, O_WRONLY|O_CREAT|O_TRUNC, 0666);
+        if (fd >= 0)
+        {
+            good = write(fd, copy, len) == len;
+            good = close(fd) == 0 && good;
+        }
+        ramlog_puts(good ? log_saved : log_failed);
+    }
+#endif
+    if (fd < 0)
+        ramlog_puts(log_waits);
+}
+
+void crash_switch_off(void)
+{
+    if (sd_ypr0n_errors())
+        save_log();
+}
+
+#ifdef YPR0N_BACKGROUND_CHECK
+/* The check is over: now the log can be written, if writing is on */
+void crash_log_checked(void)
+{
+    if (keep_log)
+    {
+        keep_log = false;
+        save_log();
+    }
+}
+#endif
+
 void crash_report(void)
 {
+#ifndef YPR0N_BACKGROUND_CHECK
+    if (keep_log)       /* with the background check: crash_log_checked() */
+        save_log();
+#endif
     if (!reason)
         return;
 

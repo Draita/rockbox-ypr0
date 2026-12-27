@@ -1156,7 +1156,7 @@ static void fat_recalc_free_internal16(struct bpb *fat_bpb)
 static void update_fsinfo32(struct bpb *fat_bpb)
 {
 #ifdef HAVE_GUARDED_WRITES
-    if (!sdguard_on() || IF_MV_VOL(fat_bpb->volume) != SDGUARD_VOLUME)
+    if (!sdguard_on_nowait() || IF_MV_VOL(fat_bpb->volume) != SDGUARD_VOLUME)
         return;
 #elif defined(HAVE_READONLY_STORAGE)
     /* The only sector that changes without a file being written. With this
@@ -2714,7 +2714,7 @@ int fat_rename_over(struct fat_file *victim, struct fat_file *file)
         dc_dirty_buf(ent);
         cache_barrier(fat_bpb);
         ent = cache_direntry(fat_bpb, &vdirstr, victim->e.entry);
-        if (!ent || !sdguard_on())
+        if (!ent || !sdguard_on_nowait())
             FAT_ERROR(-6);
     }
 

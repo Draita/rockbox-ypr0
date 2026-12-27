@@ -43,6 +43,9 @@
 #include "sd-target.h"
 #include "sleep-imx37.h"
 #include "suspend.h"
+#ifdef HAVE_NAND_PRESENT
+#include "nand.h"
+#endif
 
 /* Names as in the test program. < 0: no such level */
 static int level_by_name(const char *mode)
@@ -88,6 +91,9 @@ static bool wait_released(void)
     return true;
 }
 
+/* Asleep this long, the player switches off. All is saved by then. */
+#define SLEEP_MOST_SECONDS  (2 * 24 * 60 * 60)
+
 static enum sleep_battery battery;
 
 /* About every 9 minutes, with interrupts off */
@@ -114,14 +120,23 @@ enum suspend_result system_suspend(const char *mode)
     else
     {
         marker_clear();     /* it ran, whatever ends the sleep */
+#ifdef HAVE_NAND_PRESENT
+        nand_hold(true);    /* no read of the internal storage under way */
+#endif
         sd_ypr0n_suspend();
         battery = SLEEP_BATTERY_GOOD;
-        enum imx37_wake wake = imx37_sleep(level_by_name(mode), 0,
-                                           check_battery, &info);
+        cpu_boost(true);    /* sleep is only known from 532 MHz and 1.05 V */
+        enum imx37_wake wake = imx37_sleep(level_by_name(mode), true,
+                                           SLEEP_MOST_SECONDS, check_battery,
+                                           &info);
+        cpu_boost(false);
 
-        if (wake == WAKE_CHECK && battery == SLEEP_BATTERY_LOW)
+        /* The screen and the sound are still off, and stay it */
+        if (wake == WAKE_TIME ||
+            (wake == WAKE_CHECK && battery == SLEEP_BATTERY_LOW))
         {
-            ramlog_puts("sleep: battery low, switching off");
+            ramlog_printf("sleep: %s, switching off", wake == WAKE_TIME ?
+                          "long enough" : "battery low");
             suspend_power_off();
         }
 
@@ -129,9 +144,14 @@ enum suspend_result system_suspend(const char *mode)
          * in powermgmt-ypr0n.c is there again */
         if (wake == SLEEP_EXTERNAL_POWER)
             result = SUSPEND_EXT_POWER;
-        else if (wake > 0 && (wake != WAKE_UNKNOWN || info.seconds > 0))
+        /* A button while the screen was dark already: awake again, no message */
+        else if (wake == SLEEP_BUTTON_HELD ||
+                 (wake > 0 && (wake != WAKE_UNKNOWN || info.seconds > 0)))
             result = SUSPEND_OK;
         sd_ypr0n_resume();
+#ifdef HAVE_NAND_PRESENT
+        nand_hold(false);
+#endif
     }
 
     backlight_hw_on();

@@ -241,6 +241,12 @@ int rbfs_mkdir(const char *path)
 #endif
     int rc;
 
+#ifdef HAVE_GUARDED_WRITES
+    /* not even a look whether the folder is there */
+    if (path_in_read_only_volume(path))
+        FILE_ERROR_RETURN(EROFS, -1);
+#endif
+    WAIT_FOR_CHECK(true, path);
     file_internal_lock_WRITER();
 
 #ifdef HAVE_GUARDED_WRITES
@@ -303,6 +309,7 @@ int rbfs_rmdir(const char *name)
         }
     }
 
+    WAIT_FOR_CHECK(true, name);
     file_internal_lock_WRITER();
     int rc = CHECK_WRITABLE_PATH(name);
     if (rc == 0)

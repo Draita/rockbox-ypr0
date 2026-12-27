@@ -28,7 +28,11 @@
 #include "marker-ypr0n.h"
 #include "ramlog.h"
 #include "usb.h"
+#ifdef HAVE_NAND_PRESENT
+#include "nand.h"
+#endif
 #ifndef BOOTLOADER
+#include "button.h"
 #include "pcm-ypr0n.h"
 #include "radio-ypr0n.h"
 #endif
@@ -53,11 +57,16 @@ void power_off(void)
     asm volatile ("mrs %0, cpsr" : "=r"(cpsr));
     if ((cpsr & 0x1f) != 0x1f)
     {
+        ramlog_puts("forced off");  /* see crash_look() */
         marker_set_step(STEP_LINUX);
         system_reboot();
     }
+    set_cpu_frequency(0);
 #ifdef HAVE_GUARDED_WRITES
     sdguard_finish();
+#endif
+#ifdef HAVE_NAND_PRESENT
+    nand_hold(true);            /* never let go: no read is under way, none starts */
 #endif
 #if defined(YPR0N_USB_HW) && !defined(BOOTLOADER)
     usb_ypr0n_disconnect();
@@ -66,8 +75,19 @@ void power_off(void)
     audio_ypr0n_close();        /* mutes first, so that nothing pops */
 #endif
     marker_clear();             /* somebody wants it off, nothing failed */
+#ifndef BOOTLOADER
+    charger_close();
+#endif
     pmu_write(0x1b, 1, 0x00);   /* backlight */
     gpio_mute(true);
+#ifndef BOOTLOADER
+    /* Power can still be held (Power and Back make this switch-off): the chip
+     * may start again at once. Wait until it is up, at most 3 s: a Power held
+     * very long is button.c's last resort from an interrupt, which is above. */
+    for (long end = current_tick + 3*HZ;
+         (button_read_device() & BUTTON_POWER) && TIME_BEFORE(current_tick, end); )
+        sleep(HZ/20);
+#endif
     pmu_write(0x20, 0, 0x03);
 
     /* Still here: a restart is the next best, to LightROM */

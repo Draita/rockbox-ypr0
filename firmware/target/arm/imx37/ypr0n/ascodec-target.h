@@ -32,6 +32,12 @@ int pmu_write(int reg, int sub, int value);
 /* Returns the value or an error < 0 */
 int pmu_read(int reg, int sub);
 
+/* The charger, 0x19.1, always 4.20 V. Samsung writes the same three:
+ * r0pmu.ko 0x1b0 to 0x204 (FULL and OFF) and 0x2e0 to 0x324 (LOW). */
+#define CHARGER_LOW     0x0c    /* 55 mA */
+#define CHARGER_FULL    0x5c    /* 350 mA */
+#define CHARGER_OFF     0x5d
+
 /* pmu-list.c, no hardware: is this write on the list? */
 int pmu_write_allowed(int reg, int sub, int value);
 
@@ -41,6 +47,10 @@ extern int pmu_id, pmu_id_expected;
 bool pmu_identified(void);
 /* In powermgmt-ypr0n.c: restarts when the battery can't be measured any more */
 void battery_watch_init(void);
+/* The same file. Before switching off: nobody watches the charger then */
+void charger_close(void);
+/* The same file: 350 mA is on. Then Rockbox does not switch itself off. */
+bool charger_is_charging(void);
 /* The same file, for sleep. Works with interrupts off. */
 enum sleep_battery { SLEEP_BATTERY_GOOD, SLEEP_BATTERY_LOW, SLEEP_BATTERY_LOST };
 enum sleep_battery battery_in_sleep(void);

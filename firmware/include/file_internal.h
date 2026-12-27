@@ -238,10 +238,28 @@ int test_stream_exists_internal(const char *path, unsigned int callflags);
 #ifdef HAVE_GUARDED_WRITES
 /* may there be a change to what this names? It need not exist. */
 bool path_is_writable_internal(const char *path);
+#ifdef CONFIG_STORAGE_MULTI
+/* does the path begin in a volume that is only read (not the card)? Without
+ * looking at the volume. */
+bool path_in_read_only_volume(const char *path);
+#else
+#define path_in_read_only_volume(path) false
+#endif
 #define CHECK_WRITABLE_PATH(path) \
     (path_is_writable_internal(path) ? 0 : (errno = EROFS, -1))
 #else
 #define CHECK_WRITABLE_PATH(path) 0
+#endif
+
+#ifdef YPR0N_BACKGROUND_CHECK
+#include "guarded_writes.h"
+/* Before the file system lock is taken, by whatever may write: while the card
+ * is being checked sdguard_on() waits, and the music must be able to read
+ * meanwhile. */
+#define WAIT_FOR_CHECK(wants, path) \
+    ({ if (wants) sdguard_wait_for(path); })
+#else
+#define WAIT_FOR_CHECK(wants, path) ({ })
 #endif
 
 int open_noiso_internal(const char *path, int oflag); /* file.c */

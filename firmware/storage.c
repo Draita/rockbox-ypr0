@@ -794,6 +794,11 @@ bool storage_readonly(int drive)
 
     switch(driver)
     {
+#if CONFIG_STORAGE_HAS(SD) && defined(HAVE_MULTI_SD_READONLY)
+    case STORAGE_SD_BIT:
+        return sd_readonly(IF_MD(ldrive));
+#endif
+
 #if CONFIG_STORAGE_HAS(NAND)
     case STORAGE_NAND_BIT:
         return nand_readonly(IF_MD(ldrive));
@@ -867,7 +872,11 @@ bool storage_present(int drive)
 
 #if CONFIG_STORAGE_HAS(NAND)
     case STORAGE_NAND_BIT:
+#ifdef HAVE_NAND_PRESENT
+        return nand_present(IF_MD(ldrive));
+#else
         return true;
+#endif
 #endif
 
 #if CONFIG_STORAGE_HAS(RAMDISK)

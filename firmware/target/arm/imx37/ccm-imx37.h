@@ -48,6 +48,7 @@
 #define CG_IPU              CCM_GATE(4, 15)
 #define CG_SDMA             CCM_GATE(5, 0)
 #define CG_SPBA             CCM_GATE(5, 1)
+#define CG_EMI_SLOW         CCM_GATE(5, 13) /* the flash; only looked at */
 #define CG_GPC_DVFS         CCM_GATE(5, 15)
 
 /* Switch a clock on (running and wait mode), or off again. Off only works

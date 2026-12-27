@@ -45,120 +45,10 @@
 #include "ramlog.h"
 #include "tzic-imx37.h"
 
-#define PLL3_CTL        REG32(PLL3_BASE_ADDR)
-#define PLL_ON          (1 << 5)
-#define PLL_LOCKED      (1 << 0)
-#define CCM_CSCMR1      REG32(CCM_BASE_ADDR + 0x34)
-#define PHY_FROM_PLL3   (1 << 26)   /* 0: from the 24 MHz crystal */
-#define CCM_CDCDR       REG32(CCM_BASE_ADDR + 0x54)
-#define CCM_CCGR0       REG32(CCM_BASE_ADDR + 0x88)
-#define CCM_CCGR1       REG32(CCM_BASE_ADDR + 0x8c)
-#define CCM_CCGR2       REG32(CCM_BASE_ADDR + 0x90)
-#define GATE_BITS(cg)   (3u << (cg) % 16 * 2)
+#include "usb-phy-imx37.h"
+#include "usb-phy-imx37-internal.h"
 
-#define USB_REG(o)      REG32(OTG_BASE_ADDR + (o))
-#define USB_ID          USB_REG(0x000)
-#define USB_DCCPARAMS   USB_REG(0x124)
-#define DCC_DEVICE      (1 << 7)
-#define DCC_ENDPOINTS   0x1f
-
-/** Clocks **/
-
-/*
- * The one exception to "nobody writes to a PLL". The core's first clock,
- * CG_USB, comes from PLL3. Started from Linux it is off: Samsung's kernel has
- * it on for the first 0.1 s of USB, and also around each access to the card,
- * hundreds of times per start (0xc0023f90, 0xc0155324).
- *
- * Only bit 5 changes, the frequency stays as MBoot set it. If it is off, nothing
- * can be running from it (sd-ypr0n.c has then chosen PLL2 for the card), so it
- * may go off again afterwards. Started without Linux it is on, for the card and
- * the screen's SPI: then it is left alone, and stays on.
- */
-static bool pll3_run(bool on)
-{
-    static bool ours;
-
-    if (!on)
-    {
-        if (ours)
-            PLL3_CTL &= ~PLL_ON;
-        ours = false;
-        return true;
-    }
-
-    if (!(PLL3_CTL & PLL_ON))
-    {
-        ours = true;
-        PLL3_CTL |= PLL_ON;
-    }
-
-    /* Samsung waits without a limit. 0.1 ms is usual for such a PLL. */
-    for (int i = 0; i < 1000; i++)
-    {
-        if (PLL3_CTL & PLL_LOCKED)
-            return true;
-        udelay(10);
-    }
-
-    pll3_run(false);
-    return false;
-}
-
-/* CG_USB is only needed at the start. After that the core has its clock from
- * the PHY. */
-static const uint8_t gates[] = { CG_USB, CG_USB_PHY, CG_TMAX1, CG_USB_AHB };
-
-/*
- * MBoot leaves the PHY on PLL3 with all gates open. Samsung's kernel puts it on
- * the crystal once, at its start (0xc000baa4 calls 0xc00254d8), a while after it
- * closed the gates of the PHY, the core and the core's bus (0xc000b8d8,
- * 0xc000b8f4). The same here, so that nothing sees the clock change. PLL3 isn't
- * stopped, as others run from it. The bit only feeds usb_phy_clk (0xc022b7f4),
- * and is never set again.
- *
- * Not by ccm_gate(): that puts a gate back as it was, and these were open.
- */
-static bool phy_to_crystal(void)
-{
-    const uint32_t phy = GATE_BITS(CG_USB_PHY);
-    const uint32_t core = GATE_BITS(CG_USB_AHB) | GATE_BITS(CG_USB);
-    int oldlevel = disable_irq_save();
-    uint32_t sel = CCM_CSCMR1;
-    bool good = true;
-
-    if (sel & PHY_FROM_PLL3)
-    {
-        uint32_t ccgr0 = CCM_CCGR0, ccgr2 = CCM_CCGR2;
-
-        CCM_CCGR2 = ccgr2 & ~core;
-        CCM_CCGR0 = ccgr0 & ~phy;
-        good = CCM_CCGR2 == (ccgr2 & ~core) && CCM_CCGR0 == (ccgr0 & ~phy);
-        if (good)
-        {
-            CCM_CSCMR1 = sel & ~PHY_FROM_PLL3;
-            good = CCM_CSCMR1 == (sel & ~PHY_FROM_PLL3);
-        }
-        CCM_CCGR0 = ccgr0;
-        CCM_CCGR2 = ccgr2;
-        good = CCM_CCGR0 == ccgr0 && CCM_CCGR2 == ccgr2 && good;
-    }
-    restore_irq(oldlevel);
-    return good;
-}
-
-static const char *clocks_on(void)
-{
-    if (!phy_to_crystal())
-        return "PHY stays on PLL3";
-    if (!pll3_run(true))
-        return "PLL3 does not lock";
-    for (unsigned int i = 0; i < ARRAYLEN(gates); i++)
-        ccm_gate(gates[i], true);
-    return NULL;
-}
-
-#if !defined(BOOTLOADER) || defined(HAVE_BOOTLOADER_USB_MODE) /* menu: usb-ypr0n.c's cable part */
+#ifndef BOOTLOADER
 
 #include <stdio.h>
 #include <string.h>
@@ -169,100 +59,17 @@ static const char *clocks_on(void)
 #include "usb.h"
 #include "usb_core.h"
 #include "usb_drv.h"
-
-#define USB_CMD         USB_REG(0x140)
-#define CMD_RUN         (1 << 0)
-#define CMD_RESET       (1 << 1)
-#define USB_INTR        USB_REG(0x148)
-#define USB_STS         USB_REG(0x144)
-#define STS_RESET       (1 << 6)
-#define USB_PORTSC      USB_REG(0x184)
-#define PORTSC_PHY_SLEEP (1 << 23)
+#ifdef HAVE_NAND_PRESENT
+#include "nand.h"
+#endif
+#ifdef USB_STORAGE_FLASH_LUN
+#include "flash-ypr0n.h"
+#endif
 
 /* running: clocks are on, the core may be touched */
 static volatile bool running, failed, host_seen, ejected, announced;
-/* Set by the menu's usb_drive_stop(): USB stays off until the program ends */
-static volatile bool final_stop;
 static volatile long running_since, ejected_at;
 
-static bool cmd_clears(uint32_t bit)
-{
-    for (int i = 0; i < 10000; i++)
-    {
-        if (!(USB_CMD & bit))
-            return true;
-        udelay(1);
-    }
-    return false;
-}
-
-static const char *core_stop_and_reset(void)
-{
-    USB_CMD &= ~CMD_RUN;
-    if (!cmd_clears(CMD_RUN))
-        return "does not stop";
-    USB_CMD |= CMD_RESET;
-    if (!cmd_clears(CMD_RESET))
-        return "does not reset";
-    return NULL;
-}
-
-/* usbotg_init, up to its msleep(100) */
-static const char *phy_start(void)
-{
-    const char *why;
-
-    USB_PORTSC &= ~PORTSC_PHY_SLEEP;
-    if ((why = core_stop_and_reset()))
-        return why;
-    USB_REG(0x600) &= ~0x00000800;
-    USB_REG(0x600) &= ~0x00000008;
-    USB_REG(0x600) |= 0x00002000;
-    USB_REG(0x600) &= ~0x01000000;
-    USB_PORTSC &= ~0xc0000000;          /* the PHY is UTMI */
-    USB_REG(0x60c) &= ~0x00180000;
-    USB_REG(0x60c) = USB_REG(0x60c);    /* so it does */
-    if ((why = core_stop_and_reset()))
-        return why;
-    sleep(HZ/10);
-    return NULL;
-}
-
-static void core_off(void)
-{
-    USB_PORTSC |= PORTSC_PHY_SLEEP;
-    for (int i = ARRAYLEN(gates) - 1; i > 0; i--)
-        ccm_gate(gates[i], false);
-}
-
-static const char *core_on(void)
-{
-    const char *why = clocks_on();
-    if (why)
-        return why;
-
-    why = phy_start();
-    ccm_gate(CG_USB, false);
-    pll3_run(false);
-
-    if (!why)
-    {
-        USB_REG(0x608) &= ~0x00800000;
-        USB_REG(0x608) &= ~0x01000000;
-        USB_PORTSC |= PORTSC_PHY_SLEEP;
-        USB_PORTSC &= ~PORTSC_PHY_SLEEP;
-
-        uint32_t params = USB_DCCPARAMS;
-        ramlog_printf("usb: core %lx, %lx", (unsigned long)USB_ID,
-                      (unsigned long)params);
-        if (!(params & DCC_DEVICE) ||
-            (params & DCC_ENDPOINTS) < USB_NUM_ENDPOINTS)
-            why = "not the expected core";
-    }
-    if (why)
-        core_off();
-    return why;
-}
 
 /** For the USB stack **/
 
@@ -297,17 +104,6 @@ void usb_drv_int_enable(bool enable)
         tzic_disable_int(INT_USB_OTG);
 }
 
-/* The menu's last word on USB: off, and nothing switches it on again */
-void usb_ypr0n_final_stop(void)
-{
-    final_stop = true;
-}
-
-bool usb_ypr0n_is_off(void)
-{
-    return !running;
-}
-
 void usb_ypr0n_disconnect(void)
 {
     if (!running)
@@ -319,15 +115,13 @@ void usb_ypr0n_disconnect(void)
 /* From the USB thread */
 void usb_enable(bool on)
 {
-    if (on && final_stop)
-        return;
     if (on == running)
         return;
 
     if (on)
     {
         failed = host_seen = ejected = false;
-        const char *why = core_on();
+        const char *why = usb_phy_core_on();
         if (why)
         {
             usb_drv_failed(why);
@@ -344,7 +138,7 @@ void usb_enable(bool on)
         usb_ypr0n_disconnect();
         usb_core_exit();
         running = false;
-        core_off();
+        usb_phy_core_off();
         ramlog_puts("usb: off");
     }
 }
@@ -371,14 +165,19 @@ void usb_ypr0n_look(void)
 /* Each different line once. Only a few are possible, but it has a limit. */
 void usb_ypr0n_save_clocks(void)
 {
-#if defined(HAVE_GUARDED_WRITES) && !defined(BOOTLOADER) /* a file: not in the menu */
+#ifdef HAVE_GUARDED_WRITES
     static const char name[] = ROCKBOX_DIR "/usb-clocks.txt";
     char old[1000];
     int len = 0;
 
-    ramlog_printf("usb: %s", clocks);
+    static bool logged;
+    if (!logged)
+        ramlog_printf("usb: %s", clocks);
+    logged = true;
+#ifndef YPR0N_BACKGROUND_CHECK
     if (!sdguard_on())
         return;
+#endif
 
     int fd = open(name, O_RDONLY);
     if (fd >= 0)
@@ -391,6 +190,12 @@ void usb_ypr0n_save_clocks(void)
     old[len] = 0;
     if (strstr(old, clocks) || len + sizeof(clocks) > sizeof(old))
         return;
+#ifdef YPR0N_BACKGROUND_CHECK
+    /* only now: reading does not wait for the check of the card. Nor does
+     * this: it is called again when the check is over (main.c) */
+    if (!sdguard_on_nowait())
+        return;
+#endif
 
     fd = open(name, O_WRONLY|O_CREAT|O_APPEND, 0666);
     if (fd >= 0)
@@ -414,6 +219,9 @@ void usb_card_lend(void)
 
 void usb_card_back(bool mounted)
 {
+#ifdef HAVE_DRIVE_VOLUME_RANGES
+    mounted = volume_drive(0) >= 0;     /* not: the other drive is mounted */
+#endif
     ramlog_printf("usb: card back, %s", mounted ? "mounted" : "no volume");
 #ifdef HAVE_GUARDED_WRITES
     sdguard_take_back(mounted);
@@ -474,7 +282,7 @@ static void cable_thread(void)
             ramlog_printf("usb: cable %s", cable ? "in" : "out");
         }
 
-        if (state == ASK && !running && !final_stop)
+        if (state == ASK && !running)
         {
             type = i2c_cable_type();
             if (type != TYPE_PC && type != TYPE_CHARGER &&
@@ -484,7 +292,18 @@ static void cable_thread(void)
             state = type == TYPE_CHARGER ? DONE : USB;
             failed = ejected = false;
             if (state == USB)
+            {
+#ifdef USB_STORAGE_FLASH_LUN
+                /* Before the PC is told of anything: it asks only once how
+                 * many drives there are. ftl_open() has a limit of 5 s, then
+                 * the PC gets the card alone. The reason is in the RAM log. */
+                flash_ypr0n_open();
+#elif defined(HAVE_NAND_PRESENT)
+                /* As above, for the drive Rockbox has too. It stays open. */
+                nand_open();
+#endif
                 announce(true);
+            }
         }
         else if (state == USB &&
                  (failed ||
@@ -495,6 +314,10 @@ static void cable_thread(void)
             announce(false);
             state = DONE;       /* until the cable is out */
         }
+#ifdef USB_STORAGE_FLASH_LUN
+        if (state != USB && !running)
+            flash_ypr0n_close();
+#endif
     }
 }
 
@@ -507,67 +330,5 @@ void usb_init_device(void)
                   IF_PRIO(, PRIORITY_SYSTEM) IF_COP(, CPU));
 }
 
-#else /* BOOTLOADER */
-
-/** Test program: does the USB block answer? **/
-
-#include "console-ypr0n.h"
-#include "ypr0n-stages.h"
-
-/* Nothing is written to the block itself, so the PHY keeps sleeping and a PC
- * sees nothing. Each line is in the RAM log before the step it is about: after
- * a hang the last one tells where. */
-int stage_usb(void)
-{
-    static const uint16_t regs[] =
-        { 0x000, 0x124, 0x600, 0x604, 0x608, 0x60c };
-    const uint32_t pll = PLL3_CTL;
-    uint32_t was[6];
-    int bad = 0;
-
-    con_printf("Cable %s\n", gpio_read(1, 26) ? "in" : "out");
-    con_printf("PLL3 %08lx CSCMR1 %08lx\n", (unsigned long)pll,
-               (unsigned long)CCM_CSCMR1);
-    for (int i = 0; i < 6; i++)
-    {
-        was[i] = REG32(CCM_BASE_ADDR + 0x88 + 4 * i);
-        con_printf("CCGR%d %08lx\n", i, (unsigned long)was[i]);
-    }
-
-    con_printf("Clocks on...\n");
-    const char *why = clocks_on();
-    if (why)
-    {
-        con_printf("BAD: %s\n", why);
-        return -1;
-    }
-    con_printf("PLL3 %08lx\n", (unsigned long)PLL3_CTL);
-
-    for (unsigned int i = 0; i < ARRAYLEN(regs); i++)
-    {
-        con_printf("+%03x ", regs[i]);
-        con_printf("%08lx\n", (unsigned long)USB_REG(regs[i]));
-    }
-    uint32_t params = USB_DCCPARAMS;
-
-    con_printf("Clocks off...\n");
-    for (int i = ARRAYLEN(gates) - 1; i >= 0; i--)
-        ccm_gate(gates[i], false);
-    pll3_run(false);
-
-    for (int i = 0; i < 6; i++)
-        bad += was[i] != REG32(CCM_BASE_ADDR + 0x88 + 4 * i);
-    /* the lock may take a moment to go */
-    bad += (pll ^ PLL3_CTL) & ~PLL_LOCKED ? 1 : 0;
-    con_printf("%s: all as it was\n", bad ? "BAD" : "ok");
-
-    if (!(params & DCC_DEVICE) || (params & DCC_ENDPOINTS) < USB_NUM_ENDPOINTS)
-    {
-        con_printf("BAD: not the expected core\n");
-        bad++;
-    }
-    return -bad;
-}
-
-#endif /* BOOTLOADER */
+#endif /* !BOOTLOADER */
 #endif /* YPR0N_USB_HW */

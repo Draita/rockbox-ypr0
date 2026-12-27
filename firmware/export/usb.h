@@ -309,9 +309,6 @@ void usb_card_back(bool mounted);
 /* Last thing before the power goes: the PC sees the cable pulled. Also from an
  * interrupt. */
 void usb_ypr0n_disconnect(void);
-/* The start menu: USB off for good, and whether it is off */
-void usb_ypr0n_final_stop(void);
-bool usb_ypr0n_is_off(void);
 /* The clocks as found, and those in a file once writing is possible */
 void usb_ypr0n_look(void);
 void usb_ypr0n_save_clocks(void);

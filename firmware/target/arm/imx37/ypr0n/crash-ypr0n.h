@@ -37,7 +37,14 @@ void crash_hang(unsigned int main_thread);
 void crash_look(bool watchdog);
 /* After it. The line by which the next start finds this one. */
 void crash_log_start(void);
-/* With the card up: add it to crash.txt if that may be written, or say it */
+/* With the card up: add it to crash.txt if that may be written, or say it. And
+ * the whole log to last-log.txt, unless the last one ended as it should. */
 void crash_report(void);
+#ifdef YPR0N_BACKGROUND_CHECK
+/* When the check of the card is over: last-log.txt, only if writing is on */
+void crash_log_checked(void);
+#endif
+/* At a normal end, before writing stops: that file too if the card had errors */
+void crash_switch_off(void);
 
 #endif /* CRASH_YPR0N_H */

@@ -94,9 +94,18 @@ static void mark_free_volume(struct volumeinfo *vi)
     vi->partition = -1;
 }
 
-static int get_free_volume(void)
+static int get_free_volume(int drive)
 {
+#ifdef HAVE_DRIVE_VOLUME_RANGES
+    /* Each drive has volume numbers of its own, so the card is always volume
+     * 0 (the write guard and the settings count on that), also when the
+     * other drive was mounted first. */
+    for (int i = drive * NUM_VOLUMES_PER_DRIVE;
+         i < (drive + 1) * NUM_VOLUMES_PER_DRIVE; i++)
+#else
+    (void)drive;
     for (int i = 0; i < NUM_VOLUMES; i++)
+#endif
         if (is_free_volume(&volumes[i]))
             return i;
 
@@ -454,7 +463,7 @@ int disk_mount(int drive)
 
     disk_writer_lock();
 
-    int volume = get_free_volume();
+    int volume = get_free_volume(drive);
 
     if (volume < 0)
     {
@@ -525,7 +534,7 @@ int disk_mount(int drive)
                     init_volume(&volumes[volume], drive, i);
                     disk_sector_multiplier[drive] = j;
                     volume_onmount_internal(IF_MV(volume));
-                    volume = get_free_volume(); /* prepare next entry */
+                    volume = get_free_volume(drive); /* prepare next entry */
                     if (pinfo[i].type == 0) {
                         pinfo[i].type = PARTITION_TYPE_FAT32_LBA;
                         // XXX write the sector back.?
@@ -539,7 +548,7 @@ int disk_mount(int drive)
                 mounted++;
                 init_volume(&volumes[volume], drive, i);
                 volume_onmount_internal(IF_MV(volume));
-                volume = get_free_volume(); /* prepare next entry */
+                volume = get_free_volume(drive); /* prepare next entry */
                 if (pinfo[i].type == 0) {
                     pinfo[i].type = PARTITION_TYPE_FAT32_LBA;
                     // XXX write the sector back.?

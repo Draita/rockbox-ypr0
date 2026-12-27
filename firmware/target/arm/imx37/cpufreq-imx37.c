@@ -1,0 +1,211 @@
+/***************************************************************************
+ *             __________               __   ___.
+ *   Open      \______   \ ____   ____ |  | _\_ |__   _______  ___
+ *   Source     |       _//  _ \_/ ___\|  |/ /| __ \ /  _ \  \/  /
+ *   Jukebox    |    |   (  <_> )  \___|    < | \_\ (  <_> > <  <
+ *   Firmware   |____|_  /\____/ \___  >__|_ \|___  /\____/__/\_ \
+ *                     \/            \/     \/    \/            \/
+ *
+ * Copyright (C) 2026 by the Rockbox contributors
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
+ * KIND, either express or implied.
+ *
+ ****************************************************************************/
+#include "config.h"
+#include "system.h"
+#include "imx37.h"
+#include "ccm-imx37.h"
+#include "ramlog.h"
+#ifndef PCM_YPR0N_SDMA
+#include "pcm-ypr0n.h"
+#endif
+
+/* Only in a build with YPR0N_CPUFREQ. The two points of Samsung's kernel (table
+ * at 0xc022e578) with its registers, values and order (set_cpu_freq 0xc0036084,
+ * _clk_cpu_set_rate 0xc0025cac to 0xc0025d1c). Nothing else runs from PLL1, and
+ * the timer has its own 24 MHz, so only the CPU changes its speed. */
+#define CCM_CCSR        REG32(CCM_BASE_ADDR + 0x0c)
+#define CCM_CACRR       REG32(CCM_BASE_ADDR + 0x10)
+#define CCM_CBCDR6      REG32(CCM_BASE_ADDR + 0x28)
+#define CCM_CSCMR1      REG32(CCM_BASE_ADDR + 0x34)
+#define CCSR_PLL1_STEP  (1 << 2)        /* CPU on the 24 MHz crystal */
+#define CCSR_STEP_SEL   (3 << 7)        /* 0: it is the crystal itself */
+#define PLL_CTL         REG32(PLL1_BASE_ADDR + 0x00)
+#define PLL_OP          REG32(PLL1_BASE_ADDR + 0x08)
+#define PLL_MFD         REG32(PLL1_BASE_ADDR + 0x0c)
+#define PLL_MFN         REG32(PLL1_BASE_ADDR + 0x10)
+#define CTL_LOCKED      (1 << 0)
+#define CTL_RESTART     (1 << 4)
+#define CTL_ENABLE      (1 << 5)
+#define CTL_EXPECTED    0x1222          /* without LOCKED and RESTART */
+#define GPIO1_DR        REG32(GPIO1_BASE_ADDR + 0x00)
+#define GPIO1_GDIR      REG32(GPIO1_BASE_ADDR + 0x04)
+#define VOLTAGE_PIN     (1u << 9)       /* high 1.05 V, low 0.85 V */
+
+static const struct point { long hz; uint32_t op, mfd, mfn; }
+    slow = { CPUFREQ_NORMAL, 8 << 4 | 3, 2,  1  },
+    fast = { CPUFREQ_MAX,    5 << 4 | 0, 23, 13 };
+
+static bool stay_fast;      /* something was wrong, or it is about to end */
+
+static void problem(const char *what)
+{
+    static bool said;
+
+    if (!said)
+        ramlog_printf("cpu speed: %s, CPU at %u, stays fast from now on", what,
+                      ccm_get_arm());
+    said = true;
+    stay_fast = true;
+}
+
+static void set_voltage(bool high)
+{
+    /* Interrupts use other pins of it, and wdt_tick() can make it fast */
+    int oldlevel = disable_irq_save();
+    if (high)
+        GPIO1_DR |= VOLTAGE_PIN;
+    else if (cpu_frequency == slow.hz)
+        GPIO1_DR &= ~VOLTAGE_PIN;
+    restore_irq(oldlevel);
+}
+
+/* The PLL needs about 100 us, as long as the sound's FIFO lasts, and meanwhile
+ * the CPU is too slow for the usual interrupts. So they are off, set_pll()
+ * feeds the sound, and this waits until there is enough to feed. */
+static int irq_off_with_sound(void)
+{
+#ifndef PCM_YPR0N_SDMA
+    for (int i = 0; i < 100; i++)
+    {
+        int oldlevel = disable_irq_save();
+        if (pcm_ypr0n_can_wait())
+            return oldlevel;
+        restore_irq(oldlevel);
+        udelay(10);
+    }
+#endif
+    return disable_irq_save();
+}
+
+/* If this fails the CPU stays at its old speed or on the 24 MHz crystal, which
+ * either voltage is enough for */
+static bool set_pll(const struct point *p)
+{
+    const char *error = NULL;
+    int oldlevel = irq_off_with_sound();
+
+    /* wdt_tick() can have come in before that, and it stays fast then */
+    if (p == &slow && stay_fast)
+    {
+        restore_irq(oldlevel);
+        return false;
+    }
+
+    /* This is what GPIO1 was told, not the pin. PSR can't tell either: on a
+     * player it doesn't follow the outputs (hardware report, c3f84000 on). */
+    if (p == &fast && !(GPIO1_DR & VOLTAGE_PIN))
+        error = "voltage pin isn't set";
+    else
+    {
+        CCM_CCSR |= CCSR_PLL1_STEP;
+        if (!(CCM_CCSR & CCSR_PLL1_STEP))
+            error = "CPU stays on its PLL";
+    }
+
+    if (!error)
+    {
+        PLL_CTL &= ~CTL_ENABLE;
+        PLL_OP = p->op;
+        PLL_MFD = p->mfd;
+        PLL_MFN = p->mfn;
+        uint32_t ctl = PLL_CTL;
+        PLL_CTL = ctl | CTL_ENABLE;
+        PLL_CTL = ctl | CTL_ENABLE | CTL_RESTART;
+
+        /* The lock bit may still be the old one at first. The count is for a
+         * timer that stands still. */
+        unsigned long start = usec_timer(), us = 0;
+        for (int i = 0; i < 100000 && us < 10000 &&
+                        (us < 100 || !(PLL_CTL & CTL_LOCKED)); i++)
+        {
+#ifndef PCM_YPR0N_SDMA
+            pcm_ypr0n_feed();
+#endif
+            us = usec_timer() - start;
+        }
+
+        if (!(PLL_CTL & CTL_LOCKED))
+            error = "PLL doesn't lock";
+        else if (PLL_OP != p->op || PLL_MFD != p->mfd || PLL_MFN != p->mfn ||
+                 ccm_get_pll(1) != (unsigned long)p->hz)
+            error = "PLL has another setting";
+        else
+            CCM_CCSR &= ~CCSR_PLL1_STEP;
+    }
+
+    cpu_frequency = ccm_get_arm();
+    restore_irq(oldlevel);
+    if (error)
+        problem(error);
+    return !error;
+}
+
+/* Everything as Linux and MBoot leave it, and nothing but the CPU on PLL1. Or
+ * hands off. */
+static bool state_is_known(void)
+{
+    uint32_t sources = CCM_CSCMR1;
+
+    return (PLL_CTL & ~CTL_RESTART) == (CTL_EXPECTED | CTL_LOCKED) &&
+           PLL_OP == fast.op && PLL_MFD == fast.mfd && PLL_MFN == fast.mfn &&
+           !(CCM_CCSR & (CCSR_PLL1_STEP | CCSR_STEP_SEL)) &&
+           !(CCM_CACRR & 7) &&
+           !(CCM_CBCDR6 & (1 << 4)) &&      /* the buses run from PLL2 */
+           (sources >> 4 & 3) &&            /* SPI */
+           (sources >> 12 & 3) &&           /* SSI2 */
+           (sources >> 20 & 3) &&           /* card */
+           (GPIO1_GDIR & VOLTAGE_PIN) && (GPIO1_DR & VOLTAGE_PIN);
+}
+
+/* 0 is for a crash, a restart and power off: fast, and it stays that way. From
+ * any context then, also in the middle of another call. */
+void set_cpu_frequency(long frequency)
+{
+    static bool for_good;
+
+    if (for_good)   /* also if this is what crashed */
+        return;
+    if (frequency == 0)
+        for_good = stay_fast = true;
+
+    if (frequency == slow.hz && !stay_fast)
+    {
+        if (cpu_frequency == slow.hz)
+            return;
+        /* MBoot leaves PLL2 there, 665 MHz! The kernel clears it at its start
+         * (0xc000b910). Nothing uses it while the CPU is on PLL1. */
+        if (!(CCM_CCSR & CCSR_PLL1_STEP) && (CCM_CCSR & CCSR_STEP_SEL))
+            CCM_CCSR &= ~CCSR_STEP_SEL;
+        if (!state_is_known())
+            problem("clocks not as expected");
+        else if (set_pll(&slow))
+        {
+            set_voltage(false);
+            return;
+        }
+    }
+
+    if (cpu_frequency != fast.hz)
+    {
+        set_voltage(true);
+        udelay(200);    /* the kernel waits 100 */
+        for (int i = 0; i < 3 && !set_pll(&fast); i++);
+    }
+}

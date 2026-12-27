@@ -33,6 +33,9 @@
 #include "usb.h"
 #include "powermgmt.h"
 #include "guarded_writes.h"
+#ifdef HAVE_GUARDED_WRITES
+#include "crash-ypr0n.h"
+#endif
 #ifdef SAMSUNG_YPR0N
 #include "marker-ypr0n.h"
 #endif
@@ -1052,6 +1055,9 @@ void shutdown_hw(enum shutdown_type sd_type)
 
     if (battery_level_safe()) { /* do not save on critical battery */
         font_unload_all();
+#ifdef HAVE_GUARDED_WRITES
+        crash_switch_off();
+#endif
 
 /* Commit pending writes if needed. Even though we don't do write caching,
    things like flash translation layers may need this to commit scattered
@@ -1189,6 +1195,17 @@ void sys_power_button(bool first)
         if (suspend_pending && !suspend_begun)
             button_queue_post(SYS_POWEROFF, 0);
     }
+}
+
+/* As sys_power_button() with the sleep setting off: the clean switch-off, the
+ * one of the System menu. It wins over a sleep that is pending (sys_poweroff()
+ * says so). Every repeat, as there. */
+void sys_power_off_button(void)
+{
+#ifdef SAMSUNG_YPR0N
+    marker_clear(); /* as in sys_shutdown_common() */
+#endif
+    sys_poweroff();
 }
 
 bool sys_suspend_pending(void)

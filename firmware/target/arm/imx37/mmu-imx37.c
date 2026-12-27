@@ -42,7 +42,8 @@
 #define P_SMALL         (1 << 1)
 #define P_RW            (1 << 4)
 #define P_RO            (1 << 9 | 1 << 4)
-#define P_DEVICE        (2 << 6 | P_XN)
+#define P_DEVICE        (2 << 6 | P_XN)         /* non-shared: TEX 2, C 0, B 0 */
+#define P_SHARED_DEVICE (1 << 2 | P_XN)         /* shared: TEX 0, C 0, B 1 */
 
 #define MB              0x100000
 
@@ -107,7 +108,11 @@ static const struct block
     { SDMA_BASE_ADDR,   4, true },
 #endif
 
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+    { PLL1_BASE_ADDR,   4, true },      /* only cpufreq-imx37.c */
+#else
     { PLL1_BASE_ADDR,   4, false },
+#endif
     { PLL2_BASE_ADDR,   4, false },
 #ifdef YPR0N_USB_HW /* pll3_run() in usb-ypr0n.c */
     { PLL3_BASE_ADDR,   1, true },
@@ -119,7 +124,7 @@ static const struct block
     { GPC_BASE_ADDR,    4, true },
     { CSPI3_BASE_ADDR,  4, true },
     { I2C2_BASE_ADDR,   4, true },
-#if CONFIG_TUNER || defined(YPR0N_USB_HW) /* the cable is on I2C1 too */
+#if CONFIG_TUNER
     { I2C1_BASE_ADDR,   4, true },
 #endif
     { AUDMUX_BASE_ADDR, 4, true },
@@ -128,10 +133,16 @@ static const struct block
 #endif
 };
 
-static const uint32_t small_mbs[MMU_DEVICE_TABLES] =
+static const uint32_t small_mbs[] =
 {
     AIPS1_BASE_ADDR, AIPS2_BASE_ADDR
 };
+
+/* The controller of the internal flash. MBoot leaves its write protection off,
+ * so these are closed whatever the lists above say. Nothing else is in this
+ * megabyte, nor in this page of 4 kB: the memory controller has its own two. */
+#define FLASH_BUFFER    0x7fff0000
+#define FLASH_SETTINGS  0xe3fdb000
 
 void mmu_fill_tables(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa)
 {
@@ -145,7 +156,7 @@ void mmu_fill_tables(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa)
             ttb[sections[i].va / MB + n] =
                 (sections[i].pa + n * MB) | sections[i].flags | SECTION;
 
-    for (int t = 0; t < MMU_DEVICE_TABLES; t++)
+    for (unsigned int t = 0; t < ARRAYLEN(small_mbs); t++)
     {
         ttb[small_mbs[t] / MB] = (l2_pa + t * 1024) | TABLE;
 
@@ -159,7 +170,23 @@ void mmu_fill_tables(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa)
                 l2[t * 256 + addr % MB / 0x1000] = addr | P_SMALL | P_DEVICE |
                     (blocks[i].writable ? P_RW : P_RO);
         }
+
+        if (small_mbs[t] / MB == FLASH_SETTINGS / MB)
+            l2[t * 256 + FLASH_SETTINGS % MB / 0x1000] = 0;
     }
+    ttb[FLASH_BUFFER / MB] = 0;
+
+#ifdef YPR0N_FLASH_READ
+    /* Here instead, in a domain of its own that is off: mmu_flash_open() */
+    const int f = MMU_DEVICE_TABLES - 1;
+    const uint32_t page = NFC_AXI_BASE_ADDR % MB / 0x1000;
+    ttb[NFC_AXI_BASE_ADDR / MB] = (l2_pa + f * 1024) | 1 << 5 | TABLE;
+    for (int p = 0; p < 2; p++)
+        l2[f * 256 + page + p] = (NFC_AXI_BASE_ADDR + p * 0x1000) | P_SMALL |
+            P_SHARED_DEVICE | P_RW;
+    l2[f * 256 + NFC_IP_MAP_ADDR % MB / 0x1000] = NFC_IP_BASE_ADDR | P_SMALL |
+        P_DEVICE | P_RW;
+#endif
 }
 
 void mmu_protect(uint32_t *ttb, uint32_t *l2, uint32_t l2_pa,
@@ -220,11 +247,30 @@ void mmu_prepare(void)
                 TTB_L2_BASE_ADDR, ranges, ARRAYLEN(ranges));
 }
 
+#define L2_REG(reg)     REG32(L2CC_BASE_ADDR + (reg))
+
+/* The control register takes a write at once, but only changes when the buffers
+ * are empty (L220 TRM, 3.3.3) */
+static bool l2_wait_control(uint32_t value)
+{
+    for (int i = 0; i < 100000; i++)
+        if ((L2_REG(L2_CACHE_CTL_REG) & 1) == value)
+            return true;
+    return false;
+}
+
 bool l2_enable(void)
 {
-#define L2_REG(reg)     REG32(L2CC_BASE_ADDR + (reg))
-    /* MBoot 0x484 and Linux's l2x0_init (kernel 0xc000b4fc) */
+    /* MBoot 0x484 and Linux's l2x0_init (kernel 0xc000b4fc). Those start with
+     * an L2 that is off. If it is still on, the write to the auxiliary register
+     * is refused (L220 TRM, 3.3.4): an abort that stays pending and ends every
+     * WFI. And the invalidate would throw away what was written meanwhile. */
     L2_REG(L2_CACHE_CTL_REG) = 0;
+    if (!l2_wait_control(0))
+    {
+        L2_REG(L2_CACHE_CTL_REG) = 1;
+        return false;
+    }
     L2_REG(L2_CACHE_AUX_CTL_REG) =
         (L2_REG(L2_CACHE_AUX_CTL_REG) & 0xfff00000) | 0x0003001b;
     L2_REG(L2_CACHE_INV_WAY_REG) = 0xff;
@@ -235,7 +281,7 @@ bool l2_enable(void)
         if ((L2_REG(L2_CACHE_INV_WAY_REG) & 0xff) == 0)
         {
             L2_REG(L2_CACHE_CTL_REG) = 1;
-            return true;
+            return l2_wait_control(1);
         }
     }
 

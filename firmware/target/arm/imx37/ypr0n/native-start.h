@@ -32,9 +32,6 @@
  * button_init_device() and enable_irq(). Uses LOAD_BASE, LOAD_MAX bytes. */
 const char *native_start(void);
 
-/* The file system and the card, once; see native-start.c */
-void native_storage_start(void);
-
 /* native-jump.S: turns MMU, caches and DMA off, copies the image to 0x40008000
  * and the hand-over data to LOADER_INFO_ADDR, compares and jumps. It has to
  * run at its physical address, away from where the image goes. */
