@@ -131,7 +131,7 @@ const char *usb_phy_clocks_on(void)
     return NULL;
 }
 
-#ifndef BOOTLOADER
+#if !defined(BOOTLOADER) || defined(HAVE_BOOTLOADER_USB_MODE)
 
 static bool cmd_clears(uint32_t bit)
 {
@@ -212,5 +212,5 @@ const char *usb_phy_core_on(void)
     return why;
 }
 
-#endif /* !BOOTLOADER */
+#endif /* !BOOTLOADER or the menu */
 #endif /* YPR0N_USB_HW */

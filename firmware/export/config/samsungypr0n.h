@@ -77,7 +77,7 @@
 #define HAVE_READONLY_STORAGE
 /* ...unless /.rocknative/allow-writes is on it: then that folder and /Playlists
  * can be written, see sd-guard.c. Otherwise the driver has no write command. */
-#if !defined(YPR0N_SD_READONLY) && !defined(BOOTLOADER)
+#if !defined(YPR0N_SD_READONLY) && (!defined(BOOTLOADER) || defined(YPR0N_MENU))
 #define HAVE_GUARDED_WRITES
 /* The settings are saved from this thread, through the file system, the guard
  * and the driver. By calculation that takes up to about 2400 bytes. */
@@ -159,7 +159,7 @@
  * can't write, Rockbox still can. YPR0N_USB_AUDIO (with YPR0N_USB) compiles in
  * the USB sound card too, and drops USB_STORAGE_ONLY for it. YPR0N_USB_PROBE is
  * for the test program: it only looks if the USB block answers. */
-#if defined(YPR0N_USB) && !defined(BOOTLOADER)
+#if defined(YPR0N_USB) && (!defined(BOOTLOADER) || defined(YPR0N_MENU))
 #define YPR0N_USB_HW
 #define HAVE_USBSTACK
 #define CONFIG_USBOTG           USBOTG_ARC
@@ -175,6 +175,9 @@
 #define USB_STORAGE_OWN_BUFFER  /* 128 kB: a plugin may hold all other memory */
 #define USB_EXTRA_STACK         0x800 /* checks the card after a PC had it */
 #define HAVE_STORAGE_READONLY   /* the PC is told so */
+#ifdef BOOTLOADER           /* the start menu, see bootloader/recovery/usb.c */
+#define HAVE_BOOTLOADER_USB_MODE
+#endif
 #else
 #if defined(YPR0N_USB_PROBE) && defined(BOOTLOADER)
 #define YPR0N_USB_HW

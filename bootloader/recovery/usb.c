@@ -9,12 +9,63 @@
 
 #include "sd.h"
 #include "storage.h"
+#include "file.h"
+#include "fat.h"
+#include "guarded_writes.h"
+#include "buflib.h"
+#include "core_alloc.h"
 
 #define TYPE_PC         0x04    /* usb-ypr0n.c, the cable detector's answer */
 #define TYPE_CHARGER    0x40
 
 static bool inited;
 static bool radio_up;
+
+#ifdef HAVE_GUARDED_WRITES
+/* What apps/main.c does for Rockbox. The PC writes only through the guard: a
+ * card that has trouble, or has no allow-writes, is a read only drive. */
+static bool guard_started;
+
+/* The guard's memory (maps, a copy of the FAT) comes from core_alloc(), which
+ * the menu never started. Memory of the menu's own 8 MB: after the image and
+ * its .bss, up to where a file from the card is loaded. It is not needed after
+ * sdguard_finish(), and nothing is loaded before that. A card which needs
+ * more is a read only drive. */
+#define GUARD_MEM       0x41100000
+#define GUARD_MEM_SIZE  (LOAD_BASE - GUARD_MEM)
+extern struct buflib_context core_ctx;
+
+void sdguard_progress(void)
+{
+    feed();
+}
+
+void sdguard_stopped(void)
+{
+    ramlog_puts("usb: writing is off");
+}
+
+bool sdguard_allowed(void)
+{
+    return file_exists(ROCKBOX_DIR "/allow-writes");
+}
+
+/* After native_storage_start(): the same start as Rockbox's allow_writes() */
+static void guard_start(void)
+{
+    if (guard_started)
+        return;
+    guard_started = true;
+    buflib_init(&core_ctx, (void *)GUARD_MEM, GUARD_MEM_SIZE);
+    if (disk_mount_all() <= 0 || !sdguard_allowed())
+        return;
+    const char *why = sdguard_start();
+    if (why)
+        ramlog_printf("usb: read only, %s", why);
+    else if (!fat_guard_started())
+        sdguard_stop("the card is not what it seemed");
+}
+#endif
 
 /* The cable detector is on the radio's I2C bus; no USB controller needed */
 static void cable_bus(void)
@@ -110,6 +161,10 @@ void usb_drive_run(const char *why)
      * needed it before. Only when the screen opens. The card's driver
      * takes a disk cache buffer to start, so its one-time init goes first. */
     native_storage_start();
+#ifdef HAVE_GUARDED_WRITES
+    if (sd_present(IF_MD(0)))
+        guard_start();
+#endif
     if (!sd_present(IF_MD(0)))
     {
         show_page("USB Drive", "No card in\nthe player.\n\n"
@@ -155,6 +210,10 @@ void usb_drive_stop(void)
 {
     if (!inited)
         return;
+#ifdef HAVE_GUARDED_WRITES
+    if (guard_started)
+        sdguard_finish();       /* before Rockbox or LightROM starts */
+#endif
     /* Controller stopped, DMA off, gates as ccm_gate() counted them.
      * CSCMR1 bit 26 stays cleared (docs/YPR0-NATIVE.md, audited). */
     usb_ypr0n_final_stop();

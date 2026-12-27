@@ -39,6 +39,9 @@
 #include "marker-ypr0n.h"
 #include "native-start.h"
 #include "ramlog.h"
+#ifdef YPR0N_USB_HW
+#include "usb.h"
+#endif
 
 /* The checks are those of nativeboot.c, which does the same from Linux */
 #define ROCKBOX_FILE    "/.rocknative/rockbox.r0n"
@@ -77,7 +80,9 @@ static bool wait_released(void)
 
 /* The whole file, header, size and checksum. *image_size is without the 8
  * bytes at the end. */
-static const char *load(uint8_t *buf, size_t *image_size)
+/* The file system and the card, once: the start menu's USB Drive needs the
+ * card too, and a second storage_init() panics. */
+void native_storage_start(void)
 {
     static bool started;
 
@@ -88,6 +93,11 @@ static const char *load(uint8_t *buf, size_t *image_size)
         started = true;
         sleep(HZ / 10);
     }
+}
+
+static const char *load(uint8_t *buf, size_t *image_size)
+{
+    native_storage_start();
     if (!sd_ypr0n_inserted())
         return "No SD card in the\nplayer.";
     wdt_feed();
@@ -206,6 +216,14 @@ const char *native_start(void)
         cold_put_back();
     }
     wdt_arm(WATCHDOG_S);                /* from here on a hang is a reset */
+#ifdef YPR0N_USB_HW
+    /* The menu stopped USB for good; if it is on anyway, stop it now */
+    if (!usb_ypr0n_is_off())
+    {
+        ramlog_puts("usb: on at the jump, stopped");
+        usb_enable(false);
+    }
+#endif
     disable_interrupt(IRQ_FIQ_STATUS);
     native_jump(image, image_size, &info);
 }

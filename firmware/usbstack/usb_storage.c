@@ -465,6 +465,13 @@ static bool check_disk_present(IF_MD_NONVOID(int volume))
 {
 #ifdef USB_USE_RAMDISK
     return true;
+#elif defined(BOOTLOADER) && defined(YPR0N_USB_HW)
+    /* The start menu has no disk cache, so disk_present() would wait for a
+     * buffer there. One raw sector read starts the card (its size is only
+     * known after that) and proves it answers. */
+    static unsigned char probe_sector[SECTOR_SIZE] CACHEALIGN_ATTR;
+    return storage_present(IF_MD(volume)) &&
+           storage_read_sectors(IF_MD(volume,) 0, 1, probe_sector) == 0;
 #else
     return disk_present(IF_MD(volume));
 #endif
@@ -631,7 +638,7 @@ static int usb_storage_init_connection(void)
 void usb_storage_disconnect(void)
 {
     out_data = false;
-#ifdef USB_STORAGE_OWN_BUFFER
+#if defined(USB_STORAGE_OWN_BUFFER) && !defined(USB_STATIC_ALLOC)
     usb_handle = 0;
 #elif !defined(USB_STATIC_ALLOC)
     usb_handle = core_free(usb_handle);

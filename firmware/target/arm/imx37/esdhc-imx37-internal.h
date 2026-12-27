@@ -63,7 +63,7 @@
 #include "crc32.h"
 #endif
 
-#if defined(HAVE_GUARDED_WRITES) && defined(BOOTLOADER)
+#if defined(HAVE_GUARDED_WRITES) && defined(BOOTLOADER) && !defined(YPR0N_MENU)
 #error "The test program does not write"
 #endif
 

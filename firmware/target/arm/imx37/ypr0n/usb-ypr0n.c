@@ -48,7 +48,7 @@
 #include "usb-phy-imx37.h"
 #include "usb-phy-imx37-internal.h"
 
-#ifndef BOOTLOADER
+#if !defined(BOOTLOADER) || defined(HAVE_BOOTLOADER_USB_MODE) /* menu: usb-ypr0n.c's cable part */
 
 #include <stdio.h>
 #include <string.h>
@@ -68,6 +68,8 @@
 
 /* running: clocks are on, the core may be touched */
 static volatile bool running, failed, host_seen, ejected, announced;
+/* Set by the menu's usb_drive_stop(): USB stays off until the program ends */
+static volatile bool final_stop;
 static volatile long running_since, ejected_at;
 
 
@@ -104,6 +106,17 @@ void usb_drv_int_enable(bool enable)
         tzic_disable_int(INT_USB_OTG);
 }
 
+/* The menu's last word on USB: off, and nothing switches it on again */
+void usb_ypr0n_final_stop(void)
+{
+    final_stop = true;
+}
+
+bool usb_ypr0n_is_off(void)
+{
+    return !running;
+}
+
 void usb_ypr0n_disconnect(void)
 {
     if (!running)
@@ -115,6 +128,8 @@ void usb_ypr0n_disconnect(void)
 /* From the USB thread */
 void usb_enable(bool on)
 {
+    if (on && final_stop)
+        return;
     if (on == running)
         return;
 
@@ -165,7 +180,7 @@ void usb_ypr0n_look(void)
 /* Each different line once. Only a few are possible, but it has a limit. */
 void usb_ypr0n_save_clocks(void)
 {
-#ifdef HAVE_GUARDED_WRITES
+#if defined(HAVE_GUARDED_WRITES) && !defined(BOOTLOADER) /* a file: not in the menu */
     static const char name[] = ROCKBOX_DIR "/usb-clocks.txt";
     char old[1000];
     int len = 0;
@@ -282,7 +297,7 @@ static void cable_thread(void)
             ramlog_printf("usb: cable %s", cable ? "in" : "out");
         }
 
-        if (state == ASK && !running)
+        if (state == ASK && !running && !final_stop)
         {
             type = i2c_cable_type();
             if (type != TYPE_PC && type != TYPE_CHARGER &&
