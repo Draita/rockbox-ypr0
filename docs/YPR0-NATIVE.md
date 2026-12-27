@@ -798,12 +798,12 @@ or save. The reset reason can't be used: the player says "switched on" each time
 | Switch | Default | |
 |---|---|---|
 | `charge 350 mA` | off | on: 350 mA. Off: 55 mA |
-| `idle stops cpu` | as built | on: WFI when idle. "As built": on if the normal build with the same options does it |
+| `idle stops cpu` | off | on: WFI when idle. **This probably freezes the player**: a build that did it froze. To test only, with the black box |
 | `usb audio` | off | on: the setting counts. Off: always the drive |
 | `deep sleep` | as built | on: level 3. Off: level 1 |
 | `memory check` | on | code, constants, free RAM and stacks, a round in some seconds |
 | `fast events` | on | thread switches, interrupts, clock gates |
-| `cpu saves power` | as built | on: 200 MHz at 0.85 V when there is little to do. Off: always 532 MHz at 1.05 V. Works at the next change of speed |
+| `cpu saves power` | off | only in a build with `-DYPR0N_CPUFREQ`. On: 200 MHz at 0.85 V when there is little to do. Off: always 532 MHz at 1.05 V. Works at the next change of speed |
 | `usb console` | on | with a PC it is a serial port, see below. Off: the PC gets the card |
 | `sd detail` | on | steps of a card command, data blocks. Off: only begin and end of a command, nothing between the data words |
 

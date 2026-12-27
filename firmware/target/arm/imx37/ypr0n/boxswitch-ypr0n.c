@@ -33,17 +33,8 @@
 
 #define SWITCH_FILE "/.rocknative/debug.txt"
 
-/* What the normal build with the same options does */
-#ifdef YPR0N_IDLE_WFI
-#define IDLE_DEFAULT (1u << SW_IDLE_WFI)
-#else
-#define IDLE_DEFAULT 0
-#endif
-#ifdef YPR0N_CPUFREQ
-#define SLOW_DEFAULT (1u << SW_CPU_SLOW)
-#else
-#define SLOW_DEFAULT 0
-#endif
+/* As the normal build with the same options, but SW_IDLE_WFI and SW_CPU_SLOW are
+ * always off: a build that stops the CPU when idle froze on a player. */
 #ifdef YPR0N_DEEPSLEEP
 #define DEEP_DEFAULT (1u << SW_DEEP_SLEEP)
 #else
@@ -52,7 +43,7 @@
 /* Names: box_switch_name() */
 #define DEFAULTS    (1u << SW_MEMORY_CHECK | 1u << SW_FAST_EVENTS | \
                      1u << SW_SD_DETAIL | 1u << SW_USB_CONSOLE | \
-                     IDLE_DEFAULT | SLOW_DEFAULT | DEEP_DEFAULT)
+                     DEEP_DEFAULT)
 
 struct kept { uint32_t magic, values, check; };
 #define KEPT        ((volatile struct kept *)BOX_AT(BOX_SWITCHES))

@@ -174,7 +174,7 @@ static void tell_status(void)
     take_time();
     say("S %lu.%03lu main %ld ms ago%s, now t%lu%s, irq %lu%s, tick at %lx, irq "
         "off at %lx, cpu %ld MHz, battery %d%% %d mV%s, sound ran dry %lu, "
-        "lost %lu\n",
+        "longest wait %lu us, lost %lu\n",
         (unsigned long)(now_us / 1000000),
         (unsigned long)(now_us / 1000 % 1000),
         (long)(LIVE->tick - LIVE->progress) * (1000 / HZ),
@@ -184,7 +184,7 @@ static void tell_status(void)
         (unsigned long)LIVE->tick_pc, (unsigned long)LIVE->irqs_off - 8,
         cpu_frequency / 1000000, battery_level(), battery_voltage(),
         power_input_present() ? " cable" : "", pcm_ypr0n_stats.underruns,
-        (unsigned long)lost);
+        pcm_ypr0n_stats.longest, (unsigned long)lost);
 }
 
 /** Commands **/

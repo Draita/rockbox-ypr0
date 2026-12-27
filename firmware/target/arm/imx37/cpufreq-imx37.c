@@ -23,7 +23,6 @@
 #include "ccm-imx37.h"
 #include "ramlog.h"
 #include "pcm-ypr0n.h"
-#include "pcm-ypr0n.h"
 #include "blackbox-ypr0n.h"
 
 /* Only in a build with YPR0N_CPUFREQ. The two points of Samsung's kernel (table

@@ -58,6 +58,9 @@ static int switch_pressed(int action, struct gui_synclist *lists)
     {
         if (!box_switch_set(gui_synclist_get_sel_pos(lists)))
             splash(HZ*3, "Can't be saved, so not changed");
+        else if (gui_synclist_get_sel_pos(lists) == SW_IDLE_WFI &&
+                 box_on(SW_IDLE_WFI))
+            splash(HZ*4, "This probably freezes the player. To test only");
         return ACTION_REDRAW;
     }
     return action;
