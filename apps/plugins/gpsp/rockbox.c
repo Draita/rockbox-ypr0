@@ -815,8 +815,7 @@ enum plugin_status plugin_start(const void *parameter)
         }
         if (rb->file_exists(PLUGIN_GAMES_DIR "/games.rock"))
         {
-            rb->plugin_open(PLUGIN_GAMES_DIR "/games.rock", NULL);
-            return PLUGIN_OK;
+            return rb->plugin_open(PLUGIN_GAMES_DIR "/games.rock", NULL);
         }
     }
     return PLUGIN_OK;       /* cleanup() runs from the exit handler */

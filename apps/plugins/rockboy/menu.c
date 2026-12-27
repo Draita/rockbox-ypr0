@@ -349,7 +349,9 @@ static void do_slot_menu(bool is_load) {
         if (result<SLOT_COUNT && result >= 0 )
             done = do_slot(result, is_load);
         else if (old && result == SLOT_COUNT)
-            done = old_sn_load() == 0;
+            /* No: back to the list, nothing changed */
+            done = rb->yesno_pop("Replace the current save?") &&
+                   old_sn_load() == 0;
         else
             done = true;
     }
