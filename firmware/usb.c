@@ -126,7 +126,12 @@ static int usb_audio = 0;
 #if defined(YPR0N_USB_AUDIO) && defined(USB_ENABLE_AUDIO) && defined(USB_ENABLE_STORAGE)
 /* One at a time: the usb-dac setting "always" means sound card, the rest
  * (default "never") the drive. The card is only given to a PC as a drive. */
+#ifdef YPR0N_DEBUG
+#include "blackbox-ypr0n.h"
+#define YPR0N_CARD_AS_SOUND (usb_audio == 1 && box_on(SW_USB_AUDIO))
+#else
 #define YPR0N_CARD_AS_SOUND (usb_audio == 1)
+#endif
 #endif
 static bool usb_host_present = false;
 static int usb_num_acks_to_expect = 0;

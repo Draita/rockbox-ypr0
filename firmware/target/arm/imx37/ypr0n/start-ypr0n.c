@@ -36,6 +36,7 @@
 #include "marker-ypr0n.h"
 #include "ramlog.h"
 #include "start-ypr0n.h"
+#include "blackbox-ypr0n.h"
 #include "../../../../kernel/thread-internal.h"
 
 #define SHOW_TICKS      (HZ*8)
@@ -67,6 +68,7 @@ bool start_running(void)
 void start_step(const char *text)
 {
     step = text;
+    box_text(text);
     if (!running)
         return;
     if (*text != '<')
@@ -112,8 +114,19 @@ void start_menu_next(void)
     menu_next = true;
 }
 
+#ifdef YPR0N_BOX
+static bool draw_again;
+#endif
+
 void start_button_wait(void)
 {
+#ifdef YPR0N_BOX
+    if (draw_again)
+    {
+        draw_again = false;
+        lcd_update();
+    }
+#endif
     if (running && menu_next)
         start_end();
 }
@@ -197,6 +210,12 @@ static void show(long ticks)
     if (row == 0)
     {
         memset(lines, 0, sizeof (lines));
+#ifdef YPR0N_BOX
+        if (!running)
+            snprintf(lines[0], sizeof (lines[0]), "STUCK for %ld s. Photo, please",
+                     ticks / HZ + 8);
+        else
+#endif
         snprintf(lines[0], sizeof (lines[0]), "Start: %ld s, at %s",
                  current_tick / HZ, step);
         take_threads();
@@ -210,6 +229,19 @@ static void show(long ticks)
         con_init(NULL, 0, 0);       /* a crash only goes to the log, as before */
     }
 }
+
+#ifdef YPR0N_BOX
+void start_show_hang(long ticks)
+{
+    if (lcd_active())
+        show(ticks);
+}
+
+void start_hang_over(void)
+{
+    draw_again = true;
+}
+#endif
 
 void start_tick(void)
 {
@@ -234,6 +266,7 @@ void start_tick(void)
     if (ticks == LIMIT_TICKS)
     {
         ramlog_printf("start: gives up, at %s", step);  /* see crash_look() */
+        box_end(BOX_GAVE_UP);
         wdt_log_hang();
     }
 #ifdef HAVE_GUARDED_WRITES

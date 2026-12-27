@@ -170,6 +170,18 @@ static inline void enable_interrupt(int mask)
     }
 }
 
+#if CONFIG_CPU == IMX37 && defined(YPR0N_DEBUG) && !defined(BOOTLOADER) && \
+    !defined(PLUGIN) && !defined(CODEC)
+/* The black box (blackbox-ypr0n.h): who switched interrupts off last. The first
+ * word of BOX_LIVE, uncached. Not from disable_interrupt() for IRQ only: that is
+ * the scheduler, all the time. */
+#define NOTE_INTERRUPTS_OFF(cpsr) \
+    do { if (!((cpsr) & IRQ_STATUS)) \
+        asm volatile ("str pc, [%0]" : : "r"(0x50421000) : "memory"); } while (0)
+#else
+#define NOTE_INTERRUPTS_OFF(cpsr) do { } while (0)
+#endif
+
 static inline void disable_interrupt(int mask)
 {
     /* Set I and/or F disable bit */
@@ -185,6 +197,7 @@ static inline void disable_interrupt(int mask)
         break;
     case IRQ_FIQ_STATUS:
         asm volatile ("cpsid if");
+        NOTE_INTERRUPTS_OFF(0);
         break;
     }
 }
@@ -208,6 +221,7 @@ static inline int disable_interrupt_save(int mask)
         asm volatile ("cpsid if");
         break;
     }
+    NOTE_INTERRUPTS_OFF(cpsr);
     return cpsr;
 }
 
@@ -250,7 +264,14 @@ static inline int disable_interrupt_save(int mask)
 
 #endif /* ARM_ARCH */
 
-#if defined(CPU_TCC780X) /* Single core only for now */ \
+#if CONFIG_CPU == IMX37 && defined(YPR0N_DEBUG) && !defined(BOOTLOADER)
+/* One of the two below, by a switch: blackbox-ypr0n.c */
+void box_idle(void);
+static inline void core_sleep(void)
+{
+    box_idle();
+}
+#elif defined(CPU_TCC780X) /* Single core only for now */ \
 || CONFIG_CPU == IMX31L || CONFIG_CPU == DM320 || CONFIG_CPU == AS3525 \
 || CONFIG_CPU == S3C2440 || CONFIG_CPU == S5L8701 || CONFIG_CPU == AS3525v2 \
 || CONFIG_CPU == S5L8702 || CONFIG_CPU == S5L8720 || CONFIG_CPU == RBVP_CPU

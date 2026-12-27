@@ -21,6 +21,7 @@
 #include "system.h"
 #include "imx37.h"
 #include "tzic-imx37.h"
+#include "blackbox-ypr0n.h"
 
 /* The i.MX37 has a TZIC: 128 inputs, no vector register. Set up as Linux does
  * (kernel 0xc000cbec). The hardware priorities are not used, irq_handler()
@@ -95,8 +96,14 @@ void __attribute__((interrupt("IRQ"))) irq_handler(void)
     if (best < 0)
         return;
 
+#ifdef YPR0N_BOX
+    box_irq(best, true);
+#endif
     if (handlers[best])
         handlers[best]();
     else    /* nobody asked for it, it would come back for ever */
         TZIC_ENCLEAR(best / 32) = 1u << (best % 32);
+#ifdef YPR0N_BOX
+    box_irq(best, false);
+#endif
 }

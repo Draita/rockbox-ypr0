@@ -59,6 +59,7 @@
 #include "sdma-imx37.h"
 #endif
 #include "ramlog.h"
+#include "blackbox-ypr0n.h"
 #ifdef SDMMC_HOST_CHECK_CARD
 #include "crc32.h"
 #endif
@@ -81,6 +82,14 @@
 #define ESDHC_IRQSTATEN     ESDHC(0x34)
 #define ESDHC_IRQSIGEN      ESDHC(0x38)
 #define ESDHC_WML           ESDHC(0x44)
+
+/* For the black box, before a write to it: it can hang the bus */
+#ifdef YPR0N_BOX
+#define BOX_SYSCTL_TO(value) \
+    do { uint32_t s_ = ESDHC_SYSCTL; box_event(BOX_SYSCTL, s_, value); } while (0)
+#else
+#define BOX_SYSCTL_TO(value)    do { } while (0)
+#endif
 
 #define XFER_BLOCK_COUNT    0x00000002
 #define XFER_READ           0x00000010

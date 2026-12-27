@@ -35,6 +35,7 @@
 #include "ramlog.h"
 #include "sleep-imx37.h"
 #include "marker-ypr0n.h"
+#include "blackbox-ypr0n.h"
 #include "srtc-imx37-internal.h"
 
 /** Registers. Names and bits as in the BSP's crm_regs.h and rtc-mxc_v2.c **/
@@ -401,6 +402,7 @@ static bool sleep_once(enum imx37_sleep_level level, const struct lp_regs *found
 {
     struct lp_regs regs = lp_for_level(level, *found);
 
+    box_text("slp:once");
     if (level >= SLEEP_WAIT)
     {
         /* tzic_enable_wake (kernel 0xc003431c): what is enabled may wake.
@@ -412,6 +414,7 @@ static bool sleep_once(enum imx37_sleep_level level, const struct lp_regs *found
             TZIC_WAKEUP(i) = TZIC_ENSET(i);
     }
 
+    box_text("slp:regs");
     lp_write(&regs);
     while_asleep.lpc = PLAT_LPC;
     while_asleep.clpcr = CCM_CLPCR;
@@ -425,16 +428,21 @@ static bool sleep_once(enum imx37_sleep_level level, const struct lp_regs *found
     STEP_LOG(l2 ? "sleep: waits, L2 off" : "sleep: waits");
     take_probe(&before_wait);
     take_abort("before");
+    box_text("slp:wait");
     int rc = sleep_wfi(l2 ? L2CC_BASE_ADDR : 0);
+    box_text("slp:woke");
+    BOX_TEST_HANG(6);
     take_probe(&after_wait);
     STEP_LOG("sleep: the wait ended");
     if (level >= SLEEP_WAIT)
         TZIC_DSMINT = 0;
     lp_write(found);
+    box_text("slp:back");
     STEP_LOG("sleep: clocks as before");
     if (l2 && rc == 0 && !l2_enable())
         ramlog_puts("sleep: L2 cache doesn't come back");
     take_abort("after");
+    box_text("slp:L2ok");
     STEP_LOG("sleep: L2 as before");
     return rc == 0;
 }
@@ -868,12 +876,15 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
 #if defined(YPR0N_IDLE_WFI_SAFE) && !defined(BOOTLOADER)
     imx37_idle_log();
 #endif
+    box_text("slp:sound off");
 #ifdef BOOTLOADER
     audio_ypr0n_mute(true);     /* the sound was never set up */
 #else
     audio_ypr0n_close();
 #endif
+    box_text("slp:screen off");
     backlight_hw_off();         /* and the screen */
+    box_text("slp:clocks");
     ccm_gate(CG_RTC, true);
     ccm_gate(CG_GPC_DVFS, true); /* as arch_idle (kernel 0xc0023b8c), the
                                   * suspend code doesn't */
@@ -937,7 +948,9 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
                                     info);
             }
         }
+        box_text("slp:put back");
         put_back(&saved);
+        box_text("slp:is back");
     }
     else
         put_back_pins(&saved);
@@ -951,7 +964,9 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
 
     if (wake == WAKE_CHECK || wake == WAKE_TIME)
         return wake;
+    box_text("slp:screen on");
     backlight_hw_on();
+    box_text("slp:end");
 
     /* Not for ever: holding the button is also a way to reset */
     button_drop_press();

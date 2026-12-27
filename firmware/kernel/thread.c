@@ -28,6 +28,9 @@
 #endif
 
 #include "thread-internal.h"
+#if defined(SAMSUNG_YPR0N) && defined(YPR0N_DEBUG)
+#include "blackbox-ypr0n.h"
+#endif
 #include "kernel.h"
 #include "cpu.h"
 #include "string.h"
@@ -1094,6 +1097,9 @@ void switch_thread(void)
 
     rtr_queue_make_first(&corep->rtr, thread);
     corep->running = thread;
+#if defined(SAMSUNG_YPR0N) && defined(YPR0N_DEBUG) && !defined(BOOTLOADER)
+    box_switch(thread);
+#endif
 
     RTR_UNLOCK(corep);
     enable_irq();

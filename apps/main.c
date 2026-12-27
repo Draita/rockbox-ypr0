@@ -561,6 +561,7 @@ static void init(void)
 #include "ascodec-target.h"
 #include "crash-ypr0n.h"
 #include "ata_idle_notify.h"
+#include "blackbox-ypr0n.h"
 #endif
 
 #ifdef HAVE_GUARDED_WRITES
@@ -1056,6 +1057,10 @@ static void init(void)
         thread_wait(sound_id);
     sound_id = 0;
 #endif
+#ifdef YPR0N_BOX
+    CHART(">switches");
+    box_switches_read();
+#endif
 #ifdef HAVE_GUARDED_WRITES
     CHART(">allow_writes");
     allow_writes();
@@ -1067,6 +1072,10 @@ static void init(void)
 #ifdef SAMSUNG_YPR0N
     CHART(">crash_report");
     crash_report();     /* if the last run ended in one */
+#ifdef YPR0N_BOX
+    CHART(">box_save");
+    box_save();         /* what it did before that. Takes 20 s at most */
+#endif
 #endif
 #ifdef YPR0N_USB_HW
     usb_ypr0n_save_clocks();

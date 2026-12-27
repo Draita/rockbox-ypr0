@@ -276,7 +276,11 @@ int esdhc_read_data(const struct sdmmc_host_command *cmd)
                 return data_error(status);
         }
 
+        box_data(block * (cmd->block_len / 4), false, ESDHC_IRQSTAT,
+                 ESDHC_PRSSTAT);
+        BOX_TEST_HANG(9);
         read_fifo(buf, cmd->block_len);
+        box_data_done();
         if (block < cmd->nr_blocks - 1)
             wait_block_gone();
         buf += cmd->block_len;
@@ -327,12 +331,14 @@ int esdhc_write_data(const struct sdmmc_host_command *cmd)
         }
         ESDHC_IRQSTAT = IRQ_WRITE_READY;
 
+        box_data(at / 4, true, status, ESDHC_PRSSTAT);
         for (int i = 0; i < piece; i += 4, buf += 4)
         {
             uint32_t word;
             memcpy(&word, buf, 4);
             ESDHC_DATPORT = word;
         }
+        box_data_done();
 
         if ((at / SD_BLOCK_SIZE & 7) == 7)
             yield();

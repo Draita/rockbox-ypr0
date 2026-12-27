@@ -25,6 +25,7 @@
 #include "gpio-imx37.h"
 #include "i2c-imx37.h"
 #include "ramlog.h"
+#include "blackbox-ypr0n.h"
 
 /* Same steps as Linux (mxc_i2c_xfer, kernel 0xc01402ec), but polled: a byte
  * takes 90 us and only a few are sent at a time. */
@@ -267,6 +268,10 @@ static int transfer(struct i2c_bus *bus, int addr, const uint8_t *out,
 
     mutex_lock(&bus->mtx);
     busy = true;            /* nothing in here gives up the CPU */
+#ifdef YPR0N_BOX
+    uint32_t event = box_i2c(addr, out, nout, nin);
+#endif
+    BOX_TEST_HANG(4);
     ccm_gate(bus->gate, true);
 
     I2C_REG(base, IFDR) = clock_setting();
@@ -295,6 +300,9 @@ static int transfer(struct i2c_bus *bus, int addr, const uint8_t *out,
     I2C_REG(base, I2CR) = 0;
     ccm_gate(bus->gate, false);
     busy = false;
+#ifdef YPR0N_BOX
+    box_i2c_end(event, rc, nin > 0 ? in[0] : -1);
+#endif
     mutex_unlock(&bus->mtx);
 
     return rc;

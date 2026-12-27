@@ -45,6 +45,7 @@
 #include "sd-target.h"
 #include "sleep-imx37.h"
 #include "suspend.h"
+#include "blackbox-ypr0n.h"
 #ifdef HAVE_NAND_PRESENT
 #include "crash-ypr0n.h"
 #include "nand.h"
@@ -130,8 +131,14 @@ enum suspend_result system_suspend(const char *mode)
     enum suspend_result result = SUSPEND_FAILED;
     struct imx37_sleep_info info;
 
+#ifdef YPR0N_BOX
+    if (level_by_name(mode) == SLEEP_STOP && !box_on(SW_DEEP_SLEEP))
+        mode = "doze";
+#endif
+    box_text("slp:mixer");
     mixer_reset();
 
+    box_text("slp:buttons up?");
     enum released released = wait_released();
     if (released == TAPPED)
     {
@@ -150,6 +157,7 @@ enum suspend_result system_suspend(const char *mode)
 #endif
     else
     {
+        box_text("slp:card off");
         marker_clear();     /* it ran, whatever ends the sleep */
 #ifdef HAVE_NAND_PRESENT
         nand_hold(true);    /* no read of the internal storage under way */
@@ -182,6 +190,7 @@ enum suspend_result system_suspend(const char *mode)
                  (wake > 0 && (wake != WAKE_UNKNOWN || info.seconds > 0)))
             result = SUSPEND_OK;
         ramlog_puts("resume: card");
+        box_text("res:card");
         sd_ypr0n_resume();
 #ifdef HAVE_NAND_PRESENT
         nand_hold(false);
@@ -189,6 +198,7 @@ enum suspend_result system_suspend(const char *mode)
     }
 
     ramlog_puts("resume: screen");
+    box_text("res:screen");
     backlight_hw_on();
     return result;
 }
@@ -205,10 +215,13 @@ void suspend_power_off(void)
 bool system_resume(void)
 {
     ramlog_puts("resume: radio");
+    box_text("res:radio");
     radio_ypr0n_resume();
     ramlog_puts("resume: sound");
+    box_text("res:sound");
     audio_ypr0n_reopen();
     ramlog_puts("resume: done");
+    box_text("res:done");
     backlight_on_ignore(false, 0);
     backlight_on();
     return true;

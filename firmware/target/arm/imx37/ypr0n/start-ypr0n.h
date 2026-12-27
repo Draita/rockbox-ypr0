@@ -42,6 +42,12 @@ void start_end(void);
  * up to 15 minutes in all */
 void start_gets_on(void);
 bool start_running(void);
+#ifdef YPR0N_DEBUG
+/* The same picture later, from the tick, `ticks` since it began. And when it is
+ * over: the next time the main thread waits for a button it draws again. */
+void start_show_hang(long ticks);
+void start_hang_over(void);
+#endif
 /* Every tick, in the interrupt */
 void start_tick(void);
 

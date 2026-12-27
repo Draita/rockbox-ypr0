@@ -24,6 +24,7 @@
 #include "gpio-imx37.h"
 #include "imx37.h"
 #include "ramlog.h"
+#include "blackbox-ypr0n.h"
 
 /* Pins as in gpio-ypr.h. Linux or cold_board() has set up the pads. */
 static const struct { uint8_t port, pin; uint16_t button; } keys[] =
@@ -96,6 +97,12 @@ int button_read_device(void)
     if (gpio_read(2, 16)) /* this one is high */
         buttons |= BUTTON_POWER;
     count_power(buttons & BUTTON_POWER);
+#ifdef YPR0N_BOX
+    static int before;
+    if (buttons != before)
+        box_event(BOX_BUTTON, buttons, 0);
+    before = buttons;
+#endif
 
     return buttons;
 }

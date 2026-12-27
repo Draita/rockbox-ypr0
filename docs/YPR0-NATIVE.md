@@ -750,3 +750,47 @@ functions, and a plugin may not use the bus itself (see "Radio"). It would need:
 - close: chip off again. Also done by Rockbox itself at sleep, power off, USB
   and when the plugin ends or the owner turns on the radio.
 All of them wait 60 to 210 ms, so the map calls them from a thread.
+
+## Black box (`-DYPR0N_DEBUG`)
+For freezes: the player records what it does in RAM that a reset leaves alone,
+and the next start writes it as text to `/.rocknative/debug/NNN.txt` (the newest
+20 are kept). Without the option nothing of it is in the binary.
+
+| RAM | What |
+|---|---|
+| 0x40420000 | values of the switches |
+| 0x40421000 | the newest state: last tick, interrupt, thread, who switched interrupts off, all threads (once a second) |
+| 0x40430000 | 4 banks of 256 kB, one for each session |
+| 0x40540000 | a copy of code and constants, for the memory check |
+
+A bank that isn't saved is never used again; when all four are taken the session
+isn't recorded, and the RAM log says so. An event is 16 bytes, written uncached in
+one burst, and the write buffer is drained *before* what may hang. So a read that
+stops the bus is still there as "about to". Four lists, so that what comes often
+can't push out the rest: thread switches, interrupts and clock gates (at most 40
+in a tick); SD commands; SD data blocks (64); all other things.
+
+After 8 s without the main thread the screen shows the threads. That needs the
+tick; if interrupts are dead only the RAM tells. A summary of the last events is
+also at the end of the RAM log, at most a second old, so that LightROM's side and
+`last-log.txt` have it without any change there.
+
+How a session ended is marked in its bank, only after a clean switch-off, restart
+or save. The reset reason can't be used: the player says "switched on" each time.
+
+`/.rocknative/debug.txt` has the switches, lines of `name = on` or `name = off`:
+
+| Switch | Default | |
+|---|---|---|
+| `charge 350 mA` | off | on: 350 mA. Off: 55 mA |
+| `idle stops cpu` | off | on: WFI when idle |
+| `usb audio` | off | on: the setting counts. Off: always the drive |
+| `deep sleep` | off | on: level 3. Off: level 1 |
+| `memory check` | on | code, constants, free RAM and stacks, a round in some seconds |
+| `fast events` | on | thread switches, interrupts, clock gates |
+
+A line that isn't understood makes the whole file invalid: then the defaults. None
+of them switches a protection off.
+
+The normal Rockbox uses that RAM for music, so it erases what a freeze left, except
+for the summary in the RAM log.

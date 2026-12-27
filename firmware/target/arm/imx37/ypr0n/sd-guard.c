@@ -66,6 +66,7 @@
 #include "fileobj_mgr.h"
 #include "guarded_writes.h"
 #include "ramlog.h"
+#include "blackbox-ypr0n.h"
 #include "sd-target.h"
 #include "sd-guard-internal.h"
 
@@ -409,7 +410,9 @@ bool sdguard_pause(void)
         return true;        /* nothing of ours waits */
 #endif
 
+    box_text("guard: pause");
     call_storage_idle_notifys(true);
+    box_text("guard: settle");
     while (!settle())
     {
         if (TIME_AFTER(current_tick, end))
@@ -417,8 +420,10 @@ bool sdguard_pause(void)
         sleep(HZ/20);
     }
 
+    box_text("guard: print");
     if (on_now() && !fingerprint(&sdg.print))
         sdguard_stop(reading);
+    box_text("guard: paused");
     return true;
 }
 

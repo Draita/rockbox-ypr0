@@ -30,6 +30,11 @@ void crash_thread(uint32_t psr);
 void crash_trace(uint32_t sp);
 void crash_hang(unsigned int main_thread);
 
+#ifdef YPR0N_DEBUG
+/* What looks like return addresses on a stack. Returns how many. */
+int crash_returns(uint32_t sp, uint32_t *to, int max);
+#endif
+
 /** At a start **/
 
 /* Before ramlog_init(): how did the last one end? watchdog: that is what

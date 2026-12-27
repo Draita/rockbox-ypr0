@@ -25,6 +25,7 @@
 #include "i2c-imx37.h"
 #include "loader-info.h"
 #include "ramlog.h"
+#include "blackbox-ypr0n.h"
 
 /* Selects the sub-register behind 0x17 to 0x1b */
 #define PMU_SELECT      0x1c
@@ -205,6 +206,7 @@ static int charger_write(int value)
  * 0xc0141ad4) and MBoot 0x122cc */
 int pmu_write(int reg, int sub, int value)
 {
+    box_event(BOX_PMU, reg << 8 | sub, value);
 #ifdef CHARGER_WRITE
     if (identified && pmu_id == 0x61 &&
         reg == AS3543_CHARGER && sub == 1 &&
@@ -258,6 +260,17 @@ void ascodec_write(unsigned int index, unsigned int value)
 int ascodec_read(unsigned int index)
 {
     int value = pmu_read(index, 0);
+#ifdef YPR0N_BOX
+    /* the clock is read byte by byte, the lowest first */
+    static uint32_t seconds;
+    if (index >= AS3514_RTC_0 && index <= AS3514_RTC_3 && value >= 0)
+    {
+        int shift = (index - AS3514_RTC_0) * 8;
+        seconds = (seconds & ~(0xffu << shift)) | (uint32_t)value << shift;
+        if (index == AS3514_RTC_3)
+            box_clock(seconds);
+    }
+#endif
     return value < 0 ? -1 : value;
 }
 

@@ -36,6 +36,11 @@
 #include "sound.h"
 #include "settings.h"
 #include "internal_storage.h"
+#if defined(SAMSUNG_YPR0N) && defined(YPR0N_DEBUG)
+#include "blackbox-ypr0n.h"
+#else
+#define box_text(t) do { } while (0)
+#endif
 #ifdef HAVE_COMPOSITE_VIDEO_OUT
 #include "videoout.h"
 #endif
@@ -677,6 +682,7 @@ static bool settings_write_config(const char* filename, int options)
     int i;
     int fd;
     char value[MAX_PATH];
+    box_text("settings save");
     fd = open(filename,O_CREAT|O_TRUNC|O_WRONLY, 0666);
     if (fd < 0)
         return false;
@@ -747,7 +753,9 @@ static bool settings_write_config(const char* filename, int options)
         open_plugin_export(fd);
     }
 #endif
+    box_text("settings close");
     close(fd);
+    box_text("settings saved");
     return true;
 }
 

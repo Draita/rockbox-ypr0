@@ -30,6 +30,7 @@
 #include "console-ypr0n.h"
 #include "ramlog.h"
 #include "cold-ypr0n.h"
+#include "blackbox-ypr0n.h"
 #ifndef BOOTLOADER
 #include "start-ypr0n.h"
 #endif
@@ -61,6 +62,9 @@ static void feed(void)
 #ifndef BOOTLOADER
     wdt_fed = current_tick;
 #endif
+#ifdef YPR0N_BOX
+    box_progress();
+#endif
     /* Both halves have to come together */
     int oldlevel = disable_irq_save();
     WDOG_WSR = 0x5555;
@@ -84,6 +88,9 @@ static long main_waited;
 void wdt_set_main(void)
 {
     main_thread = thread_self();
+#ifdef YPR0N_BOX
+    box_main_is(main_thread);
+#endif
 }
 
 void wdt_log_hang(void)
@@ -109,6 +116,13 @@ void wdt_main_waits(void)
     if (thread_self() == main_thread)
         start_button_wait();
     wdt_feed();
+#ifdef YPR0N_BOX
+#ifdef BOX_TEST
+    box_test();
+#endif
+    if (thread_self() == main_thread)
+        box_main_waits();
+#endif
 }
 
 void wdt_work(void)
@@ -141,6 +155,7 @@ void wdt_arm(unsigned int seconds)
 
 void system_reboot(void)
 {
+    box_text("reboot");
     set_cpu_frequency(0);   /* MBoot expects the high voltage; first, the
                                steps below take time */
 #ifdef HAVE_GUARDED_WRITES
@@ -153,6 +168,7 @@ void system_reboot(void)
 #ifndef BOOTLOADER
     ramlog_puts("restart"); /* so it was not the watchdog, see crash_look() */
 #endif
+    box_end(BOX_RESTART);   /* unless it is known to be something else */
     /* The RAM log must be in the RAM itself. It is written uncached, this is
      * for the write buffer. */
     asm volatile ("mcr p15, 0, %0, c7, c10, 4" : : "r"(0));
@@ -205,6 +221,8 @@ void system_wfi_is_wait(void)
 /** Start **/
 #if defined(YPR0N_IDLE_WFI_SAFE) && !defined(BOOTLOADER)
 #define IDLE_NAME   "stops the CPU, L1 off"
+#elif defined(YPR0N_BOX)
+#define IDLE_NAME   "by a switch, below"
 #else
 #define IDLE_NAME   "runs on"
 #endif
@@ -219,6 +237,9 @@ void system_init(void)
 #endif
     cold_clocks();
     gpt_start();
+#ifdef YPR0N_BOX
+    box_start(WDOG_WRSR);
+#endif
 #ifndef BOOTLOADER
     crash_look(WDOG_WRSR & WDOG_WRSR_TOUT);
 #endif
@@ -228,6 +249,10 @@ void system_init(void)
                   WDOG_WRSR, WDOG_WCR);
 #ifndef BOOTLOADER
     crash_log_start();
+#endif
+#ifdef YPR0N_BOX
+    box_log_start();
+    box_switches_start();
 #endif
     /* One of the IPU's possible clocks. Until Linux first changes its bus
      * speed this has a reset value that nobody has seen. */
@@ -247,6 +272,9 @@ void system_init(void)
     if (cpu_pending() & CPU_PENDING_ABORT)
         ramlog_puts("L2 cache: an abort is pending");
 
+#ifdef YPR0N_BOX
+    memcheck_start();
+#endif
 #ifndef BOOTLOADER
     /* Some screens don't look at the buttons for a while */
     start_begin();
@@ -282,6 +310,9 @@ void NORETURN_ATTR USED_ATTR exception_handler(unsigned int num,
     if (again)
         system_reboot();
     again = true;
+    box_text("CRASH");
+    box_event(BOX_TEXT, 0x203a7461 /* "at: " */, 0);
+    box_end(BOX_CRASH);
 #ifdef HAVE_GUARDED_WRITES
     sdguard_kill();
 #endif

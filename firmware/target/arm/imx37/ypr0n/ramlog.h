@@ -45,6 +45,16 @@ void ramlog_puts(const char *text);             /* adds a newline */
 void ramlog_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* Bytes written since this start */
 extern volatile uint32_t ramlog_total;
+#ifdef YPR0N_DEBUG
+/* Text at the end of the last copy, until the next write: for the black box. It
+ * makes that copy the longest, so whoever saves the log takes it. There is
+ * always room for it. */
+#define RAMLOG_TAIL_SIZE    3072
+#define RAMLOG_FULL         (RAMLOG_TEXT_SIZE - RAMLOG_TAIL_SIZE)
+void ramlog_tail(const char *text, int len);
+#else
+#define RAMLOG_FULL         RAMLOG_TEXT_SIZE
+#endif
 /* The best copy, or NULL */
 const struct ramlog_head *ramlog_find(void);
 

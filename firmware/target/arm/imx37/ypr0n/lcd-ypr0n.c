@@ -26,6 +26,7 @@
 #include "lcd-target.h"
 #include "loader-info.h"
 #include "ramlog.h"
+#include "blackbox-ypr0n.h"
 #ifdef BOOTLOADER
 #include "button.h"
 #include "console-ypr0n.h"
@@ -48,9 +49,11 @@ enum lcd_path lcd_get_path(void)
 
 static bool start_ipu(void)
 {
+    box_text("lcd: ipu start");
     if (ipu_start(FRAME) && panel_setup(true) && panel_display_on())
     {
         path = LCD_PATH_IPU;
+        box_text("lcd: on");
         return true;
     }
     ipu_stop();
@@ -127,8 +130,11 @@ void lcd_enable(bool enable)
     {
         /* First, so that nobody draws over SPI in between */
         lcd_set_active(false);
+        box_text("lcd: panel off");
         panel_off();
+        box_text("lcd: ipu stop");
         ipu_stop();
+        box_text("lcd: off");
     }
 }
 

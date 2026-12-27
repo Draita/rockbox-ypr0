@@ -23,6 +23,7 @@
 #include "imx37.h"
 #include "ccm-imx37.h"
 #include "tzic-imx37.h"
+#include "blackbox-ypr0n.h"
 
 /* The GPT counts microseconds for ever and wraps around after 71 minutes.
  * Compare register 1 makes the tick, register 2 the alarm. The two EPITs are
@@ -78,6 +79,9 @@ static void gpt_isr(void)
         {
             next += tick_us;
             GPT_OCR1 = next;
+#ifdef YPR0N_BOX
+            box_tick();
+#endif
             call_tick_tasks();
         }
         while ((int32_t)(next - GPTCNT) <= 0);

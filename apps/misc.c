@@ -29,6 +29,11 @@
 #ifdef HAVE_NAND_PRESENT
 #include "crash-ypr0n.h"
 #endif
+#if defined(SAMSUNG_YPR0N) && defined(YPR0N_DEBUG)
+#include "blackbox-ypr0n.h"
+#else
+#define box_text(t) do { } while (0)
+#endif
 #include "system.h"
 #include "lcd.h"
 #include "language.h" /* is_lang_rtl() */
@@ -627,8 +632,10 @@ static long sleep_player(void (*callback)(void *), void *parameter)
     if (started)
     {
         SLEEP_LOG("saves the settings");
+        box_text("slp:status save");
         status_save(true);
         SLEEP_LOG("message");
+        box_text("slp:screens");
         shutdown_clear_screens();
         splash(0, ID2P(LANG_GOING_TO_SLEEP));
         SLEEP_LOG("ends the rest");
@@ -639,7 +646,9 @@ static long sleep_player(void (*callback)(void *), void *parameter)
             audio_set_input_source(AUDIO_SRC_PLAYBACK, SRCF_PLAYBACK);
         }
 #endif
+        box_text("slp:save");
         shutdown_save(callback, parameter);
+        box_text("slp:saved");
         if (global_settings.talk_menu)
         {
             talk_id(LANG_GOING_TO_SLEEP, false);

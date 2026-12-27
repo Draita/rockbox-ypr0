@@ -23,6 +23,7 @@
 #include "lcd.h"
 #include "lcd-target.h"
 #include "imx37.h"
+#include "blackbox-ypr0n.h"
 #include "ccm-imx37.h"
 #include "gpio-imx37.h"
 
@@ -237,6 +238,7 @@ static void panel_send(const uint8_t *list)
 bool panel_setup(bool rgb)
 {
     /* Reset is GPIO3_12, low for 1 ms (MBoot 0x118e4, kernel c0026ba0) */
+    box_text("lcd: panel reset");
     panel_wait(50);
     iomux_set(PAD_DI1_PIN13, IOMUX_ALT4, IOMUX_KEEP);
     gpio_dir(3, 12, true);
@@ -245,6 +247,7 @@ bool panel_setup(bool rgb)
     gpio_write(3, 12, true);
     panel_wait(10);
 
+    box_text("lcd: panel setup");
     spi_open();
     panel_send(panel_init_1);
     panel_send(rgb ? panel_from_rgb : panel_from_memory);
@@ -254,6 +257,7 @@ bool panel_setup(bool rgb)
 
 bool panel_display_on(void)
 {
+    box_text("lcd: panel on");
     spi_open();
     panel_send(panel_on);
     return spi_close();

@@ -21,6 +21,7 @@
 #include "system.h"
 #include "imx37.h"
 #include "ccm-imx37.h"
+#include "blackbox-ypr0n.h"
 
 /* Formulas as in the BSP's clock.c and crm_regs.h. This file never writes to a
  * PLL or a divider, only to the clock gates and one bit of CCDR. */
@@ -61,6 +62,8 @@ void ccm_gate(int gate, bool on)
         if (gate_count[gate]++ == 0)
         {
             gate_was[gate] = reg >> shift & 3;
+            box_event(BOX_GATE, gate | 0x100,
+                      (uintptr_t)__builtin_return_address(0));
             CCM_CCGR(gate / 16) = reg | 3u << shift;
             /* Read back: the clock runs before anything touches its block,
              * which may be on the other peripheral bus */
@@ -68,8 +71,11 @@ void ccm_gate(int gate, bool on)
         }
     }
     else if (gate_count[gate] && --gate_count[gate] == 0)
+    {
+        box_event(BOX_GATE, gate, (uintptr_t)__builtin_return_address(0));
         CCM_CCGR(gate / 16) = (reg & ~(3u << shift)) |
                               (uint32_t)gate_was[gate] << shift;
+    }
 
     restore_irq(oldlevel);
 }
@@ -80,7 +86,10 @@ void ccm_ipu_handshake(bool on)
     uint32_t reg = CCM_CCDR & ~CCDR_LOAD_DIVIDERS;
 
     if (!(reg & CCDR_IPU_HS_MASK) != on)
+    {
+        box_text(on ? "ipu hs 1" : "ipu hs 0");
         CCM_CCDR = reg ^ CCDR_IPU_HS_MASK;
+    }
     restore_irq(oldlevel);
 }
 

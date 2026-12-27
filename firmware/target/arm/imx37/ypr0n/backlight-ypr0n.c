@@ -23,6 +23,7 @@
 #include "backlight-target.h"
 #include "lcd.h"
 #include "ascodec-target.h"
+#include "blackbox-ypr0n.h"
 
 /* Values as in backlight-ypr0.c: sub-register 1 switches, 3 is the current */
 #define BACKLIGHT_REG   0x1b
@@ -40,6 +41,7 @@ void backlight_hw_on(void)
 {
     if (is_on)
         return;
+    box_text("light on");
 #ifdef HAVE_LCD_ENABLE
     lcd_enable(true);
 #endif
@@ -48,6 +50,7 @@ void backlight_hw_on(void)
 
 void backlight_hw_off(void)
 {
+    box_text("lightoff");
     pmu_write(BACKLIGHT_REG, 1, 0x00);
     is_on = false;
 #ifdef HAVE_LCD_ENABLE

@@ -30,6 +30,7 @@
 #include "ramlog.h"
 #include "sleep-imx37.h"
 #include "usb.h"
+#include "blackbox-ypr0n.h"
 #ifdef HAVE_NAND_PRESENT
 #include "nand.h"
 #endif
@@ -66,6 +67,7 @@ void power_off(void)
     if ((cpsr & 0x1f) != 0x1f)
     {
         ramlog_puts("forced off");  /* see crash_look() */
+        box_end(BOX_FORCED_OFF);
         marker_set_step(STEP_LINUX);
         system_reboot();
     }
@@ -73,6 +75,7 @@ void power_off(void)
     imx37_idle_allow(false);    /* the power going must not look like a freeze */
 #endif
     set_cpu_frequency(0);
+    box_text("off: card");
 #ifdef HAVE_GUARDED_WRITES
     sdguard_finish();
 #endif
@@ -83,6 +86,7 @@ void power_off(void)
     usb_ypr0n_disconnect();
 #endif
 #ifndef BOOTLOADER
+    box_text("off: sound");
     audio_ypr0n_close();        /* mutes first, so that nothing pops */
 #endif
     marker_clear();             /* somebody wants it off, nothing failed */
@@ -99,7 +103,9 @@ void power_off(void)
          (button_read_device() & BUTTON_POWER) && TIME_BEFORE(current_tick, end); )
         sleep(HZ/20);
 #endif
+    box_text("off: now");
     pmu_write(0x20, 0, 0x03);
+    box_end(BOX_OFF);           /* the power is there for half a second more */
 
     /* Still here: a restart is the next best, to LightROM */
     udelay(1000000);

@@ -126,6 +126,7 @@ bool esdhc_reset(uint32_t what)
     bool aborted = esdhc.abort;
 
     esdhc.abort = false;    /* a reset after a removal has to finish too */
+    BOX_SYSCTL_TO(s_ | what);
     ESDHC_SYSCTL |= what;
 
     bool ok = true;
@@ -222,6 +223,8 @@ void esdhc_set_clock(uint32_t freq)
     }
     divider = MIN(MAX(divider, 1), 16);
 
+    BOX_SYSCTL_TO((s_ & ~SYSCTL_CLOCK_MASK) | ((prescaler / 2) << 8) |
+                  ((divider - 1) << 4));
     ESDHC_SYSCTL &= ~SYSCTL_CLOCK_MASK;
     ESDHC_SYSCTL |= ((prescaler / 2) << 8) | ((divider - 1) << 4);
     esdhc.bus_clock = esdhc.base_clock / prescaler / divider;
@@ -264,6 +267,7 @@ void esdhc_set_power_enabled(void *controller, bool enable)
     /* a new card wants 74 clocks before its first command */
     esdhc.abort = false;
     struct patience p = { .limit = LIMIT_COMMAND };
+    BOX_SYSCTL_TO(s_ | SYSCTL_INIT_CLOCKS);
     ESDHC_SYSCTL |= SYSCTL_INIT_CLOCKS;
     while ((ESDHC_SYSCTL & SYSCTL_INIT_CLOCKS) && esdhc_patience_wait(&p, false));
     udelay(1000);
@@ -503,6 +507,7 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
     if (!esdhc_wait_present(inhibit, 0, LIMIT_IDLE))
         return SDMMC_STATUS_ERROR;
 
+    box_sd_step(SD_STEP_SETUP);
 #ifdef YPR0N_SD_HIGH_SPEED
     if (data)
         choose_clock(SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_WRITE);
@@ -530,6 +535,7 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
     const int pieces = data && esdhc_dma_can_read(cmd) ? esdhc_dma_prepare(cmd) : 0;
 #endif
 
+    box_sd_step(SD_STEP_SEND);
     if (!esdhc_issue(cmd))
     {
         ESDHC_IRQSTATEN = IRQ_WATCHED;
@@ -538,6 +544,8 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
 
     struct patience p;
     uint32_t status;
+    box_sd_step(SD_STEP_ANSWER);
+    BOX_TEST_HANG(5);
     esdhc_patience_start(&p, LIMIT_COMMAND);
     while (!((status = ESDHC_IRQSTAT) & (IRQ_CMD_DONE | IRQ_CMD_ERRORS)))
         if (!esdhc_patience_wait(&p, true))
@@ -575,6 +583,7 @@ static int esdhc_run_command(const struct sdmmc_host_command *cmd,
         esdhc.storing = false;
 #endif
 
+    box_sd_step(data ? SD_STEP_DATA : SD_STEP_BUSY);
 #ifdef HAVE_GUARDED_WRITES
     if (data && SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_WRITE)
         return esdhc_write_data(cmd);
@@ -686,7 +695,10 @@ int esdhc_submit_command(void *controller,
 
     unsigned int refused = esdhc.refused;
     unsigned long start = usec_timer();
+    box_sd(cmd->command, SDMMC_DATA_PRESENT(cmd->flags) ? cmd->nr_blocks : 0,
+           SDMMC_DATA_DIR(cmd->flags) == SDMMC_DATA_WRITE, cmd->argument);
     int rc = esdhc_run_command(cmd, resp);
+    box_sd_end(rc);
 
     if (SDMMC_DATA_PRESENT(cmd->flags) && refused == esdhc.refused)
         note_transfer(cmd, rc);

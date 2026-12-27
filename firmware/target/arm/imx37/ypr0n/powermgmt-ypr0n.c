@@ -41,6 +41,7 @@
 #include "ramlog.h"
 #include "usb.h"
 #endif
+#include "blackbox-ypr0n.h"
 
 /* Voltages as in the build for Linux, powermgmt-ypr0.c */
 unsigned short battery_level_disksafe = 3470;
@@ -185,6 +186,7 @@ static void battery_tick(void)
     gpio_mute(true);
     gpio_radio_off();
     ramlog_puts("battery: no measurement for 60 s, restart");
+    box_end(BOX_GAVE_UP);
     wdt_log_hang(); /* more often a thread that hangs than the battery */
 
     lcd_set_viewport(NULL);
@@ -484,6 +486,9 @@ static void charger_step(int status)
         }
     }
     else if (charger == CABLE_OUT && in >= 6 && charger_is == CHARGER_LOW &&
+#ifdef YPR0N_BOX
+             box_on(SW_CHARGE_350) &&    /* else it goes on with 55 mA */
+#endif
              (!was_on || TIME_AFTER(now, on_at + HZ*10)))
     {
         charger_look("in");
@@ -516,6 +521,14 @@ static void charger_step(int status)
         if (failed && value == CHARGER_OFF && ++off_tries == 3)
             ramlog_puts("charger: doesn't say it is off, left like this");
     }
+#ifdef YPR0N_BOX
+    static uint32_t before = ~0u;
+    uint32_t state = charger << 8 | (charger_is & 0xff);
+    uint32_t seen = status < 0 ? 0xff : status & (CHG_STATUS | CHG_ENDOFCH);
+    if ((state | seen << 16) != before)
+        box_event(BOX_CHARGER, status, state);
+    before = state | seen << 16;
+#endif
 }
 
 void charger_close(void)

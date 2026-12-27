@@ -83,6 +83,31 @@ static bool is_return(uint32_t a)
            (call & 0x0ffffff0) == 0x01a0f000;       /* mov pc after mov lr */
 }
 
+#ifdef YPR0N_DEBUG
+int crash_returns(uint32_t sp, uint32_t *to, int max)
+{
+    extern char stack_guard[], irq_guard[], exc_guard[];
+    const uint32_t guards[] = { (uint32_t)stack_guard, (uint32_t)irq_guard,
+                                (uint32_t)exc_guard };
+    int n = 0;
+
+    if ((sp & 3) || sp < IMAGE_BASE || sp >= UNCACHED_TOP)
+        return 0;
+    for (int i = 0; i < 128 && n < max && sp < UNCACHED_TOP; i++, sp += 4)
+    {
+        for (unsigned int g = 0; g < ARRAYLEN(guards); g++)
+            if (sp - guards[g] < 0x1000)
+                return n;           /* not mapped */
+        uint32_t a = *(uint32_t *)sp;
+        if (a == 0xdeadbeef)
+            break;                  /* another stack */
+        if (is_return(a))
+            to[n++] = a;
+    }
+    return n;
+}
+#endif
+
 /* Where it is called from: whatever looks like it on the stack */
 void crash_trace(uint32_t sp)
 {

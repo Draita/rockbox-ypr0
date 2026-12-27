@@ -64,7 +64,11 @@
 #define RESERVED_START      LOAD_BASE /* the end of image and .bss */
 #else
 #define RESERVED_START      0x40410000
+#if defined(YPR0N_DEBUG) && !defined(BOOTLOADER)
+#define RESERVED_END        0x40700000 /* the black box, blackbox-internal.h */
+#else
 #define RESERVED_END        0x40420000
+#endif
 #endif
 
 /* The last megabyte is only mapped uncached, at its physical address */

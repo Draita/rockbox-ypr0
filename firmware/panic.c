@@ -37,6 +37,7 @@
 #include "gpio-imx37.h"
 #ifndef BOOTLOADER
 #include "crash-ypr0n.h"
+#include "blackbox-ypr0n.h"
 #endif
 #endif
 
@@ -119,6 +120,10 @@ void panicf( const char *fmt, ...)
 #ifdef SAMSUNG_YPR0N
     /* Also goes to the RAM log, for when the screen can't show it */
     con_printf("*PANIC* %s\n", panic_buf);
+#ifndef BOOTLOADER
+    box_text("PANIC");
+    box_end(BOX_CRASH);
+#endif
     gpio_mute(true);
     gpio_radio_off();
 #ifdef BOOTLOADER

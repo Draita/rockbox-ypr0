@@ -116,6 +116,46 @@ void ramlog_init(void)
 }
 
 volatile uint32_t ramlog_total;
+#ifdef YPR0N_DEBUG
+#define TAIL_COPY   (RAMLOG_COPIES - 1)
+static int tail_from = -1;          /* length of that copy without it */
+static uint32_t tail_sum;
+
+/* Interrupts are off */
+static void drop_tail(void)
+{
+    struct ramlog_head *head = copy_head(TAIL_COPY);
+
+    if (tail_from < 0)
+        return;
+    head->magic = 0;
+    head->length = tail_from;
+    head->checksum = tail_sum;
+    head->magic = RAMLOG_MAGIC;
+    tail_from = -1;
+}
+
+void ramlog_tail(const char *text, int len)
+{
+    struct ramlog_head *head = copy_head(TAIL_COPY);
+    int oldlevel = disable_irq_save();
+
+    drop_tail();
+    int length = head->length;
+    if (head->magic == RAMLOG_MAGIC && length >= 0 &&
+        length + len <= RAMLOG_TEXT_SIZE)
+    {
+        tail_from = length;
+        tail_sum = head->checksum;
+        head->magic = 0;
+        memcpy(copy_text(TAIL_COPY) + length, text, len);
+        head->length = length + len;
+        head->checksum = checksum_add(tail_sum, text, len);
+        head->magic = RAMLOG_MAGIC;
+    }
+    restore_irq(oldlevel);
+}
+#endif
 
 void ramlog_write(const char *text, int len)
 {
@@ -129,6 +169,9 @@ void ramlog_write(const char *text, int len)
 
     int oldlevel = disable_irq_save();
     ramlog_total += len;
+#ifdef YPR0N_DEBUG
+    drop_tail();
+#endif
 
     /* One copy after the other, so that a reset in between leaves two good */
     for (int i = 0; i < RAMLOG_COPIES; i++)
@@ -145,10 +188,10 @@ void ramlog_write(const char *text, int len)
             head->magic = RAMLOG_MAGIC;
         }
 
-        if (length + len > RAMLOG_TEXT_SIZE)
+        if (length + len > RAMLOG_FULL)
         {
             /* Drop a quarter or more, up to the end of a line */
-            int drop = MAX(length + len - RAMLOG_TEXT_SIZE,
+            int drop = MAX(length + len - RAMLOG_FULL,
                            RAMLOG_TEXT_SIZE / 4);
             while (drop < length && old[drop - 1] != '\n')
                 drop++;
