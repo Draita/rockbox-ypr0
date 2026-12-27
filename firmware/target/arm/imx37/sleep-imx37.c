@@ -599,7 +599,11 @@ static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
         uint64_t step = now - last;
         last = now;
         /* How long the wait was. The timer stands still in STOP, so there the
-         * clock tells (as it is, before the checks below). */
+         * clock tells (as it is, before the checks below). That time holds the
+         * 1 ms of udelay() above, the clock's periods and what the core needs
+         * to come back (the emulator has 5 ms): a round of a real sleep is as
+         * long as its alarm, at least a second, so there "at once" is below
+         * 10 ms. */
         uint32_t wait_us = clock && level == SLEEP_STOP ?
                            (uint32_t)MIN(step * 1000000 >> 15, 0xffffffffu) :
                            round_us;
@@ -640,7 +644,7 @@ static enum imx37_wake sleep_rounds(enum imx37_sleep_level level,
         /* A wait that returns at once is no sleep, whatever the alarms say:
          * 100 such returns in a row, or 2 seconds of them, and this level
          * gives up. The rest of Rockbox goes on, with a line in the log. */
-        if (!wake && wait_us < 1000)
+        if (!wake && wait_us < (level == SLEEP_STOP && clock ? 10000 : 1000))
         {
             if (quick++ == 0)
                 quick_since = before_wait.gpt;
