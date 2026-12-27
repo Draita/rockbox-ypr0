@@ -70,6 +70,8 @@
 static volatile bool running, failed, host_seen, ejected, announced;
 /* Set by the menu's usb_drive_stop(): USB stays off until the program ends */
 static volatile bool final_stop;
+/* usb_enable() is at work, which can sleep and check the card */
+static volatile bool switching;
 static volatile long running_since, ejected_at;
 
 
@@ -112,9 +114,11 @@ void usb_ypr0n_final_stop(void)
     final_stop = true;
 }
 
+/* After usb_ypr0n_final_stop(): the cable thread has seen it, and the USB
+ * thread is done, also with the check of the card after a PC wrote to it */
 bool usb_ypr0n_is_off(void)
 {
-    return !running;
+    return !announced && !switching && !running;
 }
 
 void usb_ypr0n_disconnect(void)
@@ -133,6 +137,7 @@ void usb_enable(bool on)
     if (on == running)
         return;
 
+    switching = true;
     if (on)
     {
         failed = host_seen = ejected = false;
@@ -140,6 +145,7 @@ void usb_enable(bool on)
         if (why)
         {
             usb_drv_failed(why);
+            switching = false;
             return;
         }
         running_since = current_tick;
@@ -156,6 +162,7 @@ void usb_enable(bool on)
         usb_phy_core_off();
         ramlog_puts("usb: off");
     }
+    switching = false;
 }
 
 void usb_attach(void)
@@ -321,7 +328,7 @@ static void cable_thread(void)
             }
         }
         else if (state == USB &&
-                 (failed ||
+                 (failed || final_stop ||
                   (ejected && TIME_AFTER(current_tick, ejected_at + HZ)) ||
                   (running && !host_seen && type != TYPE_PC &&
                    TIME_AFTER(current_tick, running_since + 10*HZ))))

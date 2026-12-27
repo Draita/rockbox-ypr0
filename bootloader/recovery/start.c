@@ -73,7 +73,10 @@ void start_rockbox(void)
     if (!bad)
     {
 #ifdef YPR0N_USB_HW
-        usb_drive_stop();   /* the controller writes to memory by itself */
+        /* The controller writes to memory by itself, and the check of the
+         * card has its maps where the file is loaded */
+        if (!usb_drive_stop())
+            system_reboot();
 #endif
         bad = native_start();
         native_failed = bad != NULL;

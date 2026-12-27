@@ -105,7 +105,7 @@ int menu(void);
 enum usb_drive { USB_NO_CABLE, USB_CHARGER, USB_WAITING, USB_CONNECTED, USB_EJECTED };
 void usb_drive_start(void);
 enum usb_drive usb_drive_state(void);
-void usb_drive_stop(void);
+bool usb_drive_stop(void);
 bool usb_drive_pc_here(void);
 void usb_drive_run(const char *why);
 #endif

@@ -17,6 +17,7 @@
 
 #define TYPE_PC         0x04    /* usb-ypr0n.c, the cable detector's answer */
 #define TYPE_CHARGER    0x40
+#define STOP_TIME       25      /* seconds; the check of the card has 20 */
 
 static bool inited;
 static bool radio_up;
@@ -243,22 +244,39 @@ void usb_drive_run(const char *why)
     ramlog_puts("usb: back to the menu");
 }
 
-/* Before Rockbox or LightROM. Not final before the menu: only this one. */
-void usb_drive_stop(void)
+/* Before Rockbox or LightROM. Not final before the menu: only this one.
+ * False: it didn't stop in time. Then only a restart or switching off is
+ * left, as the memory where a file is loaded is still in use. */
+bool usb_drive_stop(void)
 {
+    bool off = true;
+
+    if (inited)
+    {
+        /* The USB thread does it: the controller stopped, DMA off, gates as
+         * ccm_gate() counted them, and the check of the card if a PC wrote.
+         * CSCMR1 bit 26 stays cleared (docs/YPR0-NATIVE.md, audited). */
+        long end = current_tick + STOP_TIME * HZ;
+
+        usb_ypr0n_final_stop();
+        off = usb_ypr0n_is_off();
+        if (!off)
+            show_page("USB Drive", "Checking card");
+        while (!off && TIME_BEFORE(current_tick, end))
+        {
+            feed();
+            sleep(HZ/20);
+            off = usb_ypr0n_is_off();
+        }
+        ramlog_puts(off ? "usb: drive stopped" : "usb: does not stop");
+    }
 #ifdef HAVE_GUARDED_WRITES
     /* Also if the controller never started: the guard's memory is the place
      * where the file from the card is loaded next */
     if (guard_started)
         sdguard_finish();       /* before Rockbox or LightROM starts */
 #endif
-    if (!inited)
-        return;
-    /* Controller stopped, DMA off, gates as ccm_gate() counted them.
-     * CSCMR1 bit 26 stays cleared (docs/YPR0-NATIVE.md, audited). */
-    usb_ypr0n_final_stop();
-    usb_enable(false);
-    ramlog_puts("usb: drive stopped");
+    return off;
 }
 
 #endif /* YPR0N_USB_HW */
