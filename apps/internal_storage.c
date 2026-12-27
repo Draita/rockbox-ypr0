@@ -38,7 +38,8 @@
 
 /* It has no partition table, so one volume, the first of drive 1 */
 #define VOLUME      NUM_VOLUMES_PER_DRIVE
-#define SIGN        PATH_ROOTSTR "<" NAND_VOL_DEC   /* in a playlist */
+#define SIGN        PATH_ROOTSTR "<"        /* "/<Internal4>/", in a playlist */
+#define LONGEST_NAME 32
 
 static bool is_there(const char *path)
 {
@@ -118,11 +119,11 @@ bool internal_open(const char *path)
     return !is_there(path) || open_it();
 }
 
-/* Does the file name something on it? */
+/* Does the file name something on it? By the number: the word before that may
+ * be another one, in a list that was made elsewhere. */
 static bool names_it(const char *file)
 {
     char buf[512 + 1];
-    const int keep = sizeof (SIGN) - 2;
     int have = 0, n;
     bool found = false;
 
@@ -132,10 +133,11 @@ static bool names_it(const char *file)
     while (!found && (n = read(fd, buf + have, sizeof (buf) - 1 - have)) > 0)
     {
         have += n;
-        for (int i = 0; i + (int)sizeof (SIGN) - 1 <= have && !found; i++)
-            found = !memcmp(buf + i, SIGN, sizeof (SIGN) - 1);
+        buf[have] = '\0';
+        for (const char *p = buf; !found && (p = strstr(p, SIGN)); p++)
+            found = is_there(p);
         /* it can be cut in two */
-        int left = MIN(have, keep);
+        int left = MIN(have, LONGEST_NAME);
         memmove(buf, buf + have - left, left);
         have = left;
     }
