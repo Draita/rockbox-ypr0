@@ -186,7 +186,8 @@ void box_save(void)
     if (!box_mine())
         ramlog_puts("box: no free place, this session is not recorded");
 #else
-    box_keep_live();        /* else box_start() has done that */
+    box_places_log();       /* else box_start() has done these */
+    box_keep_live();
 #endif
 
     /* Of those that were tried the least the newest one, so that one that can't

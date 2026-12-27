@@ -810,5 +810,6 @@ of them switches a protection off.
 The normal Rockbox uses that RAM for music, so it would erase what a freeze left.
 Built with `-DYPR0N_BOX_SAVER` it records nothing, but keeps its hands off
 0x40420000-0x40530000 (1.1 MB less buffer) and saves a black box at its start,
-after the check of the card and in 20 s at most. If that fails the box stays in
+after the check of the card. As the debug build: one at each start, in 20 s at most
+with the reading back, the newest first. If that fails the box stays in
 RAM, and the next try writes less.
