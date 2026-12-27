@@ -224,11 +224,30 @@ void mmu_prepare(void)
                 TTB_L2_BASE_ADDR, ranges, ARRAYLEN(ranges));
 }
 
+#define L2_REG(reg)     REG32(L2CC_BASE_ADDR + (reg))
+
+/* The control register takes a write at once, but only changes when the buffers
+ * are empty (L220 TRM, 3.3.3) */
+static bool l2_wait_control(uint32_t value)
+{
+    for (int i = 0; i < 100000; i++)
+        if ((L2_REG(L2_CACHE_CTL_REG) & 1) == value)
+            return true;
+    return false;
+}
+
 bool l2_enable(void)
 {
-#define L2_REG(reg)     REG32(L2CC_BASE_ADDR + (reg))
-    /* MBoot 0x484 and Linux's l2x0_init (kernel 0xc000b4fc) */
+    /* MBoot 0x484 and Linux's l2x0_init (kernel 0xc000b4fc). Those start with
+     * an L2 that is off. If it is still on, the write to the auxiliary register
+     * is refused (L220 TRM, 3.3.4): an abort that stays pending and ends every
+     * WFI. And the invalidate would throw away what was written meanwhile. */
     L2_REG(L2_CACHE_CTL_REG) = 0;
+    if (!l2_wait_control(0))
+    {
+        L2_REG(L2_CACHE_CTL_REG) = 1;
+        return false;
+    }
     L2_REG(L2_CACHE_AUX_CTL_REG) =
         (L2_REG(L2_CACHE_AUX_CTL_REG) & 0xfff00000) | 0x0003001b;
     L2_REG(L2_CACHE_INV_WAY_REG) = 0xff;
@@ -239,7 +258,7 @@ bool l2_enable(void)
         if ((L2_REG(L2_CACHE_INV_WAY_REG) & 0xff) == 0)
         {
             L2_REG(L2_CACHE_CTL_REG) = 1;
-            return true;
+            return l2_wait_control(1);
         }
     }
 

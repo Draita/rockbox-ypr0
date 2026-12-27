@@ -237,7 +237,17 @@ asm (
 "   bne     1b                                  \n"
 "   mvn     r0, #0                              \n"
 "   bx      lr                                  \n"
-"2: str     r3, [r0, #0x100]                    \n" /* off */
+"2: str     r3, [r0, #0x100]                    \n" /* off, but not at */
+"   mov     r2, #0x100000                       \n" /* once: wait for it */
+"1: ldr     r1, [r0, #0x100]                    \n"
+"   tst     r1, #1                              \n"
+"   beq     3f                                  \n"
+"   subs    r2, r2, #1                          \n"
+"   bne     1b                                  \n"
+"   mov     r1, #1                              \n" /* then leave it on */
+"   str     r1, [r0, #0x100]                    \n"
+"   mvn     r0, #0                              \n"
+"   bx      lr                                  \n"
 "3: mrs     r1, cpsr                            \n"
 "   cpsid   aif                                 \n"
 "   mcr     p15, 0, r3, c7, c5, 0               \n" /* drop L1 I, 4 times: */
@@ -276,6 +286,34 @@ static void take_probe(struct probe *p)
 #endif
 }
 
+/* crt0.S */
+extern volatile uint32_t abort_wanted, aborts_taken, abort_status;
+
+/* An abort that is pending ends every WFI at once, also when it is masked as it
+ * always is here. None is expected: take it, and say so in the log. There is no
+ * address, the CPU doesn't know it for an imprecise abort. */
+static void take_abort(const char *when)
+{
+    static unsigned int logged;
+    uint32_t before = aborts_taken, cpsr;
+
+    if (!(cpu_pending() & CPU_PENDING_ABORT))
+        return;
+
+    abort_wanted = 1;
+    asm volatile (
+        "mrs %0, cpsr               \n"
+        "cpsie a                    \n"
+        "nop\n nop\n nop\n nop\n nop\n nop\n nop\n nop\n"
+        "msr cpsr_cx, %0            \n"
+        : "=&r"(cpsr) : : "memory");
+    abort_wanted = 0;
+    if (logged++ < 20)
+        ramlog_printf("sleep: ABORT %s the wait, %staken, status %lx", when,
+                      aborts_taken == before ? "not " : "",
+                      (unsigned long)abort_status);
+}
+
 /* Once. Interrupts are off in the CPU, that doesn't stop them from waking. */
 static bool sleep_once(enum imx37_sleep_level level, const struct lp_regs *found)
 {
@@ -298,18 +336,20 @@ static bool sleep_once(enum imx37_sleep_level level, const struct lp_regs *found
     while_asleep.pgr = GPC_PGR;
     while_asleep.srpgc = SRPGC_ARM;
     while_asleep.empgc1 = EMPGC1_ARM;
-    /* Linux leaves the L2 on in STOP too. Whether it keeps its contents then is
-     * not known, so nothing may be in it. In WAIT it does. */
-    bool l2 = level == SLEEP_STOP &&
+    /* Linux leaves the L2 on in both. Whether it keeps its contents without
+     * power (EMPGC1) is not known, so nothing may be in it. */
+    bool l2 = level >= SLEEP_WAIT &&
               (REG32(L2CC_BASE_ADDR + L2_CACHE_CTL_REG) & 1);
     take_probe(&before_wait);
+    take_abort("before");
     int rc = sleep_wfi(l2 ? L2CC_BASE_ADDR : 0);
     take_probe(&after_wait);
     if (level >= SLEEP_WAIT)
         TZIC_DSMINT = 0;
     lp_write(found);
-    if (l2 && rc == 0)
-        l2_enable();
+    if (l2 && rc == 0 && !l2_enable())
+        ramlog_puts("sleep: L2 cache doesn't come back");
+    take_abort("after");
     return rc == 0;
 }
 
