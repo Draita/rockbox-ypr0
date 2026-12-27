@@ -1549,10 +1549,23 @@ int plugin_load(const char* plugin, const void* parameter)
 
     plugin_check_open_close__enter();
 
+#if defined(SAMSUNG_YPR0N) && defined(HAVE_ADJUSTABLE_CPU_FREQ)
+    /* A plugin built before cpu_boost was in the table (its api_size ends
+     * before that entry) can't boost by itself: full speed for its whole run.
+     * One that knows cpu_boost is left as it is. Every way out of the plugin
+     * comes back here (normal, error, USB, power off). */
+    bool boost_all = p_hdr->api_size < sizeof(struct plugin_api);
+    if (boost_all)
+        cpu_boost(true);
+#endif
 #ifdef HAVE_SUSPEND
     int rc = plugin_run(p_hdr, parameter); /* run the loaded plugin */
 #else
     int rc = p_hdr->entry_point(parameter); /* run the loaded plugin */
+#endif
+#if defined(SAMSUNG_YPR0N) && defined(HAVE_ADJUSTABLE_CPU_FREQ)
+    if (boost_all)
+        cpu_boost(false);
 #endif
 
     /* unlock the tree and restore the dirfilter pointer */
