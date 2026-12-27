@@ -328,10 +328,11 @@ void cpu_pauses_file(void)
     if (!sdguard_on_nowait())
         return;
 #endif
+    if (file_exists(PAUSES_FILE) == pauses_on)
+        return;
     if (!pauses_on)
     {
-        if (file_exists(PAUSES_FILE))
-            remove(PAUSES_FILE);
+        remove(PAUSES_FILE);
         return;
     }
     int fd = open(PAUSES_FILE, O_WRONLY|O_CREAT|O_TRUNC, 0666);

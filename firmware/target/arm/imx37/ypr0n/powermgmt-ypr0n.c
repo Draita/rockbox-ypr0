@@ -356,6 +356,17 @@ static bool charger_set(int value)
 }
 
 /* With every look at register 0x25 (value, or an error < 0) */
+/* What 0x19.1 says before anything is written. On the player it seems to follow
+ * the cable, not what was written. */
+static void charger_look(const char *cable)
+{
+    static int logged;
+
+    if (logged++ < 100)     /* a loose cable */
+        ramlog_printf("charger: cable %s, 19.1 reads %x", cable,
+                      ascodec_read_charger());
+}
+
 static void charger_step(int status)
 {
     static long next, last, full_since, out_since, on_at, failed_at;
@@ -382,7 +393,10 @@ static void charger_step(int status)
     if (out >= 2)
     {
         if (charger != CABLE_OUT)
+        {
+            charger_look("out");
             out_since = now;
+        }
         else if (TIME_AFTER(now, out_since + HZ*60))
             used = 0;           /* not after every hiccup of a loose cable */
         charger = CABLE_OUT;
@@ -431,6 +445,7 @@ static void charger_step(int status)
     else if (charger == CABLE_OUT && in >= 6 && charger_is == CHARGER_LOW &&
              (!was_on || TIME_AFTER(now, on_at + HZ*10)))
     {
+        charger_look("in");
         if (used >= CHARGE_LIMIT * HZ)
             charger_stop("time limit", used);
         else
