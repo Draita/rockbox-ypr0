@@ -35,6 +35,8 @@
 #include "mmu-imx37.h"
 #include "ramlog.h"
 #include "crash-ypr0n.h"
+#include "marker-ypr0n.h"
+#include "sleep-imx37.h"
 #include "sd-target.h"
 #include "power.h"
 #include "powermgmt.h"
@@ -160,8 +162,26 @@ static int find(const char *text, int from, int end, const char *what)
 
 /* Before anything new goes in the log, which may push out the old. That runs
  * on the few kB of the last start, uncached: some milliseconds. */
+#ifdef YPR0N_IDLE_WFI_SAFE
+static enum { PAUSES_FINE, PAUSES_RESET, PAUSES_HUNG } pauses;
+static bool ram_lost, pauses_on;
+
+static void look_at_pauses(bool watchdog)
+{
+    volatile uint32_t *mark = (uint32_t *)UNCACHED_ADDR(PAUSE_ADDR);
+
+    if (*mark == PAUSE_MAGIC)
+        pauses = watchdog ? PAUSES_HUNG : PAUSES_RESET;
+    *mark = 0;
+    ram_lost = !ramlog_find();
+}
+#endif
+
 void crash_look(bool watchdog)
 {
+#ifdef YPR0N_IDLE_WFI_SAFE
+    look_at_pauses(watchdog);
+#endif
     static const struct { const char *text, *reason; } signs[] =
     {
         { "*PANIC*", "panic" },
@@ -298,6 +318,56 @@ static void save_log(void)
         ramlog_puts(log_waits);
 }
 
+#ifdef YPR0N_IDLE_WFI_SAFE
+/* On the card from the first pauses to a normal end, for if the memory was
+ * without power in between: Power held for 15 s does that */
+#define PAUSES_FILE     ROCKBOX_DIR "/cpu-pauses.on"
+
+static void pauses_file(void)
+{
+#ifdef HAVE_GUARDED_WRITES
+    if (!sdguard_on_nowait())
+        return;
+#endif
+    if (!pauses_on)
+    {
+        if (file_exists(PAUSES_FILE))
+            remove(PAUSES_FILE);
+        return;
+    }
+    int fd = open(PAUSES_FILE, O_WRONLY|O_CREAT|O_TRUNC, 0666);
+    if (fd >= 0)
+        close(fd);
+}
+
+void cpu_pauses_set(bool on, bool by_user)
+{
+    static bool looked;
+
+    if (!looked && !by_user)
+    {
+        if (pauses == PAUSES_FINE && ram_lost && file_exists(PAUSES_FILE))
+            pauses = PAUSES_RESET;
+        if (pauses != PAUSES_FINE)
+            ramlog_printf("idle: the player %s in a pause of the CPU, none now",
+                          pauses == PAUSES_HUNG ? "hung" : "was perhaps reset");
+    }
+    looked = true;
+    if (by_user)
+        pauses = PAUSES_FINE;
+    pauses_on = on && pauses == PAUSES_FINE;
+    imx37_idle_allow(pauses_on);
+    if (by_user)
+        pauses_file();
+}
+
+bool cpu_pauses_checked(void)
+{
+    pauses_file();
+    return pauses == PAUSES_HUNG;
+}
+#endif
+
 #define LINES_FILE      ROCKBOX_DIR "/native-log.txt"
 #define LINES_OLD       ROCKBOX_DIR "/native-log-old.txt"
 #define LINES_MAX       0x100000
@@ -353,6 +423,10 @@ void native_log_save(void)
 
 void crash_switch_off(void)
 {
+#ifdef YPR0N_IDLE_WFI_SAFE
+    pauses_on = false;
+    pauses_file();
+#endif
     native_log_save();
     if (sd_ypr0n_errors())
         save_log();

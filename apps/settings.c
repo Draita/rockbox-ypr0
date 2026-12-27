@@ -81,6 +81,9 @@
 #ifdef HAVE_GENERAL_PURPOSE_LED
 #include "led-general-purpose.h"
 #endif
+#ifdef YPR0N_IDLE_WFI_SAFE
+#include "crash-ypr0n.h"
+#endif
 
 #ifndef __PCTOOL__
 #include "open_plugin.h"
@@ -1235,6 +1238,9 @@ void settings_apply(bool read_disk)
 #endif
 #if defined(USB_ENABLE_AUDIO) || defined(HAVE_HOST_USB_AUDIO)
     usb_set_audio(global_settings.usb_audio);
+#endif
+#ifdef YPR0N_IDLE_WFI_SAFE
+    cpu_pauses_set(global_settings.cpu_pauses, false);
 #endif
 #if defined(HAVE_GENERAL_PURPOSE_LED)
     led_hw_on();

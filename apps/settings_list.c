@@ -75,6 +75,14 @@
 #include "iap-usb.h"
 
 #include "voice_thread.h"
+#ifdef YPR0N_IDLE_WFI_SAFE
+#include "crash-ypr0n.h"
+
+static void cpu_pauses_chosen(bool on)
+{
+    cpu_pauses_set(on, true);
+}
+#endif
 
 #if defined(DX50) || defined(DX90)
 #include "governor-ibasso.h"
@@ -2543,6 +2551,11 @@ const struct settings_list settings[] = {
 
 #if defined(USB_ENABLE_STORAGE) && defined(HAVE_MULTIDRIVE)
     OFFON_SETTING(0, usb_skip_first_drive, LANG_USB_SKIP_FIRST_DRIVE, false, "usb skip first drive", usb_set_skip_first_drive),
+#endif
+
+#ifdef YPR0N_IDLE_WFI_SAFE
+    OFFON_SETTING(0, cpu_pauses, LANG_CPU_PAUSES, true, "cpu pauses",
+                  cpu_pauses_chosen),
 #endif
 
     /* Customizable list */

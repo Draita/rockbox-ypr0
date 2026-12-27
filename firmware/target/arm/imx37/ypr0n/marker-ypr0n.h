@@ -24,6 +24,11 @@
  * before Linux looks at it: what is still there at the next start has failed.
  * The same numbers as in utils/ypr0tools/guard/guard.h, which has the rest. */
 #define MARKER_ADDR     0x4041f800  /* behind everything the RAM log uses */
+/* This while the CPU is stopped in imx37_idle(), otherwise 0. A start that
+ * finds it: the player was reset in there. */
+#define PAUSE_ADDR      0x4041fc00
+#define PAUSE_MAGIC     0x49465730  /* "0WFI" in memory */
+
 #define MARKER_MAGIC    0x4b4d3052  /* "R0MK" in memory */
 
 #define STEP_NONE       0           /* all is well */

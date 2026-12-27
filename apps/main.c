@@ -674,6 +674,13 @@ void sdguard_checked(void)
         if (player_name_later)
             write_player_name();
         settings_rename_temps();
+#ifdef YPR0N_IDLE_WFI_SAFE
+        if (cpu_pauses_checked())
+        {
+            global_settings.cpu_pauses = false;
+            settings_save();
+        }
+#endif
     }
     status_save_later = player_name_later = false;
 }

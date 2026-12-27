@@ -969,6 +969,9 @@ struct user_settings
 #if defined(USB_ENABLE_AUDIO) && defined(SAMSUNG_YPR0N)
     int usb_audio;
 #endif
+#ifdef YPR0N_IDLE_WFI_SAFE
+    bool cpu_pauses;
+#endif
 };
 
 /* global settings */

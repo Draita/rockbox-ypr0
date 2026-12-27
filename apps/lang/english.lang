@@ -17449,3 +17449,20 @@
     suspend: "Storage is read-only. Restart the player."
   </voice>
 </phrase>
+<phrase>
+  id: LANG_CPU_PAUSES
+  desc: system settings, the processor stops while it has nothing to do
+  user: core
+  <source>
+    *: none
+    samsungypr0n: "CPU Pauses when Idle"
+  </source>
+  <dest>
+    *: none
+    samsungypr0n: "CPU Pauses when Idle"
+  </dest>
+  <voice>
+    *: none
+    samsungypr0n: "CPU Pauses when Idle"
+  </voice>
+</phrase>

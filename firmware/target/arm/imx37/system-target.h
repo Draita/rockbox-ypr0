@@ -29,11 +29,11 @@
 #ifdef YPR0N_IDLE_WFI
 #error It hung on the player. YPR0N_IDLE_WFI_SAFE has the L1 caches off.
 #endif
-#if defined(YPR0N_IDLE_WFI_SAFE) && defined(YPR0N_CPUFREQ)
-#error Not yet: if the CPU hangs at 200 MHz, the watchdog resets it at 0.85 V
-#endif
-
 #ifdef YPR0N_CPUFREQ
+/* For each idle, with interrupts off. wfi: the CPU could stop now, as far as
+ * the cable and the sound go. Returns whether the voltage is high enough: a CPU
+ * that hangs is reset by the watchdog at the voltage it has. */
+bool cpufreq_idle(bool wfi);
 #define CPUFREQ_DEFAULT     200000000
 #define CPUFREQ_NORMAL      200000000
 #else

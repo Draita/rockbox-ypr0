@@ -63,12 +63,23 @@ static void problem(const char *what)
     stay_fast = true;
 }
 
+static bool voltage_is_high(void)
+{
+    return (GPIO1_DR & VOLTAGE_PIN) && (GPIO1_GDIR & VOLTAGE_PIN);
+}
+
+static uint32_t raised_at;
+
 static void set_voltage(bool high)
 {
     /* Interrupts use other pins of it, and wdt_tick() can make it fast */
     int oldlevel = disable_irq_save();
     if (high)
+    {
+        if (!voltage_is_high())
+            raised_at = usec_timer();
         GPIO1_DR |= VOLTAGE_PIN;
+    }
     else if (cpu_frequency == slow.hz)
         GPIO1_DR &= ~VOLTAGE_PIN;
     restore_irq(oldlevel);
@@ -191,7 +202,9 @@ static void set_frequency(long frequency)
             problem("clocks not as expected");
         else if (set_pll(&slow))
         {
+#ifndef YPR0N_IDLE_WFI_SAFE /* else cpufreq_idle() */
             set_voltage(false);
+#endif
             return;
         }
     }
@@ -205,6 +218,43 @@ static void set_frequency(long frequency)
         for (int i = 0; i < 3 && !set_pll(&fast); i++);
     }
 }
+
+#ifdef YPR0N_IDLE_WFI_SAFE
+/* At 200 MHz there are two ways to save: stop the CPU when it has nothing to
+ * do, at 1.05 V, or let it run on at 0.85 V. Stopping saves far more, so the
+ * low voltage is for when that can't be: with a cable, or while the CPU feeds
+ * the sound. Changed after a second of the same, not for each pause. */
+#define SETTLE_US       1000000
+#define RAISE_US        300         /* as in set_frequency() */
+
+bool cpufreq_idle(bool wfi)
+{
+    static bool last, refused;
+    static uint32_t since;
+    uint32_t now = usec_timer();
+
+    if (wfi != last)
+    {
+        last = wfi;
+        since = now;
+    }
+    if (now - since >= SETTLE_US)
+    {
+        if (!wfi && !stay_fast && cpu_frequency == slow.hz)
+            set_voltage(false);
+        else if (wfi && !voltage_is_high())
+        {
+            set_voltage(true);
+            if (!voltage_is_high() && !refused)
+            {
+                refused = true;
+                ramlog_puts("idle: no pauses, the voltage pin isn't set");
+            }
+        }
+    }
+    return voltage_is_high() && now - raised_at >= RAISE_US;
+}
+#endif
 
 /* Going fast for good sets for_good first and the voltage after it: an
  * interrupt in between that also calls this with 0 (a restart) would find

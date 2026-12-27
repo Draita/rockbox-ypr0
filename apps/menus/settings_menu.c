@@ -456,11 +456,17 @@ MAKE_MENU(usb_menu, ID2P(LANG_USB_MENU), 0, Icon_NOICON,
 #ifdef HAVE_SUSPEND
 MENUITEM_SETTING(sleep_on_power, &global_settings.sleep_on_power, NULL);
 #endif
+#ifdef YPR0N_IDLE_WFI_SAFE
+MENUITEM_SETTING(cpu_pauses, &global_settings.cpu_pauses, NULL);
+#endif
 
 MAKE_MENU(system_menu, ID2P(LANG_SYSTEM),
           0, Icon_System_menu,
 #ifdef HAVE_SUSPEND
             &sleep_on_power,
+#endif
+#ifdef YPR0N_IDLE_WFI_SAFE
+            &cpu_pauses,
 #endif
 #if (BATTERY_CAPACITY_INC > 0) || defined(HAVE_USB_CHARGING_ENABLE)
             &battery_menu,

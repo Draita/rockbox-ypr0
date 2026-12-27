@@ -31,6 +31,7 @@
 #include "pcm-ypr0n.h"
 #include "ramlog.h"
 #include "sleep-imx37.h"
+#include "marker-ypr0n.h"
 #include "srtc-imx37-internal.h"
 
 /** Registers. Names and bits as in the BSP's crm_regs.h and rtc-mxc_v2.c **/
@@ -288,17 +289,35 @@ static bool far_enough(uint32_t at)
     return (int32_t)(at - GPTCNT) >= IDLE_LEAST_US;
 }
 
+static bool idle_allowed;
+
+void imx37_idle_allow(bool on)
+{
+    if (on != idle_allowed)
+        ramlog_printf("idle: pauses %s", on ? "on" : "off");
+    idle_allowed = on;
+}
+
 void imx37_idle(void)
 {
     /* With a cable there is no battery to save, and the sound card gets 1000
      * packets a second */
-    if (pcm_ypr0n_by_cpu() || gpio_read(1, 26) ||
-        !(GPT_IR & GPT_OF1) || !far_enough(GPT_OCR1) ||
+    bool wfi = idle_allowed && !pcm_ypr0n_by_cpu() && !gpio_read(1, 26);
+
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+    /* Never at 0.85 V */
+    if (!cpufreq_idle(wfi))
+        return;
+#endif
+    if (!wfi || !(GPT_IR & GPT_OF1) || !far_enough(GPT_OCR1) ||
         ((GPT_IR & GPT_OF2) && !far_enough(GPT_OCR2)))
         return;
 
+    volatile uint32_t *mark = (uint32_t *)UNCACHED_ADDR(PAUSE_ADDR);
     uint32_t start = GPTCNT;
+    *mark = PAUSE_MAGIC;
     sleep_wfi(0);
+    *mark = 0;
     uint32_t us = GPTCNT - start;
 
     idle.waits++;
