@@ -1271,7 +1271,7 @@ void action_buttons_released(void)
 {
     action_last.button = BUTTON_REL;
     action_last.wait_for_release = false;
-    button_clear_queue();
+    button_clear_pressed(); /* not the system events: a USB cable that came in while asleep */
 }
 #endif
 

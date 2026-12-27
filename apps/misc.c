@@ -669,7 +669,7 @@ static long sleep_player(void (*callback)(void *), void *parameter)
         if (started)
             action_buttons_released();
         else
-            button_clear_queue();
+            button_clear_pressed();
     }
     else if (writable)
         msg_id = -1; /* a real power off came in between, it is in the queue */
