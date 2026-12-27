@@ -34,18 +34,21 @@
 
 #define SWITCH_FILE "/.rocknative/debug/debug.txt"
 
-/* As the normal build with the same options, but those of SW_RISKY are always off:
- * a build that stops the CPU when idle froze on a player. */
-#define SW_IDLE     (1u << SW_IDLE_WFI | 1u << SW_IDLE_PLAIN)
+/* As the normal build with the same options */
 #ifdef YPR0N_DEEPSLEEP
 #define DEEP_DEFAULT (1u << SW_DEEP_SLEEP)
 #else
 #define DEEP_DEFAULT 0
 #endif
+#ifdef YPR0N_CPUFREQ
+#define SLOW_DEFAULT (1u << SW_CPU_SLOW)
+#else
+#define SLOW_DEFAULT 0
+#endif
 /* Names: box_switch_name() */
 #define DEFAULTS    (1u << SW_MEMORY_CHECK | 1u << SW_FAST_EVENTS | \
                      1u << SW_SD_DETAIL | 1u << SW_USB_CONSOLE | \
-                     DEEP_DEFAULT)
+                     DEEP_DEFAULT | SLOW_DEFAULT)
 
 struct kept { uint32_t magic, values, check; };
 #define KEPT        ((volatile struct kept *)BOX_AT(BOX_SWITCHES))
@@ -65,12 +68,8 @@ uint32_t box_switch_values(void)
     return values;
 }
 
-static bool drop_idle, dropped;
-
 static uint32_t with(uint32_t v, enum box_switch s, bool on)
 {
-    if (on && (SW_RISKY >> s & 1))
-        v &= ~SW_RISKY;
     return (v & ~(1u << s)) | (uint32_t)on << s;
 }
 
@@ -92,10 +91,9 @@ void box_switches_start(void)
     uint32_t v = KEPT->values;
 
     mutex_init(&one);
-    drop_idle = box_idle_hung();
     if (KEPT->magic == KEPT_MAGIC && KEPT->check == KEPT_CHECK(v) &&
-        v < 1u << SW_COUNT && !((v & SW_RISKY) & ((v & SW_RISKY) - 1)))
-        use(drop_idle ? v & ~SW_IDLE : v, "switches of the last start");
+        v < 1u << SW_COUNT)
+        use(v, "switches of the last start");
     else
         use(DEFAULTS, "default switches");
 }
@@ -181,15 +179,6 @@ static void read_file(void)
         }
     }
 
-    /* Once at each start: whoever switches it on again after that gets it */
-    if (drop_idle && (v & SW_IDLE))
-    {
-        v &= ~SW_IDLE;
-        dropped = true;
-        ramlog_puts("debug: IDLE STOPS CPU IS OFF AGAIN, the last session hung");
-    }
-    drop_idle = false;
-
     KEPT->magic = 0;
     KEPT->values = v;
     KEPT->check = KEPT_CHECK(v);
@@ -219,16 +208,4 @@ bool box_switch_set(enum box_switch s, bool on)
     }
     mutex_unlock(&one);
     return good;
-}
-
-/* The card can't be written yet when the switches are read */
-bool box_idle_dropped(void)
-{
-    mutex_lock(&one);
-    const bool was = dropped;
-    if (dropped && !write_file(values))
-        ramlog_puts("debug: it is still on in debug.txt, that can't be written");
-    dropped = false;
-    mutex_unlock(&one);
-    return was;
 }

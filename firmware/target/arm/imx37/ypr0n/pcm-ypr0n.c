@@ -131,7 +131,7 @@ static void log_end(const char *who)
                       "longest wait %lu us", seconds, who,
                       pcm_ypr0n_stats.underruns - log_underruns,
                       pcm_ypr0n_stats.longest);
-#if defined(YPR0N_IDLE_WFI_SAFE) || defined(YPR0N_DEBUG)
+#ifdef YPR0N_IDLE_WFI_SAFE
     if (seconds >= 10)
         imx37_idle_log();
 #endif

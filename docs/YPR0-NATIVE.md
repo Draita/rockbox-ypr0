@@ -806,25 +806,20 @@ whole box is lost.
 | Switch | Default | |
 |---|---|---|
 | `charge 350 mA` | off | on: 350 mA. Off: 55 mA |
-| `idle stops cpu` | off | on: WFI when idle, with the L1 caches off, not with a cable in (`imx37_idle()`). **It can freeze the player**, to test only |
-| `idle stops cpu l1 on` | off | the same as a build did that **froze the player**, for comparing the two |
 | `usb audio` | off | on: the setting counts. Off: always the drive |
 | `deep sleep` | as built | on: level 3. Off: level 1 |
 | `memory check` | on | code, constants, free RAM and stacks, a round in some seconds |
 | `fast events` | on | thread switches, interrupts, clock gates |
-| `cpu saves power` | off | only in a build with `-DYPR0N_CPUFREQ`. On: 200 MHz at 0.85 V when there is little to do. Off: always 532 MHz at 1.05 V. Works at the next change of speed |
+| `cpu saves power` | as built | with `-DYPR0N_CPUFREQ`. On: 200 MHz when there is little to do. Off: always 532 MHz at 1.05 V. Works at the next change of speed |
 | `usb console` | on | with a PC it is a serial port, see below. Off: the PC gets the card |
 | `sd detail` | on | steps of a card command, data blocks. Off: only begin and end of a command, nothing between the data words |
 
 A line that isn't understood makes the whole file invalid: then the defaults. None
 of them switches a protection off.
 
-Of the two `idle` switches and `cpu saves power` only one is ever on, the last one: a
-CPU that hangs in the wait is reset at the voltage that it has, so that must be the
-high one. The wait also looks at the clock and the voltage itself. After a session
-that hung with an `idle` switch on both are off again at the next start, also in the
-file, and the start screen tells. That needs the RAM: not after 15 s of Power or an
-empty battery. These three and `usb console` can't be changed by the USB console; in
+The CPU's pauses (`-DYPR0N_IDLE_WFI_SAFE`) have no switch here: that is the setting
+"CPU pauses", with its own guard, as in the normal build. The report says if the CPU
+hung in one. `cpu saves power` and `usb console` can't be changed by the USB console; in
 the menu they ask for Select on the player itself.
 
 The normal Rockbox uses that RAM for music, so it would erase what a freeze left.

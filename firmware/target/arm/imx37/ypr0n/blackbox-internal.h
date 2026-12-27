@@ -116,7 +116,7 @@ struct box_head
     uint32_t event_ns;                  /* what one costs, measured */
 };
 #define BOX_MAGIC       0x584f4252      /* "RBOX" in memory */
-#define BOX_LAYOUT      3               /* another number for any change here, or
+#define BOX_LAYOUT      4               /* another number for any change here, or
                                          * of the enums in blackbox-ypr0n.h */
 
 struct box_bank

@@ -22,7 +22,7 @@
  * 2 it waits for ever, 3 a loop with interrupts off, 4 an I2C transfer, 5 a
  * command to the card, 6 back from sleep, 7 a loop in an interrupt, 9 the card's
  * data port, 8 a crash (a write to code, the MMU refuses it), 10 a write to a fixed place in free memory, no hang,
- * 11 test-guard.c, no hang, 0 nothing.
+ * 11 test-guard.c, no hang, 12 a pause of the CPU when idle, 0 nothing.
  * Only the first session does that; the ones after it switch off after 12 s. */
 
 #include "config.h"

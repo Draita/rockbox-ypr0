@@ -306,6 +306,18 @@ void box_switch(const struct thread_entry *to)
     }
 }
 
+/* Around the wait itself */
+void box_wfi(bool waits)
+{
+    if (mine)
+        LIVE->wfi = waits;
+    slept = true;
+    box_drain();
+#if defined(BOX_TEST) && BOX_TEST == 12  /* as if the CPU didn't come back */
+    while (waits && box_test_now);
+#endif
+}
+
 /* As both versions of core_sleep() in system-arm-classic.h, interrupts off */
 void box_idle(void)
 {
@@ -314,19 +326,9 @@ void box_idle(void)
         is_idle = true;
         LIVE->thread = now_running | 0x100;
     }
-    if (box_stops_cpu() && cpu_is_fast())
-    {
-        if (mine)
-            LIVE->wfi = 1;
-        slept = true;
-        if (box_on(SW_IDLE_WFI))
-            imx37_idle();
-        else
-            asm volatile ("mcr p15, 0, %0, c7, c10, 4 \n"
-                          "mcr p15, 0, %0, c7, c0, 4 \n" : : "r"(0));
-        if (mine)
-            LIVE->wfi = 0;
-    }
+#ifdef YPR0N_IDLE_WFI_SAFE
+    imx37_idle();
+#endif
     enable_irq();
     asm volatile ("nop\n nop\n nop\n nop\n");
     memcheck_step();

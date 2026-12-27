@@ -61,10 +61,7 @@ static int switch_pressed(int action, struct gui_synclist *lists)
 
         if (SW_BY_HAND >> s & 1)
         {
-            if (on && (s == SW_IDLE_WFI || s == SW_IDLE_PLAIN))
-                splash(0, "This can freeze the player. "
-                          "Press Select on the player to do it");
-            else if (!on && s == SW_USB_CONSOLE)
+            if (!on && s == SW_USB_CONSOLE)
                 splash(0, "A PC can then change all on the card. "
                           "Press Select on the player to do it");
             else
@@ -123,8 +120,6 @@ void box_menu(void)
                         "Show last black box", "Switches");
     int selected = 0;
 
-    if (box_idle_dropped())
-        splash(HZ*4, "The last session hung: \"idle stops cpu\" is off again");
     while (1)
     {
         last_press = current_tick;
