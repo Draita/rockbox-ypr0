@@ -808,7 +808,7 @@ whole box is lost.
 | `charge 350 mA` | off | on: 350 mA. Off: 55 mA |
 | `usb audio` | off | on: the setting counts. Off: always the drive |
 | `deep sleep` | as built | on: level 3. Off: level 1 |
-| `memory check` | on | code, constants, free RAM and stacks, a round in some seconds |
+| `memory check` | on | code, constants, free RAM and stacks, when idle: a round in some 6 s, with the CPU pauses about a minute |
 | `fast events` | on | thread switches, interrupts, clock gates |
 | `cpu saves power` | as built | with `-DYPR0N_CPUFREQ`. On: 200 MHz when there is little to do. Off: always 532 MHz at 1.05 V. Works at the next change of speed |
 | `usb console` | on | with a PC it is a serial port, see below. Off: the PC gets the card |
