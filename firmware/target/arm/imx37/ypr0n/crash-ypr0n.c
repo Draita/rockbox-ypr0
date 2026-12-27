@@ -52,6 +52,7 @@ static const char forced[] = "forced off";
 static const char log_waits[] = "log: waits";
 static const char log_saving[] = "log: saving";
 static const char log_saved[] = "log: saved";
+static const char log_failed[] = "log: not saved";
 
 #define LOG_FILE        ROCKBOX_DIR "/last-log.txt"
 static bool keep_log;           /* the last session's is worth saving */
@@ -189,8 +190,10 @@ void crash_look(bool watchdog)
      * if the last one could not save it. Not if saving is what went wrong. */
     if ((complete || len > RAMLOG_TEXT_SIZE / 2) &&
         (find(text, from, end, log_saving) < 0 ||
-         find(text, from, end, log_saved) >= 0))
+         find(text, from, end, log_saved) >= 0 ||
+         find(text, from, end, log_failed) >= 0))
         keep_log = find(text, from, end, log_waits) >= 0 ||
+                   find(text, from, end, log_failed) >= 0 ||
                    find(text, from, end, forced) >= 0 ||
                    (find(text, from, end, "\npower off") < 0 &&
                     find(text, from, end, "\nrestart") < 0);
@@ -284,7 +287,7 @@ static void save_log(void)
             good = write(fd, copy, len) == len;
             good = close(fd) == 0 && good;
         }
-        ramlog_puts(good ? log_saved : "log: not saved");
+        ramlog_puts(good ? log_saved : log_failed);
     }
 #endif
     if (fd < 0)

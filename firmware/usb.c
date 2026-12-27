@@ -123,6 +123,11 @@ static bool usb_serial = false;
 #ifdef USB_ENABLE_AUDIO
 static int usb_audio = 0;
 #endif
+#if defined(YPR0N_USB_AUDIO) && defined(USB_ENABLE_AUDIO) && defined(USB_ENABLE_STORAGE)
+/* One at a time: the usb-dac setting "always" means sound card, the rest
+ * (default "never") the drive. The card is only given to a PC as a drive. */
+#define YPR0N_CARD_AS_SOUND (usb_audio == 1)
+#endif
 static bool usb_host_present = false;
 static int usb_num_acks_to_expect = 0;
 static uint32_t usb_broadcast_seqnum = 0x80000000;
@@ -217,7 +222,7 @@ static inline void usb_configure_drivers(int for_state)
         usb_core_enable_driver(USB_DRIVER_MASS_STORAGE, false);
 #endif
 #ifdef USB_ENABLE_HID
-#ifdef USB_ENABLE_CHARGING_ONLY
+#if defined(USB_ENABLE_CHARGING_ONLY) || defined(YPR0N_CARD_AS_SOUND)
         usb_core_enable_driver(USB_DRIVER_HID, false);
 #else
         usb_core_enable_driver(USB_DRIVER_HID, true);
@@ -227,7 +232,11 @@ static inline void usb_configure_drivers(int for_state)
         usb_core_enable_driver(USB_DRIVER_SERIAL, usb_serial);
 #endif
 #ifdef USB_ENABLE_AUDIO
+#ifdef YPR0N_CARD_AS_SOUND
+        usb_core_enable_driver(USB_DRIVER_AUDIO, YPR0N_CARD_AS_SOUND);
+#else
         usb_core_enable_driver(USB_DRIVER_AUDIO, (usb_audio == 1) || (usb_audio == 2)); // while "always" or "only in charge-only mode"
+#endif
 #endif /* USB_ENABLE_AUDIO */
 #ifdef USB_ENABLE_IAP
         usb_core_enable_driver(USB_DRIVER_IAP, false);
@@ -243,16 +252,28 @@ static inline void usb_configure_drivers(int for_state)
 
     case USB_INSERTED:
 #ifdef USB_ENABLE_STORAGE
+#ifdef YPR0N_CARD_AS_SOUND
+        usb_core_enable_driver(USB_DRIVER_MASS_STORAGE, !YPR0N_CARD_AS_SOUND);
+#else
         usb_core_enable_driver(USB_DRIVER_MASS_STORAGE, true);
 #endif
+#endif
 #ifdef USB_ENABLE_HID
+#ifdef YPR0N_CARD_AS_SOUND
+        usb_core_enable_driver(USB_DRIVER_HID, false); /* one class at a time */
+#else
         usb_core_enable_driver(USB_DRIVER_HID, usb_hid);
+#endif
 #endif
 #ifdef USB_ENABLE_SERIAL
         usb_core_enable_driver(USB_DRIVER_SERIAL, usb_serial);
 #endif
 #ifdef USB_ENABLE_AUDIO
+#ifdef YPR0N_CARD_AS_SOUND
+        usb_core_enable_driver(USB_DRIVER_AUDIO, YPR0N_CARD_AS_SOUND);
+#else
         usb_core_enable_driver(USB_DRIVER_AUDIO, (usb_audio == 1) || (usb_audio == 3)); // while "always" or "only in mass-storage mode"
+#endif
 #endif /* USB_ENABLE_AUDIO */
 #ifdef USB_ENABLE_IAP
         usb_core_enable_driver(USB_DRIVER_IAP, true);

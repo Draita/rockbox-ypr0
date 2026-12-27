@@ -748,6 +748,13 @@ bool sdmmc_host_can_restart(void)
             break;
         if (!esdhc.abort)
             esdhc_submit_command(NULL, &cmd, NULL);
+        else
+        {
+            /* It was out, and the controller was reset then: there is no clock
+             * and no command. 80 clocks harm no card, whatever it is doing. */
+            esdhc_set_clock(SDMMC_BUS_CLOCK_IDENT);
+            esdhc_set_power_enabled(NULL, true);
+        }
         if (!esdhc.storing || (ESDHC_PRSSTAT & PRS_DAT0_HIGH))
             break;
         if (gave_up || TIME_AFTER(current_tick, end))

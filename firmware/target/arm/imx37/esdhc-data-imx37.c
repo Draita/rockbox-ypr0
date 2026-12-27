@@ -287,8 +287,9 @@ int esdhc_write_data(const struct sdmmc_host_command *cmd)
         /*
          * PRS_WRITE_READY means that there is room for a piece. It may still
          * be the one of the piece before: IRQ_WRITE_READY tells that there is
-         * room again. Without it a millisecond is long enough to believe the
-         * first one.
+         * room again. It comes for the first piece as well: the first bit is
+         * 0 when idle. No guess without it: what is written to a full FIFO is
+         * lost, and the card may get wrong data with a good CRC.
          */
         esdhc_patience_start(&p, LIMIT_WRITE_BUSY);
         for (;;)
@@ -297,7 +298,7 @@ int esdhc_write_data(const struct sdmmc_host_command *cmd)
             if (status & IRQ_DATA_ERRORS)
                 return data_error(status);
             if ((ESDHC_PRSSTAT & PRS_WRITE_READY) &&
-                ((status & IRQ_WRITE_READY) || p.waited > 1000))
+                (status & IRQ_WRITE_READY))
                 break;
             if (!esdhc_patience_wait(&p, true))
                 return data_error(status);

@@ -421,6 +421,8 @@ const char * sdg_check_folder(uint32_t c, int *twins, uint32_t *sector,
             return broken;
         if (end && !ours)
             break;
+        if (sdg_too_slow())     /* a big folder is slow too */
+            return sdguard_slow;
 
         /* Ours are read to the end, others mostly end soon: 4 sectors, then as
          * much again as there was */
