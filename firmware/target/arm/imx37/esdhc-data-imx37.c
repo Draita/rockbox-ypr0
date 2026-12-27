@@ -316,6 +316,9 @@ int esdhc_write_data(const struct sdmmc_host_command *cmd)
             yield();
     }
 
+#if defined(YPR0N_USB) && !defined(BOOTLOADER)
+    sdmmc_last_word_us = usec_timer();  /* for the USB log line */
+#endif
     /* the answer to the last block, and the end of the time it takes */
     esdhc_patience_start(&p, LIMIT_WRITE_BUSY);
     while (!((status = ESDHC_IRQSTAT) & (IRQ_DATA_DONE | IRQ_DATA_ERRORS)))

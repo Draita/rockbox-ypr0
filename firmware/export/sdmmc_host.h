@@ -453,4 +453,18 @@ void sdmmc_host_set_window(struct sdmmc_host *host, sector_t start,
                            sector_t count) INIT_ATTR;
 #endif
 
+#if defined(YPR0N_USB) && !defined(BOOTLOADER)
+/* The wait for the card after each write (the time of the status asks), for
+ * the USB session's log line: usb_storage.c clears it at the start of a
+ * session and reads it at the end. */
+struct sdmmc_busy_stat
+{
+    uint32_t count;             /* writes */
+    uint32_t total_us, longest_us;
+    uint32_t under_1ms, under_10ms, under_30ms, over_30ms;
+};
+extern struct sdmmc_busy_stat sdmmc_busy_stat;
+extern unsigned long sdmmc_last_word_us;  /* set by the driver at the last word */
+#endif
+
 #endif /* __SDMMC_HOST_H__ */

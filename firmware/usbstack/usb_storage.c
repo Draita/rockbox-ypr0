@@ -25,6 +25,10 @@
 /*#define LOGF_ENABLE*/
 #include "logf.h"
 #include "storage.h"
+#if defined(YPR0N_USB) && !defined(BOOTLOADER)
+#include "sdmmc_host.h"
+#include "ramlog.h"
+#endif
 #include "disk.h"
 #include "fs_defines.h"
 /* Needed to get at the audio buffer */
@@ -197,6 +201,84 @@
 #define lun_write_sectors(lun, start, count, buf) \
     storage_write_sectors(IF_MD(lun,) start, count, buf)
 #endif
+
+#if defined(YPR0N_USB) && !defined(BOOTLOADER)
+#define USB_STATS
+/* What a USB session did, in one line at its end (ramlog_printf(); it reaches
+ * last-log.txt the way the rest of the log does, nothing is written to the
+ * card for it). Only counters, in the USB thread: the time of every call to
+ * the card, and the time between two calls of this driver, which is the
+ * time the PC takes. The time of a session is the sum of the parts. */
+struct usb_acc { uint32_t ms, us; };
+
+static struct usb_stats
+{
+    bool started;
+    unsigned long t_start, t_exit;
+    int exit_kind;                  /* what was asked at the last exit */
+    struct usb_acc handler;         /* inside usb_storage_transfer_complete */
+    struct usb_acc wait_wdata;      /* nothing to do, a write waits for data */
+    struct usb_acc wait_rdata;      /* a read waits for the PC to take it */
+    struct usb_acc wait_other;      /* between commands, and the rest */
+    struct usb_acc wr_call, rd_call;/* inside the calls to the card */
+    uint32_t wr_n, wr_kb, wr_unal, wr_small;
+    uint32_t rd_n, rd_kb, rd_unal, rd_small;
+} us_stat;
+
+static void us_add(struct usb_acc *a, unsigned long us)
+{
+    a->us += us;
+    a->ms += a->us / 1000;
+    a->us %= 1000;
+}
+
+/* Count the sectors of one call to the card: kB, not on a 64 kB, under 16 kB */
+static void us_count(uint32_t *n, uint32_t *kb, uint32_t *unal,
+                     uint32_t *small, sector_t start, int count)
+{
+    (*n)++;
+    *kb += (unsigned int)count / 2;
+    if (start % 128)
+        (*unal)++;
+    if (count < 32)
+        (*small)++;
+}
+
+static int us_read(int lun, sector_t start, int count, void *buf)
+{
+    unsigned long t = usec_timer();
+    int rc;
+
+    (void)lun;
+    rc = lun_read_sectors(lun, start, count, buf);
+
+    us_add(&us_stat.rd_call, usec_timer() - t);
+    us_count(&us_stat.rd_n, &us_stat.rd_kb, &us_stat.rd_unal,
+             &us_stat.rd_small, start, count);
+    return rc;
+}
+
+static int us_write(int lun, sector_t start, int count, const void *buf)
+{
+    unsigned long t = usec_timer();
+    int rc;
+
+    (void)lun;
+    rc = lun_write_sectors(lun, start, count, buf);
+
+    us_add(&us_stat.wr_call, usec_timer() - t);
+    us_count(&us_stat.wr_n, &us_stat.wr_kb, &us_stat.wr_unal,
+             &us_stat.wr_small, start, count);
+    return rc;
+}
+
+#undef lun_read_sectors
+#undef lun_write_sectors
+#define lun_read_sectors(lun, start, count, buf) \
+    us_read(lun, start, count, buf)
+#define lun_write_sectors(lun, start, count, buf) \
+    us_write(lun, start, count, buf)
+#endif /* USB_STATS */
 
 #define ASCQ_BECOMING_READY         0x01
 
@@ -548,6 +630,13 @@ static void start_receiving_commands(void)
 {
     /* prime rx endpoint. We only need room for commands */
     state = WAITING_FOR_COMMAND;
+#ifdef USB_STATS
+    memset(&us_stat, 0, sizeof(us_stat));
+    memset(&sdmmc_busy_stat, 0, sizeof(sdmmc_busy_stat));
+    us_stat.t_start = us_stat.t_exit = usec_timer();
+    us_stat.exit_kind = 2;
+    us_stat.started = true;
+#endif
 
 #ifdef USB_STATIC_ALLOC
     static unsigned char _cbw_buffer[MAX_CBW_SIZE]
@@ -628,8 +717,57 @@ static int usb_storage_init_connection(void)
     return 0;
 }
 
+#ifdef USB_STATS
+/* One call of the driver is over, or the session is: what was waited for */
+static void us_wait(unsigned long t)
+{
+    struct usb_acc *w = us_stat.exit_kind == 0 ? &us_stat.wait_wdata :
+                        us_stat.exit_kind == 1 ? &us_stat.wait_rdata :
+                                                 &us_stat.wait_other;
+    us_add(w, t - us_stat.t_exit);
+}
+
+static void us_report(void)
+{
+    const struct usb_stats *u = &us_stat;
+    const struct sdmmc_busy_stat *b = &sdmmc_busy_stat;
+    unsigned long now = usec_timer();
+    uint32_t ms, call_us, data_us;
+
+    if (!u->started)
+        return;
+    us_wait(now);
+    call_us = u->wr_call.ms * 1000 + u->wr_call.us;
+    data_us = call_us > b->total_us ? call_us - b->total_us : 0;
+    ms = (now - u->t_start) / 1000;
+    ramlog_printf("usb %lu ms: wr %lu cmds %lu kB, card busy %lu ms max %lu "
+                  "(<1 %lu, 1-10 %lu, 10-30 %lu, >30 %lu), card data %lu ms, "
+                  "pc data %lu ms, not on 64 kB %lu, under 16 kB %lu",
+                  (unsigned long)ms, (unsigned long)u->wr_n,
+                  (unsigned long)u->wr_kb,
+                  (unsigned long)(b->total_us / 1000),
+                  (unsigned long)(b->longest_us / 1000),
+                  (unsigned long)b->under_1ms, (unsigned long)b->under_10ms,
+                  (unsigned long)b->under_30ms, (unsigned long)b->over_30ms,
+                  (unsigned long)(data_us / 1000),
+                  (unsigned long)u->wait_wdata.ms,
+                  (unsigned long)u->wr_unal, (unsigned long)u->wr_small);
+    ramlog_printf("usb: rd %lu cmds %lu kB, card %lu ms, pc takes %lu ms, "
+                  "not on 64 kB %lu, under 16 kB %lu; other waits %lu ms, "
+                  "in the driver %lu ms",
+                  (unsigned long)u->rd_n, (unsigned long)u->rd_kb,
+                  (unsigned long)u->rd_call.ms, (unsigned long)u->wait_rdata.ms,
+                  (unsigned long)u->rd_unal, (unsigned long)u->rd_small,
+                  (unsigned long)u->wait_other.ms, (unsigned long)u->handler.ms);
+    us_stat.started = false;
+}
+#endif /* USB_STATS */
+
 void usb_storage_disconnect(void)
 {
+#ifdef USB_STATS
+    us_report();
+#endif
     out_data = false;
 #ifdef USB_STORAGE_OWN_BUFFER
     usb_handle = 0;
@@ -639,7 +777,11 @@ void usb_storage_disconnect(void)
 }
 
 /* called by usb_core_transfer_complete() */
+#ifdef USB_STATS
+static void transfer_complete(int ep,int dir,int status,int length)
+#else
 static void usb_storage_transfer_complete(int ep,int dir,int status,int length)
+#endif
 {
     (void)ep;
     struct command_block_wrapper* cbw = (void*)cbw_buffer;
@@ -1871,6 +2013,27 @@ static void fill_inquiry(int lun)
 
     tb.inquiry->DeviceTypeModifier = DEVICE_REMOVABLE;
 }
+
+#ifdef USB_STATS
+/* Where the time of a session goes: in here, or waiting for the next call */
+static void usb_storage_transfer_complete(int ep,int dir,int status,int length)
+{
+    unsigned long t = usec_timer();
+
+    if (us_stat.started)
+        us_wait(t);
+    transfer_complete(ep, dir, status, length);
+    if (us_stat.started)
+    {
+        unsigned long end = usec_timer();
+
+        us_add(&us_stat.handler, end - t);
+        us_stat.t_exit = end;
+        us_stat.exit_kind = state == RECEIVING_BLOCKS ? 0 :
+                            state == SENDING_BLOCKS ? 1 : 2;
+    }
+}
+#endif
 
 struct usb_class_driver usb_cdrv_storage = {
     .needs_exclusive_storage = true,

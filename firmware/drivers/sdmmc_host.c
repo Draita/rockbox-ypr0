@@ -1291,6 +1291,29 @@ static int sdmmc_host_finish_write(struct sdmmc_host *host)
 }
 #endif
 
+#if defined(YPR0N_USB) && !defined(BOOTLOADER)
+struct sdmmc_busy_stat sdmmc_busy_stat;
+unsigned long sdmmc_last_word_us;
+
+static void sdmmc_busy_note(uint32_t us)
+{
+    struct sdmmc_busy_stat *s = &sdmmc_busy_stat;
+
+    s->count++;
+    s->total_us += us;
+    if (us > s->longest_us)
+        s->longest_us = us;
+    if (us < 1000)
+        s->under_1ms++;
+    else if (us < 10000)
+        s->under_10ms++;
+    else if (us < 30000)
+        s->under_30ms++;
+    else
+        s->over_30ms++;
+}
+#endif
+
 static int sdmmc_host_transfer(struct sdmmc_host *host,
                                sector_t start, int count, void *buf,
                                uint32_t data_dir)
@@ -1507,7 +1530,13 @@ static int sdmmc_host_transfer(struct sdmmc_host *host,
 #ifdef HAVE_GUARDED_WRITES
         if (data_dir == SDMMC_DATA_WRITE)
         {
+#if defined(YPR0N_USB) && !defined(BOOTLOADER)
+            /* from the last word to the card being ready, however it shows */
             rc = sdmmc_host_finish_write(host);
+            sdmmc_busy_note(usec_timer() - sdmmc_last_word_us);
+#else
+            rc = sdmmc_host_finish_write(host);
+#endif
             if (rc)
                 goto fail;
         }
