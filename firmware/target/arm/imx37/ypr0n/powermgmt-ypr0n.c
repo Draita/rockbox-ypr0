@@ -447,11 +447,18 @@ static void charger_step(int status)
     /* Only 350 mA is never tried again. This way it is, but not all the time */
     int value = charger == CHARGES ? CHARGER_FULL :
                 charger == STOPPED ? CHARGER_OFF : CHARGER_LOW;
-    if (value != charger_is &&
+    static int off_tries;
+    if (value != CHARGER_OFF)
+        off_tries = 0;
+    if (value != charger_is && off_tries < 3 &&
         (!failed || TIME_AFTER(now, failed_at + HZ*10)))
     {
         failed = !charger_set(value);
         failed_at = now;
+        /* The player's chip still says 0x5c after 0x5d. Whether it has stopped
+         * isn't known; more of the same doesn't help. */
+        if (failed && value == CHARGER_OFF && ++off_tries == 3)
+            ramlog_puts("charger: doesn't say it is off, left like this");
     }
 }
 

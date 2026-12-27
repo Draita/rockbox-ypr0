@@ -194,7 +194,8 @@ static int charger_write(int value)
     if (rc >= 0 && now != value)
         rc = now < 0 ? now : PMU_REFUSED;
     if (log)
-        ramlog_printf("charger: 19.1 was %x, now %x, %s (%d)", old, now,
+        ramlog_printf("charger: 19.1 was %x, asked %x, now %x, %s (%d)",
+                      old, value, now,
                       rc < 0 ? "FAILED" : "good", rc);
     return rc < 0 ? rc : 0;
 }

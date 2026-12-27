@@ -23,6 +23,7 @@
 #include "button.h"
 #include "gpio-imx37.h"
 #include "imx37.h"
+#include "ramlog.h"
 
 /* Pins as in gpio-ypr.h. Linux or cold_board() has set up the pads. */
 static const struct { uint8_t port, pin; uint16_t button; } keys[] =
@@ -72,11 +73,14 @@ bool button_power_tapped(void)
 
 void button_drop_press(void)
 {
+    long start = current_tick;
     for (int i = 0; i < 250 && button_read_device() != BUTTON_NONE; i++)
     {
         wdt_feed();
         sleep(HZ / 50);
     }
+    /* Tells a press from something that looks like one */
+    ramlog_printf("button: up after %ld ms", (current_tick - start) * 1000/HZ);
     sleep(HZ / 10);
     button_clear_queue();
 }

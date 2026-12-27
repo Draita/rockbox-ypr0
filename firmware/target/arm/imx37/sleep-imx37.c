@@ -891,7 +891,10 @@ enum imx37_wake imx37_sleep(enum imx37_sleep_level level, bool fall_back,
         arm_pins();
         enum imx37_wake now = button_or_cable();
         if (now >= 0 && pin_woke(0))
+        {
+            ramlog_puts("sleep: Power was high for a moment, is down");
             now = SLEEP_BUTTON_HELD;
+        }
         if (now < 0)
             wake = now;
         else
