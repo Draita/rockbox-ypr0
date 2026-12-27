@@ -36,6 +36,7 @@
 #include "kernel.h"
 #include "lcd.h"
 #include "marker-ypr0n.h"
+#include "start-ypr0n.h"
 #include "ramlog.h"
 #include "usb.h"
 #endif
@@ -132,7 +133,7 @@ static void battery_tick(void)
     wdt_tick();
 
     /* Half a minute with the battery measured: this start did not fail */
-    if (!good && TIME_AFTER(current_tick, HZ * 30) && last_measured > HZ)
+    if (!good && !start_running() && TIME_AFTER(current_tick, HZ * 30) && last_measured > HZ)
     {
         marker_clear();
         good = true;
@@ -224,6 +225,7 @@ static void no_press_tick(void)
     /* Music can go on by itself after a start, and so can the database. And
      * while it charges: switching off drops the current to 55 mA */
     if (audio_status() == AUDIO_STATUS_PLAY || charger_is_charging() ||
+        start_running() ||  /* it has its own limit */
 #ifdef YPR0N_USB_HW
         usb_inserted() ||   /* a PC, not a charger */
 #endif

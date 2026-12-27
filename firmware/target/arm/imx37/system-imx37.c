@@ -30,6 +30,9 @@
 #include "console-ypr0n.h"
 #include "ramlog.h"
 #include "cold-ypr0n.h"
+#ifndef BOOTLOADER
+#include "start-ypr0n.h"
+#endif
 #ifdef YPR0N_USB_HW
 #include "usb.h"
 #endif
@@ -53,7 +56,7 @@
 static long wdt_fed;
 #endif
 
-void wdt_feed(void)
+static void feed(void)
 {
 #ifndef BOOTLOADER
     wdt_fed = current_tick;
@@ -63,6 +66,15 @@ void wdt_feed(void)
     WDOG_WSR = 0x5555;
     WDOG_WSR = 0xaaaa;
     restore_irq(oldlevel);
+}
+
+void wdt_feed(void)
+{
+#ifndef BOOTLOADER
+    if (start_running())    /* it has one limit for everything */
+        return;
+#endif
+    feed();
 }
 
 #ifndef BOOTLOADER
@@ -83,6 +95,7 @@ void wdt_log_hang(void)
  * say where it hangs */
 void wdt_tick(void)
 {
+    start_tick();
     if (current_tick - wdt_fed == HZ * 120)
     {
         set_cpu_frequency(0);   /* as in system_reboot() */
@@ -93,6 +106,8 @@ void wdt_tick(void)
 void wdt_main_waits(void)
 {
     main_waited = current_tick;
+    if (thread_self() == main_thread)
+        start_button_wait();
     wdt_feed();
 }
 
@@ -121,7 +136,7 @@ void wdt_arm(unsigned int seconds)
     /* The other bits as the loader set them. SRS and WDA act when 0. */
     WDOG_WCR = (WDOG_WCR & 0xff) | (seconds * 2) << 8 |
                WDOG_WCR_SRS | WDOG_WCR_WDA | WDOG_WCR_WDE;
-    wdt_feed(); /* the new time counts from here */
+    feed(); /* the new time counts from here */
 }
 
 void system_reboot(void)
@@ -224,7 +239,7 @@ void system_init(void)
 
 #ifndef BOOTLOADER
     /* Some screens don't look at the buttons for a while */
-    wdt_arm(127);
+    start_begin();
 #endif
 }
 

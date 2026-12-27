@@ -164,6 +164,7 @@ void crash_look(bool watchdog)
     {
         { "*PANIC*", "panic" },
         { "*** ", "crash" },
+        { "start: gives up", "the start hung" },
         { "battery: no measurement", "it hung, or the battery could not be measured" },
     };
     const struct ramlog_head *head = ramlog_find();
@@ -195,6 +196,7 @@ void crash_look(bool watchdog)
         keep_log = find(text, from, end, log_waits) >= 0 ||
                    find(text, from, end, log_failed) >= 0 ||
                    find(text, from, end, forced) >= 0 ||
+                   find(text, from, end, "start: gives up") >= 0 ||
                    (find(text, from, end, "\npower off") < 0 &&
                     find(text, from, end, "\nrestart") < 0);
 

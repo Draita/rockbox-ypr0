@@ -30,6 +30,11 @@
 #define CHART2(x,y) _logf("BC:%s%s,%d,%ld", (x), (y), __LINE__, current_tick)
 #define CHART(x) CHART2(x,"")
 
+#elif defined(SAMSUNG_YPR0N) && !defined(BOOTLOADER)
+#include "start-ypr0n.h"
+#define CHART2(x,y)
+#define CHART(x) start_step(x)      /* on the screen when the start hangs */
+
 #else /* !DO_BOOTCHART */
 
 #define CHART2(x,y)

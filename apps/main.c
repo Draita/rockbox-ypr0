@@ -306,6 +306,9 @@ int main(void)
     sdguard_init_done();    /* from here the check reads as fast as it can */
 #endif
     CHART(">root_menu");
+#ifdef SAMSUNG_YPR0N
+    start_menu_next();
+#endif
 #ifdef HAVE_NAND_PRESENT
     nand_open_background();     /* the menu comes first, then the flash */
 #endif
@@ -831,11 +834,14 @@ static void init(void)
 #endif
 
 #if CONFIG_RTC
+    CHART(">rtc_init");
     rtc_init();
 #endif
 
+    CHART(">adc_init");
     adc_init();
 
+    CHART(">usb_init");
     usb_init();
 #if CONFIG_USBOTG == USBOTG_ISP1362
     isp1362_init();
@@ -843,20 +849,24 @@ static void init(void)
     m5636_init();
 #endif
 
+    CHART(">backlight_init");
     backlight_init();
 
+    CHART(">button_init");
     button_init();
 
     /* Don't initialize power management here if it could incorrectly
      * measure battery voltage, and it's not needed for charging. */
 #if !defined(NEED_ATA_POWER_BATT_MEASURE) || \
     (CONFIG_CHARGING > CHARGING_MONITOR)
+    CHART(">powermgmt_init");
     powermgmt_init();
 #endif
 
 #ifdef YPR0N_FAST_START
     unsigned int sound_id = sound_start();
 #elif CONFIG_TUNER
+    CHART(">radio_init");
     radio_init();
 #endif
     prng_init();  /* After RTC */
@@ -889,6 +899,9 @@ static void init(void)
         lcd_putsf(0, 1, "Disk error: %d", rc);
         lcd_puts(0, 3, "Press button to debug");
         lcd_update();
+#ifdef SAMSUNG_YPR0N
+        start_end();
+#endif
         while(!(button_get(true) & BUTTON_REL)); /* DO NOT CHANGE TO ACTION SYSTEM */
 #ifdef HAVE_DBG_PORTS
         dbg_ports();
@@ -983,6 +996,9 @@ static void init(void)
 #endif
 
 #ifndef USB_NONE
+#ifdef SAMSUNG_YPR0N
+            start_end();
+#endif
             usb_start_monitoring();
             while(button_get(true) != SYS_USB_CONNECTED) {};
             gui_usb_screen_run(true, button_get_data());
@@ -1005,6 +1021,7 @@ static void init(void)
     }
 
 #ifndef YPR0N_FAST_START
+    CHART(">pcm_init");
     pcm_init();
 #endif
     dsp_init();
@@ -1016,6 +1033,7 @@ static void init(void)
     sound_id = 0;
 #endif
 #ifdef HAVE_GUARDED_WRITES
+    CHART(">allow_writes");
     allow_writes();
 #endif
 #ifdef YPR0N_FAST_START
@@ -1023,6 +1041,7 @@ static void init(void)
         thread_wait(sound_id);
 #endif
 #ifdef SAMSUNG_YPR0N
+    CHART(">crash_report");
     crash_report();     /* if the last run ended in one */
 #endif
 #ifdef YPR0N_USB_HW

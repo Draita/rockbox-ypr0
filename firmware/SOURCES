@@ -1383,6 +1383,7 @@ target/arm/imx37/timer-imx37.c
 target/arm/imx37/debug-imx37.c
 target/arm/imx37/ypr0n/sd-speed-ypr0n.c
 target/arm/imx37/ypr0n/crash-ypr0n.c
+target/arm/imx37/ypr0n/start-ypr0n.c
 target/arm/imx37/ypr0n/suspend-ypr0n.c
 target/arm/imx37/ypr0n/radio-ypr0n.c
 #ifdef HAVE_ADJUSTABLE_CPU_FREQ

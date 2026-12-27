@@ -99,6 +99,9 @@
 #include "lang.h"
 #include "eeprom_settings.h"
 #include "guarded_writes.h"
+#ifdef SAMSUNG_YPR0N
+#include "start-ypr0n.h"
+#endif
 #endif
 #define USR_CANCEL false
 #else/*!defined(PLUGIN)*/
@@ -5854,7 +5857,12 @@ bool tagcache_splash_build(bool commit_only, bool run_once, bool voice)
 #ifdef HAVE_GUARDED_WRITES
         /* This can take much longer than the watchdog does */
         if (tagcache_gets_on())
+        {
             wdt_feed();
+#ifdef SAMSUNG_YPR0N
+            start_gets_on();
+#endif
+        }
         /* Any button pressed from now on: it goes on in the background */
         while (!run_once && !leave && !button_queue_empty())
         {
