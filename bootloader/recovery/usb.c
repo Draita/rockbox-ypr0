@@ -200,7 +200,11 @@ void usb_drive_run(const char *why)
      * takes a disk cache buffer to start, so its one-time init goes first. */
     native_storage_start();
 #ifdef HAVE_GUARDED_WRITES
-    if (sd_present(IF_MD(0)))
+    /* Rockbox doesn't write below this either, see battery_level_safe() */
+    bool low = adc_read(ADC_BATTERY) * ADC_BATTERY_MV <= MIN_WRITE;
+    if (low)
+        sdguard_stop("the battery is low");
+    else if (sd_present(IF_MD(0)))
         guard_start();
 #endif
     if (!sd_present(IF_MD(0)))
@@ -231,7 +235,8 @@ void usb_drive_run(const char *why)
                 st == USB_CHARGER ? "Charger, no PC" :
                 st == USB_NO_CABLE ? "Plug in the PC" : "Waiting for PC";
             snprintf(text, sizeof (text), "%s\n\n%s\n\nWhy opened:\n%s\n\n%s",
-                     status, sd_readonly(IF_MD(0)) ? (ro_line[0] ? ro_line : "Read only")
+                     status, sd_readonly(IF_MD(0)) ? (low ? "Low batt, read only" :
+                                                    ro_line[0] ? ro_line : "Read only")
                                                    : "Read and write",
                      why, st == USB_CONNECTED ? "Unplug to go back"
                           : "Plug in the USB\ncable. Middle: menu");

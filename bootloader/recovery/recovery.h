@@ -51,6 +51,7 @@
 #define HANG_TIME       45          /* less than the loader's watchdog, 60 */
 #define DEBOUNCE        (HZ/20)     /* ticks, as no_press_tick() in Rockbox */
 #define MIN_BATTERY     3623        /* mV, as nativeboot */
+#define MIN_WRITE       3470        /* mV, battery_level_disksafe in Rockbox */
 
 /* Set in main.c: started by nativeboot from the running Linux */
 extern bool from_linux;
