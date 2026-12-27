@@ -318,9 +318,9 @@ bool sdma_close(void)
     SDMA_STOP_STAT = 0xffffffff;
     SDMA_RESET = 1;
     bool good = wait_clear(0x24, 1);
+    ready = false;      /* the next sdma_init() tries again */
     if (good)
     {
-        ready = false;
         ccm_gate(CG_SPBA, false);
         ccm_gate(CG_SDMA, false);
     }

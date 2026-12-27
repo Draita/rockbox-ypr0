@@ -435,6 +435,8 @@ static void dma_watch(void)
 
 static bool dma_set_up(void)
 {
+    /* The USB interrupt starts the sound of the sound card */
+    int old = disable_irq_save();
     /* audio_ypr0n_init() has given it access to the SSI */
     if (!dma_ready && sdma_init() &&
         sdma_channel_init(DMA_CHANNEL, &dma_cd, dma_bd))
@@ -442,6 +444,7 @@ static bool dma_set_up(void)
         sdma_channel_set_priority(DMA_CHANNEL, DMA_PRIORITY);
         dma_ready = true;
     }
+    restore_irq(old);
     return dma_ready;
 }
 
