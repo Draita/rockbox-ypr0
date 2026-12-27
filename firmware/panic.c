@@ -102,6 +102,13 @@ void panicf( const char *fmt, ...)
 #endif
 #endif /* SIMULATOR */
 
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+    /* The high voltage first: the report takes long and the watchdog may come
+     * meanwhile. Interrupts are off here; it works from any context and
+     * returns at once if it is what crashed (see set_cpu_frequency()). */
+    set_cpu_frequency(0);
+#endif
+
     va_start( ap, fmt );
     vsnprintf( panic_buf, sizeof(panic_buf), fmt, ap );
     va_end( ap );
@@ -158,13 +165,6 @@ void panicf( const char *fmt, ...)
     lcd_update();
     DEBUGF("%s", panic_buf);
 
-#ifdef HAVE_ADJUSTABLE_CPU_FREQ
-    if (cpu_boost_lock())
-    {
-        set_cpu_frequency(0);
-        cpu_boost_unlock();
-    }
-#endif /* HAVE_ADJUSTABLE_CPU_FREQ */
 
 #ifdef HAVE_ATA_POWER_OFF
     ide_power_enable(false);
