@@ -139,10 +139,13 @@ enum suspend_result system_suspend(const char *mode)
         result = SUSPEND_OK;
     }
     else if (released == STILL_HELD)
-        ;
+        ramlog_puts("sleep: refused, still held or asked back");
 #ifdef HAVE_GUARDED_WRITES
     else if (!sdguard_pause())
+    {
+        ramlog_puts("sleep: refused, card busy");
         result = SUSPEND_CARD_BUSY;
+    }
 #endif
     else
     {

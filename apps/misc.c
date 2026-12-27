@@ -55,6 +55,9 @@
 #include "power.h"
 #include "powermgmt.h"
 #include "suspend.h"
+#ifdef SAMSUNG_YPR0N
+#include "ramlog.h"
+#endif
 #ifdef YPR0N_BACKGROUND_CHECK
 #include "guarded_writes.h"
 #endif
@@ -541,6 +544,14 @@ static void wait_for_storage(void)
 #define wait_for_storage() /* the RAM and the card are all there is */
 #endif
 
+/* Each step before system_suspend() tells of its own: where it hangs, and why
+ * there is no sleep */
+#ifdef SAMSUNG_YPR0N
+#define SLEEP_LOG(...)  ramlog_printf("sleep: " __VA_ARGS__)
+#else
+#define SLEEP_LOG(...)  do {} while (0)
+#endif
+
 /* Returns SYS_USB_CONNECTED once the screens that led here have to end, as
  * they do after USB: everything they had open was closed. */
 static long sleep_player(void (*callback)(void *), void *parameter)
@@ -559,6 +570,7 @@ static long sleep_player(void (*callback)(void *), void *parameter)
     /* Asked again while still at it */
     if (busy)
     {
+        SLEEP_LOG("asked again while at it");
         sys_suspend_end();
         return 0;
     }
@@ -566,11 +578,14 @@ static long sleep_player(void (*callback)(void *), void *parameter)
     /* don't sleep into an empty battery */
     if (!battery_level_safe())
     {
+        SLEEP_LOG("battery low, switches off");
         sys_poweroff();
         return 0;
     }
 
     enum suspend_result result = suspend_check(mode);
+    SLEEP_LOG("%s, check %d, plugin %d, tick %ld", mode, result,
+              plugin_is_running(), current_tick);
     if (result == SUSPEND_OK && plugin_is_running())
     {
         /* Only the plugin can close its files, and plugin_load() comes back
@@ -600,15 +615,19 @@ static long sleep_player(void (*callback)(void *), void *parameter)
     /* The lock is ours if a playlist is being filled from the database */
     if (started && !tagcache_prepare_suspend(3*HZ))
     {
+        SLEEP_LOG("refused, the database is busy");
         result = SUSPEND_FAILED;
         started = false;
     }
 #endif
     if (started)
     {
+        SLEEP_LOG("saves the settings");
         status_save(true);
+        SLEEP_LOG("message");
         shutdown_clear_screens();
         splash(0, ID2P(LANG_GOING_TO_SLEEP));
+        SLEEP_LOG("ends the rest");
 #if CONFIG_TUNER
         if (get_radio_status() != FMRADIO_OFF)
         {
@@ -626,6 +645,7 @@ static long sleep_player(void (*callback)(void *), void *parameter)
 
         if (sys_suspend_ready())
         {
+            SLEEP_LOG("all saved, tick %ld", current_tick);
             result = system_suspend(mode);
             wait_for_storage();
             /* the text from before is still there */
@@ -646,6 +666,7 @@ static long sleep_player(void (*callback)(void *), void *parameter)
         }
     }
 
+    SLEEP_LOG("over, result %d, tick %ld", result, current_tick);
     switch (result)
     {
         case SUSPEND_OK:

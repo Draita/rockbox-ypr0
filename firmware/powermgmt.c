@@ -41,6 +41,7 @@
 #endif
 #ifdef SAMSUNG_YPR0N
 #include "marker-ypr0n.h"
+#include "ramlog.h"
 #endif
 #include "backlight.h"
 #include "lcd.h"
@@ -1195,7 +1196,15 @@ void sys_power_button(bool first)
             suspend_begun = false;
             suspend_pending = true;
             shutdown_timeout = SUSPEND_REQUEST_TIMEOUT;
+#ifdef SAMSUNG_YPR0N
+            ramlog_printf("sleep: asked for, tick %ld", current_tick);
+#endif
         }
+#ifdef SAMSUNG_YPR0N
+        else if (first)
+            ramlog_printf("sleep: not asked for, one pending %d, timeout %d",
+                          suspend_pending, (int)shutdown_timeout);
+#endif
         /* again with every repeat until sys_suspend_begin(), as for a power
          * off. Some plugins throw away what is in the queue. */
         if (suspend_pending && !suspend_begun)

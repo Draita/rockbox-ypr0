@@ -32,6 +32,9 @@
 #include "serial.h"
 #include "power.h"
 #include "powermgmt.h"
+#ifdef SAMSUNG_YPR0N
+#include "ramlog.h"
+#endif
 #if defined(HAVE_SDL)
 #include <SDL.h>
 #if (SDL_MAJOR_VERSION > 1)
@@ -301,6 +304,11 @@ static void button_tick(void)
 
 #ifdef HAVE_SW_POWEROFF
                         repeat_count++;
+#if defined(SAMSUNG_YPR0N) && !defined(BOOTLOADER)
+                        if (repeat_count == POWEROFF_COUNT + 1 &&
+                            (btn & POWEROFF_BUTTON) && charger_inserted())
+                            ramlog_puts("Power held, not used: cable is in");
+#endif
                         /* Send a SYS_POWEROFF event if we have a device
                            which doesn't shut down easily with the OFF
                            key */
