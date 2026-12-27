@@ -31,6 +31,8 @@ int stage_screen(void);
 int stage_sd(void);
 int stage_audio(void);
 int stage_sleep(void);
+/* Checksum of the first 4 MB of the card. False: no card, or an error */
+bool stage_sd_crc(uint32_t *crc);
 
 #ifdef YPR0N_USB_PROBE
 int stage_usb(void);

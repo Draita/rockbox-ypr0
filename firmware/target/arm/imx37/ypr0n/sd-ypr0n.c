@@ -1775,6 +1775,22 @@ static int test_pass(const uint32_t *pieces, int misalign, uint32_t *crcs)
     return esdhc.errors == errors ? 0 : -1;
 }
 
+bool stage_sd_crc(uint32_t *crc)
+{
+    static bool started;
+
+    if (!started)
+    {
+        filesystem_init();
+        storage_init();
+        started = true;
+    }
+    unsigned int errors = esdhc.errors;
+    *crc = 0;
+    return esdhc.usable && sd_ypr0n_inserted() &&
+           test_read(0, TEST_SECTORS, 0, crc) == 0 && esdhc.errors == errors;
+}
+
 int stage_sd(void)
 {
     con_printf("SD card, read only\n");
