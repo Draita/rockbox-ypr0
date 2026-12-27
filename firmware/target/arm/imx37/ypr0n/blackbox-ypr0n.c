@@ -33,9 +33,10 @@
 #include "../../../../kernel/thread-internal.h"
 
 #define FAST_PER_TICK   40          /* so the list has half a second or more */
-#define FREEZE_US       500000      /* main thread stands still: keep the list */
+#define FREEZE_TICKS    (HZ/2)      /* main thread stands still: keep the list */
 #define STUCK_TICKS     (HZ*8)
 #define NO_WATCHDOG_TICKS (HZ*60)   /* it runs, but nobody feeds */
+#define MARK_TICKS      (HZ*60*30)  /* GPTCNT is back at 0 after 71 minutes */
 
 static struct box_bank *mine;
 static uint32_t counts[LISTS];
@@ -48,7 +49,6 @@ static int fast_left;
 static uint32_t left_out;
 
 static unsigned int main_id;
-static uint32_t main_seen;          /* us */
 static long main_tick, fed_tick;    /* ticks: it ran, it did something */
 static long switch_tick;            /* any thread gave up the CPU */
 static bool main_waits;             /* for a button, that isn't stuck */
@@ -95,16 +95,11 @@ static int list_of(enum box_kind kind)
     }
 }
 
-/* Where an operation is, to add how it ended: 0 or list + 1 << 16 | number */
-uint32_t box_event(enum box_kind kind, uint32_t a, uint32_t b)
+static uint32_t record(int list, enum box_kind kind, uint32_t a, uint32_t b)
 {
-    if (!mine)
-        return 0;
-
-    int list = list_of(kind);
     int cpsr = irq_off();
 
-    if (list == LIST_FAST)
+    if (list == LIST_FAST && kind != BOX_TIME)
     {
         if (fast_frozen || fast_left <= 0 || !box_on(SW_FAST_EVENTS))
         {
@@ -122,6 +117,30 @@ uint32_t box_event(enum box_kind kind, uint32_t a, uint32_t b)
           kind | who << 8 | number << 16, a, b);
     irq_back(cpsr);
     return (list + 1) << 16 | number;
+}
+
+/* Where an operation is, to add how it ended: 0 or list + 1 << 16 | number */
+uint32_t box_event(enum box_kind kind, uint32_t a, uint32_t b)
+{
+    return mine ? record(list_of(kind), kind, a, b) : 0;
+}
+
+/* The marks see to it that there are never more than 30 minutes between two */
+int box_recent(int list, int want, struct box_event *e, int64_t *age)
+{
+    int n = MIN(want, (int)MIN(counts[list], (uint32_t)sizes[list]));
+    uint32_t later = GPTCNT;
+    int64_t sum = 0;
+
+    for (int i = n - 1; i >= 0; i--)
+    {
+        uint32_t number = counts[list] - (n - i);
+        e[i] = starts[list][number & (sizes[list] - 1)];
+        sum += later - e[i].time;
+        later = e[i].time;
+        age[i] = sum;
+    }
+    return n;
 }
 
 /* NULL: it was overwritten */
@@ -187,7 +206,7 @@ void box_sd(int command, int blocks, bool write, uint32_t argument)
 
 void box_sd_step(enum box_sd_step step)
 {
-    volatile struct box_event *e = find(sd_event);
+    volatile struct box_event *e = box_on(SW_SD_DETAIL) ? find(sd_event) : NULL;
     if (!e)
         return;
     e->a = sd_a | step << 16;
@@ -200,13 +219,16 @@ void box_sd_end(int rc)
     if (e)
         e->a = sd_a | result(rc, sd_time);
     sd_event = 0;
+    box_data_done();
 }
 
 /* a: words done, IRQSTAT without its empty bits, 14 = write, 15 = done */
-void box_data(uint32_t words, bool write, uint32_t irqstat, uint32_t prsstat)
+void box_data_now(uint32_t words, bool write, uint32_t irqstat, uint32_t prsstat)
 {
     uint32_t irq = (irqstat & 0x3f) | (irqstat >> 16 & 0x7f) << 6 |
                    (irqstat >> 28 & 1) << 13;
+
+    box_data_done();        /* the one before, if that wasn't told */
     data_a = (words & 0xffff) | (irq | write << 14) << 16;
     data_event = box_event(BOX_DATA, data_a, prsstat);
 }
@@ -216,6 +238,7 @@ void box_data_done(void)
     volatile struct box_event *e = find(data_event);
     if (e)
         e->a = data_a | 1u << 31;
+    data_event = 0;
 }
 
 /** Kernel **/
@@ -259,7 +282,6 @@ void box_switch(const struct thread_entry *to)
     }
     if (to->id == main_id)
     {
-        main_seen = GPTCNT;
         main_tick = current_tick;
         main_waits = fast_frozen = false;
     }
@@ -295,14 +317,12 @@ void box_idle(void)
 void box_main_is(unsigned int id)
 {
     main_id = id;
-    main_seen = GPTCNT;
     main_tick = fed_tick = current_tick;
 }
 
 void box_progress(void)
 {
     fed_tick = main_tick = current_tick;
-    main_seen = GPTCNT;
 }
 
 void box_main_waits(void)
@@ -314,56 +334,8 @@ void box_clock(uint32_t seconds)
 {
     if (!mine)
         return;
-    LIVE->clock_time = GPTCNT;
+    LIVE->clock_tick = current_tick;
     LIVE->clock = seconds;
-}
-
-/* The last events in the RAM log as well: that is all that LightROM's side saves */
-static void take_tail(void)
-{
-    static char text[RAMLOG_TAIL_SIZE];
-    static const uint8_t lists[] = { LIST_RARE, LIST_SD, LIST_DATA, LIST_FAST };
-    static const uint8_t want[] = { 14, 10, 3, 6 };
-    int len = snprintf(text, sizeof (text),
-                       "box: %lu s, tick at %lx, irq off at %lx, irq %lx, "
-                       "thread %lx\n", (unsigned long)(current_tick / HZ),
-                       (unsigned long)LIVE->tick_pc,
-                       (unsigned long)LIVE->irqs_off - 8,
-                       (unsigned long)LIVE->irq, (unsigned long)LIVE->thread);
-
-    for (unsigned int l = 0; l < ARRAYLEN(lists); l++)
-        for (int n = MIN(want[l], counts[lists[l]]); n > 0; n--)
-        {
-            uint32_t number = counts[lists[l]] - n;
-            struct box_event e =
-                starts[lists[l]][number & (sizes[lists[l]] - 1)];
-            if (len > (int)sizeof (text) - 80)
-                break;
-            len += box_line(text + len, 78, &e, GPTCNT,
-                            (const struct box_live *)LIVE);
-            text[len++] = '\n';
-        }
-    ramlog_tail(text, len);
-}
-
-/* To the RAM log, and from there to the screen */
-static void tell(const char *why)
-{
-    char line[80];
-
-    box_event(BOX_STUCK, 1, (GPTCNT - main_seen) / 1000);
-    ramlog_printf("box: %s, main thread last seen %lu ms ago", why,
-                  (unsigned long)(GPTCNT - main_seen) / 1000);
-    wdt_log_hang();
-    for (int l = LISTS - 1; l >= 0; l--)
-        for (int n = MIN(l == LIST_DATA ? 1 : 5, counts[l]); n > 0; n--)
-        {
-            uint32_t number = counts[l] - n;
-            struct box_event e = starts[l][number & (sizes[l] - 1)];
-            box_line(line, sizeof (line), &e, GPTCNT,
-                     (const struct box_live *)LIVE);
-            ramlog_puts(line);
-        }
 }
 
 /* The main thread stands still: on the screen, until it goes on or the
@@ -383,8 +355,8 @@ static void watch(void)
     if (now && !stuck)
     {
         stuck_since = current_tick;
-        tell(hogged ? "one thread keeps the CPU" :
-             still >= STUCK_TICKS ? "stuck" : "goes round in circles");
+        box_tell_stuck(hogged ? "one thread keeps the CPU" : still >= STUCK_TICKS ?
+                       "stuck" : "goes round in circles", still * (1000 / HZ));
         box_threads();
     }
     else if (!now && stuck)
@@ -406,10 +378,15 @@ void box_tick(void)
     if (!mine)
         return;
     store(&LIVE->tick, current_tick, GPTCNT,
-          *(uint32_t *)(irq_guard + 0x3000 - 4), main_seen);
+          *(uint32_t *)(irq_guard + 0x3000 - 4), main_tick);
+    store(&LIVE->counts[0], (counts[0] & 0xffff) | counts[1] << 16,
+          (counts[2] & 0xffff) | counts[3] << 16, main_waits, 0);
+    if (current_tick % MARK_TICKS == 0)
+        for (int l = 0; l < LISTS; l++)
+            record(l, BOX_TIME, current_tick, 0);
 
     /* What led to a hang must not be pushed out by the rest going on */
-    if (main_id && !main_waits && GPTCNT - main_seen > FREEZE_US &&
+    if (main_id && !main_waits && current_tick - main_tick > FREEZE_TICKS &&
         !start_running())
         fast_frozen = true;
     fast_left = FAST_PER_TICK;
@@ -422,13 +399,7 @@ void box_tick(void)
     static uint32_t spent;
     const uint32_t begin = GPTCNT;
 
-    /* often at the start, when much happens */
-    long every = current_tick < HZ*10 ? HZ/5 : HZ;
-    if (current_tick % every == 1)
-    {
-        box_threads();
-        take_tail();
-    }
+    box_tail_step();
     watch();
 
     /* What it costs, without the stores above */
@@ -456,7 +427,6 @@ void box_record_in(struct box_bank *bank)
     starts[LIST_SD] = bank->sd;
     starts[LIST_DATA] = bank->data;
     fast_left = FAST_PER_TICK;
-    main_seen = GPTCNT;
     box_drain();
     mine = bank;
 

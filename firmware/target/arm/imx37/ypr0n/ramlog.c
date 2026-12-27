@@ -135,7 +135,7 @@ static void drop_tail(void)
     tail_from = -1;
 }
 
-void ramlog_tail(const char *text, int len)
+void ramlog_tail(const char *text, int len, uint32_t sum, uint32_t power)
 {
     struct ramlog_head *head = copy_head(TAIL_COPY);
     int oldlevel = disable_irq_save();
@@ -150,7 +150,7 @@ void ramlog_tail(const char *text, int len)
         head->magic = 0;
         memcpy(copy_text(TAIL_COPY) + length, text, len);
         head->length = length + len;
-        head->checksum = checksum_add(tail_sum, text, len);
+        head->checksum = tail_sum * power + sum;
         head->magic = RAMLOG_MAGIC;
     }
     restore_irq(oldlevel);

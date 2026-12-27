@@ -44,68 +44,6 @@ static void __attribute__((format(printf, 1, 2))) say(const char *fmt, ...)
     box_put(line, MIN(len, (int)sizeof (line) - 1));
 }
 
-/** What is in a box **/
-
-void box_list(const struct box_bank *bank, int list, struct box_list *l)
-{
-    static const uint16_t sizes[LISTS] =
-        { FAST_EVENTS, RARE_EVENTS, SD_EVENTS, DATA_EVENTS };
-    const struct box_event *events[LISTS] =
-        { bank->fast, bank->rare, bank->sd, bank->data };
-    const int size = sizes[list];
-    bool found = false;
-    uint16_t newest = 0;
-
-    l->events = events[list];
-    l->size = size;
-    l->count = l->damaged = 0;
-    l->first = 0;
-
-    /* Each number belongs in one place. The newest one also has the one before
-     * it: a single damaged number doesn't count. */
-    for (int i = 0; i < size; i++)
-    {
-        struct box_event e = l->events[i];
-        if (e.kind == BOX_NONE || e.kind >= BOX_KINDS ||
-            (e.number & (size - 1)) != i)
-            continue;
-        if (e.number != 0 &&
-            l->events[(i - 1) & (size - 1)].number != (uint16_t)(e.number - 1))
-            continue;
-        if (!found || (int16_t)(e.number - newest) > 0)
-            newest = e.number;
-        found = true;
-    }
-    if (!found)
-        return;
-
-    /* Full, or still in its first round? Then the place after it is empty. */
-    const struct box_event *next = &l->events[(newest + 1) & (size - 1)];
-    l->count = next->kind == BOX_NONE && next->time == 0 ?
-               (newest & (size - 1)) + 1 : size;
-    l->first = newest - l->count + 1;
-    for (int i = 0; i < l->count; i++)
-    {
-        struct box_event e;
-        l->damaged += !box_list_get(l, i, &e);
-    }
-}
-
-bool box_list_get(const struct box_list *l, int n, struct box_event *e)
-{
-    uint16_t number = l->first + n;
-    *e = l->events[number & (l->size - 1)];
-    return e->number == number && e->kind != BOX_NONE && e->kind < BOX_KINDS;
-}
-
-static bool last_of(const struct box_list *l, struct box_event *e)
-{
-    for (int n = l->count - 1; n >= 0; n--)
-        if (box_list_get(l, n, e))
-            return true;
-    return false;
-}
-
 /** The report **/
 
 const char *box_switch_name(int s)
@@ -118,6 +56,7 @@ const char *box_switch_name(int s)
         [SW_DEEP_SLEEP]   = "deep sleep",
         [SW_MEMORY_CHECK] = "memory check",
         [SW_FAST_EVENTS]  = "fast events",
+        [SW_SD_DETAIL]    = "sd detail",
     };
     return names[s];
 }
@@ -154,14 +93,14 @@ static void tell_reset(uint32_t reason)
                         "it tells nothing)" : "other", (unsigned long)reason);
 }
 
-static void tell_threads(const struct box_live *live, uint32_t last)
+static void tell_threads(const struct box_live *live, int64_t dead)
 {
     static const char * const states[] =
         { "killed", "runs", "blocked", "asleep", "blk+tmo", "frozen" };
 
-    say("\nTHREADS, %ld ms before the last sign of life. pc: where it goes on; "
-        "then who called\n",
-        (long)(int32_t)(last - live->threads_time) / 1000);
+    say("\nTHREADS, from %ld ms before the last sign of life on. pc: where it goes "
+        "on; then who called\n",
+        (long)((dead + (uint32_t)(live->tick_time - live->threads_time)) / 1000));
     for (int i = 0; i < BOX_THREADS; i++)
     {
         const struct box_thread *t = &live->threads[i];
@@ -185,46 +124,53 @@ static void tell_threads(const struct box_live *live, uint32_t last)
 
 /* As the player itself measured it */
 static void tell_cost(const struct box_bank *bank, const struct box_live *live,
-                      const struct box_list *lists, uint32_t last)
+                      const struct box_list *lists)
 {
-    const uint32_t ns = bank->head.event_ns;
-    struct box_event e;
+    struct box_walk w;
     int n = 0;
 
     for (int l = 0; l < LISTS; l++)
-        for (int i = lists[l].count - 1; i >= 0; i--)
-            if (box_list_get(&lists[l], i, &e))
-            {
-                if (last - e.time > 1000000)
-                    break;
-                n++;
-            }
+    {
+        box_walk_start(&w, &lists[l]);
+        while (box_walk_back(&w) && w.age <= 1000000)
+            n++;
+    }
     say("  Cost of recording: %lu ns for an event, %d in the last second; the "
         "tick's part %lu us a second, %lu us at once at most\n",
-        (unsigned long)ns, n, (unsigned long)live->tick_us,
+        (unsigned long)bank->head.event_ns, n, (unsigned long)live->tick_us,
         (unsigned long)live->tick_most);
 }
 
-static void tell_events(const struct box_list *lists, uint32_t last,
-                        uint32_t wrong, const struct box_live *live,
-                        int max_lines)
+/* main_age: what led to it can be long before the last sign of life */
+static void tell_events(const struct box_list *lists, int64_t main_age,
+                        const struct box_live *live, int max_lines)
 {
-    int at[LISTS] = { 0 }, lines = 0, total = 0;
-    struct box_event e[LISTS];
-    char line[160];
-    /* `wrong`: when the main thread was last seen, can be long before */
-    uint32_t rare_from = wrong - RARE_US, fast_from = wrong - FAST_US;
+    struct box_walk w[LISTS];
+    bool more[LISTS];
+    int lines = 0, total = 0;
+    char line[180];
 
     say("\nEVENTS. Seconds before the last sign of life, thread, what. /irq: in "
         "an interrupt, /off: interrupts were off\n");
     for (int l = 0; l < LISTS; l++)
     {
-        uint32_t from = l == LIST_FAST ? fast_from : rare_from;
-        while (at[l] < lists[l].count &&
-               (!box_list_get(&lists[l], at[l], &e[l]) ||
-                (int32_t)(e[l].time - from) < 0))
-            at[l]++;
-        total += lists[l].count - at[l];
+        int64_t from = main_age + (l == LIST_FAST ? FAST_US : RARE_US);
+        int found = 0;
+
+        box_walk_start(&w[l], &lists[l]);
+        while (box_walk_back(&w[l]) && w[l].age <= from)
+            found++;
+        total += found;
+        /* one too far now, or before the oldest */
+        if (w[l].n < 0)
+        {
+            box_walk_start(&w[l], &lists[l]);
+            for (int i = 0; i < found; i++)
+                box_walk_back(&w[l]);
+            more[l] = found > 0;
+        }
+        else
+            more[l] = found > 0 && box_walk_on(&w[l]);
     }
     int skip = MAX(total - max_lines, 0);
     if (skip)
@@ -234,8 +180,7 @@ static void tell_events(const struct box_list *lists, uint32_t last,
     {
         int first = -1;
         for (int l = 0; l < LISTS; l++)
-            if (at[l] < lists[l].count &&
-                (first < 0 || (int32_t)(e[l].time - e[first].time) < 0))
+            if (more[l] && (first < 0 || w[l].age > w[first].age))
                 first = l;
         if (first < 0)
             break;
@@ -243,16 +188,14 @@ static void tell_events(const struct box_list *lists, uint32_t last,
             skip--;
         else
         {
-            int len = box_line(line, sizeof (line) - 1, &e[first], last, live);
+            int len = box_line(line, sizeof (line) - 1, &w[first].e,
+                               w[first].age, live);
             line[len++] = '\n';
             box_put(line, len);
             if (++lines % 256 == 0)
                 yield();
         }
-        do
-            at[first]++;
-        while (at[first] < lists[first].count &&
-               !box_list_get(&lists[first], at[first], &e[first]));
+        more[first] = box_walk_on(&w[first]);
     }
 }
 
@@ -306,13 +249,12 @@ void box_report(const struct box_bank *bank, int max_lines)
     };
     static struct box_live live;
     struct box_list lists[LISTS];
-    struct box_event e;
-    char line[160];
-    uint32_t last = bank->head.start_time;
+    struct box_ending at_end;
+    struct box_walk w;
+    char line[180];
     int damaged = 0;
     struct tm *tm = get_time();
     const enum box_end end = box_ended(bank);
-    const bool has_live = bank->head.live_session == bank->head.session;
 
     memcpy(&live, &bank->live, sizeof (live));
     say("BLACK BOX of session %lu\n", (unsigned long)bank->head.session);
@@ -322,24 +264,17 @@ void box_report(const struct box_bank *bank, int max_lines)
     say("Addresses are of build %.47s\n", bank->head.version);
     say("\nHOW IT ENDED: %s\n", end < ARRAYLEN(ends) && ends[end] ? ends[end] : "?");
 
-    /* The last sign of life: the last event or the last tick */
     for (int l = 0; l < LISTS; l++)
     {
         box_list(bank, l, &lists[l]);
         damaged += lists[l].damaged;
-        if (last_of(&lists[l], &e) && (int32_t)(e.time - last) > 0)
-            last = e.time;
     }
-    const uint32_t last_event = last;
-    if (has_live && (int32_t)(live.tick_time - last) > 0)
-        last = live.tick_time;
-    const int32_t dead = last - live.tick_time;
-    uint32_t wrong = last;
-    if (has_live && live.tick && (int32_t)(last - live.progress) > 0)
-        wrong = live.progress;
+    box_find_end(bank, &live, lists, &at_end);
+    const bool has_live = at_end.has_live;
+    const long dead = at_end.dead / 1000;
 
-    say("  The session lasted %lu s\n",
-        (unsigned long)(last - bank->head.start_time) / 1000000);
+    say("  The session lasted %s%lu s, without the time asleep\n", has_live ? "" : "at least ",
+        (unsigned long)at_end.seconds);
     if (damaged)
         say("  %d events are damaged: the RAM was without power for a while, "
             "so this may be a normal power-off. Others can be wrong without "
@@ -348,15 +283,16 @@ void box_report(const struct box_bank *bank, int max_lines)
         say("  The newest state was lost: other sessions came after it\n");
     else if (!live.tick)
         say("  The timer's interrupt had not started yet\n");
-    else if (dead > 30000)
+    else if (dead > 30)
         say("  The timer's interrupt was dead: its last one came %ld ms before "
-            "the last event\n", (long)dead / 1000);
+            "the last event. Or it slept in between, see the events\n", dead);
     else
         say("  The timer's interrupt ran until the last event, or stopped less "
             "than 30 ms before it. From then on nothing is known: if a watchdog "
             "reset came, it stopped right there\n");
 
-    say("\nWHAT IT WAS DOING\n");
+    say("\nWHAT IT WAS DOING. A hang in an access to a register that isn't "
+        "recorded shows as the last step before it\n");
     if (has_live)
     {
         const uint32_t slot = live.thread & 0xff;
@@ -369,35 +305,37 @@ void box_report(const struct box_bank *bank, int max_lines)
             live.irq & 0x100 ? "BEING HANDLED when it stopped" : "was over");
         say("  The last tick interrupted %08lx\n", (unsigned long)live.tick_pc);
         if (live.irqs_off)
-            say("  Interrupts were last switched off at %08lx%s\n",
-                (unsigned long)live.irqs_off - 8,
-                dead > 30000 ? " (and probably never on again)" : "");
-        say("  The main thread was last seen %ld ms before the last sign of life\n",
-            (long)(int32_t)(last - live.progress) / 1000);
+            say("  Interrupts were last switched off at %08lx. That can be over; "
+                "not known are those of the scheduler itself\n",
+                (unsigned long)live.irqs_off - 8);
+        if (live.waits)
+            say("  The main thread was waiting for a button\n");
+        else
+            say("  The main thread was last seen %ld ms before the last sign of "
+                "life\n", (long)(at_end.main_age / 1000));
         say("  Rounds of the memory check: %lu\n",
             (unsigned long)live.memory_rounds);
-        tell_cost(bank, &live, lists, last);
+        tell_cost(bank, &live, lists);
     }
     for (int l = LISTS - 1; l >= 0; l--)
     {
         /* what has not ended, of the last ones */
-        for (int n = MAX(lists[l].count - (l == LIST_DATA ? 1 : 200), 0);
-             n < lists[l].count; n++)
-            if (box_list_get(&lists[l], n, &e) &&
-                (((e.kind == BOX_I2C || e.kind == BOX_SD) &&
-                  BOX_RESULT(e.a) == 0) ||
-                 (e.kind == BOX_DATA && !(e.a >> 31))))
+        box_walk_start(&w, &lists[l]);
+        for (int n = l == LIST_DATA ? 1 : 200; n > 0 && box_walk_back(&w); n--)
+            if (((w.e.kind == BOX_I2C || w.e.kind == BOX_SD) &&
+                 BOX_RESULT(w.e.a) == 0) ||
+                (w.e.kind == BOX_DATA && !(w.e.a >> 31)))
             {
-                box_line(line, sizeof (line), &e, last, &live);
+                box_line(line, sizeof (line), &w.e, w.age, &live);
                 say("  UNFINISHED: %s\n", line);
             }
-        if (last_of(&lists[l], &e))
+        if (box_last_of(&lists[l], &w))
         {
-            box_line(line, sizeof (line), &e, last, &live);
+            box_line(line, sizeof (line), &w.e, w.age, &live);
             say("  Last %s: %s%s\n", l == LIST_FAST ? "switch/clock/interrupt" :
                 l == LIST_RARE ? "of the rest" : l == LIST_SD ? "SD command" :
                 "SD data block", line,
-                e.time == last_event ? "   <-- THE VERY LAST" : "");
+                w.age == 0 ? "   <-- THE VERY LAST" : "");
         }
     }
 
@@ -417,9 +355,9 @@ void box_report(const struct box_bank *bank, int max_lines)
     if (has_live && live.clock && mine && LIVE->clock)
     {
         /* both by the clock in the power chip, which runs on */
-        long gap = LIVE->clock -
-                   (long)(LIVE->clock_time - mine->head.start_time) / 1000000 -
-                   (live.clock + (long)(int32_t)(last - live.clock_time) / 1000000);
+        long gap = LIVE->clock - (long)(LIVE->clock_tick / HZ) -
+                   (live.clock + (long)((live.tick - live.clock_tick) / HZ) +
+                    dead / 1000);
         say("  From the last sign of life to the present start: about %ld s\n", gap);
     }
     say(" Lines of the menu, if it came that far, are in the RAM log below. "
@@ -432,7 +370,7 @@ void box_report(const struct box_bank *bank, int max_lines)
     say("\n");
 
     if (has_live)
-        tell_threads(&live, last);
-    tell_events(lists, last, wrong, &live, max_lines);
+        tell_threads(&live, at_end.dead);
+    tell_events(lists, at_end.main_age, &live, max_lines);
     tell_log(bank->head.session);
 }

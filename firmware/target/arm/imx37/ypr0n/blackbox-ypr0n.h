@@ -57,6 +57,8 @@ enum box_kind
     BOX_MEMORY,     /* a: address, b: what is there now */
     BOX_MEMORY_WAS, /* a: enum box_damage, b: what was there */
     BOX_STUCK,      /* a: 1 main thread stuck, 0 goes on; b: ms */
+    BOX_FAULT,      /* a: pc of a crash, b: lr */
+    BOX_TIME,       /* a: tick. In each list every half hour, box_tick() */
     BOX_KINDS
 };
 enum box_damage { DAMAGE_CODE, DAMAGE_COPY, DAMAGE_GAP, DAMAGE_STACK };
@@ -78,6 +80,7 @@ enum box_switch
     SW_DEEP_SLEEP,      /* level 3. Off: level 1 in its place */
     SW_MEMORY_CHECK,
     SW_FAST_EVENTS,     /* thread switches, interrupts and clock gates too */
+    SW_SD_DETAIL,       /* the steps of a card command, and each data block */
     SW_COUNT
 };
 
@@ -106,8 +109,11 @@ void box_i2c_end(uint32_t event, int rc, int first);
 void box_sd(int command, int blocks, bool write, uint32_t argument);
 void box_sd_step(enum box_sd_step step);
 void box_sd_end(int rc);
-/* About to touch the data port */
-void box_data(uint32_t words, bool write, uint32_t irqstat, uint32_t prsstat);
+/* About to touch the data port. Done: not between the last word and the next
+ * look at the controller's state, that would hide a state that is too old. */
+void box_data_now(uint32_t words, bool write, uint32_t irqstat, uint32_t prsstat);
+#define box_data(w, d, i, p) /* without the switch no register is read */ \
+    do { if (box_on(SW_SD_DETAIL)) box_data_now(w, d, i, p); } while (0)
 void box_data_done(void);
 
 /* Kernel */

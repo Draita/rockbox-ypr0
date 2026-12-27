@@ -280,9 +280,9 @@ int esdhc_read_data(const struct sdmmc_host_command *cmd)
                  ESDHC_PRSSTAT);
         BOX_TEST_HANG(9);
         read_fifo(buf, cmd->block_len);
-        box_data_done();
         if (block < cmd->nr_blocks - 1)
             wait_block_gone();
+        box_data_done();
         buf += cmd->block_len;
 
         if ((block & 7) == 7)
@@ -338,10 +338,12 @@ int esdhc_write_data(const struct sdmmc_host_command *cmd)
             memcpy(&word, buf, 4);
             ESDHC_DATPORT = word;
         }
-        box_data_done();
 
         if ((at / SD_BLOCK_SIZE & 7) == 7)
+        {
+            box_data_done();    /* else at the next piece, or the end */
             yield();
+        }
     }
 
 #if defined(YPR0N_USB) && !defined(BOOTLOADER)

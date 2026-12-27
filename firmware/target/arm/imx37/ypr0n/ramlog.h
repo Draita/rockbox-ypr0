@@ -48,10 +48,11 @@ extern volatile uint32_t ramlog_total;
 #ifdef YPR0N_DEBUG
 /* Text at the end of the last copy, until the next write: for the black box. It
  * makes that copy the longest, so whoever saves the log takes it. There is
- * always room for it. */
+ * always room for it. sum: its checksum from 0, power: 33 to the power len, so
+ * that this is short. */
 #define RAMLOG_TAIL_SIZE    3072
 #define RAMLOG_FULL         (RAMLOG_TEXT_SIZE - RAMLOG_TAIL_SIZE)
-void ramlog_tail(const char *text, int len);
+void ramlog_tail(const char *text, int len, uint32_t sum, uint32_t power);
 #else
 #define RAMLOG_FULL         RAMLOG_TEXT_SIZE
 #endif

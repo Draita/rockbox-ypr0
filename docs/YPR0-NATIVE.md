@@ -763,6 +763,14 @@ and the next start writes it as text to `/.rocknative/debug/NNN.txt` (the newest
 | 0x40430000 | 4 banks of 256 kB, one for each session |
 | 0x40540000 | a copy of code and constants, for the memory check |
 
+A bank has a layout number; one of a build with another layout is kept and named in
+the RAM log, not read. A damaged header gives a line there too.
+
+The clock (GPTCNT) is back at 0 after 71 minutes. So the report compares no times:
+it goes back from the newest event, and each list gets a mark every 30 minutes. The
+length of a session is counted in ticks. `ypr0n/test/box/run.sh` tests that with the
+real code, for sessions from 3 s to three days.
+
 A bank that isn't saved is never used again; when all four are taken the session
 isn't recorded, and the RAM log says so. An event is 16 bytes, written uncached in
 one burst, and the write buffer is drained *before* what may hang. So a read that
@@ -770,9 +778,15 @@ stops the bus is still there as "about to". Four lists, so that what comes often
 can't push out the rest: thread switches, interrupts and clock gates (at most 40
 in a tick); SD commands; SD data blocks (64); all other things.
 
+What a hang can hide: an access to a register that isn't recorded shows as the last
+step before it. "NOT DONE" at a data block means its words, or the look after them:
+the end is recorded after that look, so that it doesn't lengthen the time between
+the last word and the look, where a "ready" that is too old would show.
+
 After 8 s without the main thread the screen shows the threads. That needs the
 tick; if interrupts are dead only the RAM tells. A summary of the last events is
-also at the end of the RAM log, at most a second old, so that LightROM's side and
+also at the end of the RAM log, made one line in each tick (the sound can wait only 90 us)
+and some 1.5 s old at most, so that LightROM's side and
 `last-log.txt` have it without any change there.
 
 How a session ended is marked in its bank, only after a clean switch-off, restart
@@ -788,6 +802,7 @@ or save. The reset reason can't be used: the player says "switched on" each time
 | `deep sleep` | off | on: level 3. Off: level 1 |
 | `memory check` | on | code, constants, free RAM and stacks, a round in some seconds |
 | `fast events` | on | thread switches, interrupts, clock gates |
+| `sd detail` | on | steps of a card command, data blocks. Off: only begin and end of a command, nothing between the data words |
 
 A line that isn't understood makes the whole file invalid: then the defaults. None
 of them switches a protection off.

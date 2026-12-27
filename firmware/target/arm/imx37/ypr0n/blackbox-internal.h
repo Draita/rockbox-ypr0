@@ -84,9 +84,13 @@ struct box_live
     uint32_t irq;           /* the last one, | 0x100 while it is handled */
     uint32_t thread;        /* slot, | 0x100 when idle */
     uint32_t wfi;           /* 1: the CPU was told to wait */
-    uint32_t tick, tick_time, tick_pc, progress;    /* each tick; times in us */
+    /* Each tick, in two bursts. progress: tick in which the main thread ran */
+    uint32_t tick, tick_time, tick_pc, progress;
+    uint32_t counts[2];     /* of each list, 16 bits: what is newer came later */
+    uint32_t waits;         /* the main thread waits for a button, that's fine */
+    uint32_t spare2;
     uint32_t session;
-    uint32_t clock, clock_time;     /* the power chip's seconds, read when */
+    uint32_t clock, clock_tick;     /* the power chip's seconds, read when */
     uint32_t memory_rounds;
     uint32_t threads_time;
     uint32_t tick_us, tick_most;    /* box_tick(): in the last second; longest */
@@ -96,7 +100,10 @@ struct box_live
 
 struct box_head
 {
-    uint32_t magic, session;
+    /* These three stay as they are in every version, so that a build can tell
+     * a box of another one */
+    uint32_t magic, layout, layout_check;
+    uint32_t session;
     char version[48];
     uint32_t reset_reason;
     struct start_marker marker;         /* as the guard and the menu left it */
@@ -110,6 +117,8 @@ struct box_head
     uint32_t event_ns;                  /* what one costs, measured */
 };
 #define BOX_MAGIC       0x584f4252      /* "RBOX" in memory */
+#define BOX_LAYOUT      2               /* another number for any change here, or
+                                         * of the enums in blackbox-ypr0n.h */
 
 struct box_bank
 {
@@ -130,6 +139,10 @@ static inline void box_drain(void)
     asm volatile ("mcr p15, 0, %0, c7, c10, 4" : : "r"(0) : "memory");
 }
 
+enum box_place { PLACE_EMPTY, PLACE_GOOD, PLACE_DAMAGED, PLACE_OTHER_BUILD };
+enum box_place box_place(int n);
+/* Tells about the last two. A damaged one is given up, the other is kept. */
+void box_places_log(void);
 /* NULL: nothing valid in this place */
 struct box_bank *box_bank(int n);
 /* The newest state goes to the bank it belongs to */
@@ -144,7 +157,14 @@ struct box_bank *box_mine(void);        /* this session's, or NULL */
 #endif
 void box_record_in(struct box_bank *bank);
 void box_new_switches(uint32_t values);
-void box_threads(void);                 /* boxthreads-ypr0n.c, to LIVE */
+/* boxthreads-ypr0n.c, to LIVE: one (false: there is none), or all */
+bool box_thread(int n);
+void box_threads(void);
+/* The last ones of a list, the oldest first, and how long ago in us */
+int box_recent(int list, int want, struct box_event *e, int64_t *age);
+/* boxtail-ypr0n.c: a small piece each tick, for the RAM log; and all at once */
+void box_tail_step(void);
+void box_tell_stuck(const char *why, long ms);
 
 struct box_list
 {
@@ -152,13 +172,42 @@ struct box_list
     int size;
     uint16_t first;                     /* number of the oldest one */
     int count, damaged;
+    int64_t newest_age;                 /* us, box_find_end() */
 };
 void box_list(const struct box_bank *bank, int list, struct box_list *l);
 /* The nth, 0 is the oldest. False: it is damaged */
 bool box_list_get(const struct box_list *l, int n, struct box_event *e);
-/* boxline-ypr0n.c: as text, without a newline. Times count from `now`. live:
- * for the names of the threads */
-int box_line(char *buf, int size, const struct box_event *e, uint32_t now,
+/* boxlist-ypr0n.c, about times too. From the newest one back, after
+ * box_find_end(): */
+struct box_walk
+{
+    const struct box_list *l;
+    struct box_event e;
+    int n;                              /* e is this one */
+    int64_t age;
+};
+
+void box_walk_start(struct box_walk *w, const struct box_list *l);
+/* The next older one, the first time the newest. False: there is none. */
+bool box_walk_back(struct box_walk *w);
+bool box_walk_on(struct box_walk *w);   /* the next newer one */
+/* The newest that isn't a time mark */
+bool box_last_of(const struct box_list *l, struct box_walk *w);
+
+struct box_ending
+{
+    bool has_live, ticked;
+    int64_t dead;                       /* us: last sign of life after the last tick */
+    int64_t main_age;                   /* us: the main thread was seen */
+    uint32_t seconds;                   /* that the session lasted */
+};
+
+/* Fills in newest_age of the lists too */
+void box_find_end(const struct box_bank *bank, const struct box_live *live,
+                  struct box_list *lists, struct box_ending *end);
+/* boxline-ypr0n.c: as text, without a newline. age: us ago. live: for the names
+ * of the threads */
+int box_line(char *buf, int size, const struct box_event *e, int64_t age,
              const struct box_live *live);
 
 /* boxreport-ypr0n.c: all of it as text, to box_put() in boxfile-ypr0n.c */

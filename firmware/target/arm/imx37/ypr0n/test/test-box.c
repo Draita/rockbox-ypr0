@@ -17,7 +17,7 @@
  * KIND, either express or implied.
  *
  ****************************************************************************/
-/* Hangs on purpose, 20 s after the start, to see if the black box tells where.
+/* Hangs on purpose, BOX_TEST_AT (20) s after the start, to see if the black box tells where.
  * Only with -DBOX_TEST=n and never on the player: 1 a loop in the main thread,
  * 2 it waits for ever, 3 a loop with interrupts off, 4 an I2C transfer, 5 a
  * command to the card, 6 back from sleep, 7 a loop in an interrupt, 9 the card's
@@ -34,7 +34,10 @@
 #include "../blackbox-internal.h"
 
 #ifdef BOX_TEST
-#define TEST_TICK   (HZ*20)
+#ifndef BOX_TEST_AT
+#define BOX_TEST_AT 20
+#endif
+#define TEST_TICK   (HZ*BOX_TEST_AT)
 
 volatile bool box_test_now;
 static struct mutex test_mutex;

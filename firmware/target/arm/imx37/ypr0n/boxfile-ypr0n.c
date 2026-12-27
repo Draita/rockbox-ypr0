@@ -35,7 +35,7 @@
 
 #define BOX_DIR         "/.rocknative/debug"    /* also of a build with its own folder */
 #define KEEP_FILES      20
-#define LIMIT           (HZ*20)     /* for one file */
+#define LIMIT           (HZ*20)     /* for all of it, one box at each start */
 #define MAX_LINES       9000        /* a quarter of that at each next try */
 #define TRIES           3           /* then only at every other start */
 
@@ -93,6 +93,8 @@ static bool read_back(const char *name)
         return false;
     while ((n = read(fd, out.text, sizeof (out.text))) > 0)
     {
+        if (TIME_AFTER(current_tick, out.since + LIMIT))
+            break;
         sum = sum_add(sum, out.text, n);
         size += n;
     }
@@ -157,7 +159,6 @@ static bool save(const struct box_bank *bank, uint32_t tries)
     out.size = 0;
     out.sum = 5381;
     out.bad = false;
-    out.since = current_tick;
     box_report(bank, MAX_LINES >> 2 * MIN(tries, 3));
     flush();
     if (close(out.fd) < 0 || out.bad || !read_back(name))
@@ -188,40 +189,43 @@ void box_save(void)
     box_keep_live();        /* else box_start() has done that */
 #endif
 
-    /* the oldest first */
-    for (int k = 0; k < BOX_BANK_COUNT; k++)
+    /* Of those that were tried the least the newest one, so that one that can't
+     * be saved isn't in the way of the others */
+    struct box_bank *bank = NULL;
+    int waiting = 0;
+    for (int i = 0; i < BOX_BANK_COUNT; i++)
     {
-        struct box_bank *bank = NULL;
-        for (int i = 0; i < BOX_BANK_COUNT; i++)
-        {
-            struct box_bank *b = box_bank(i);
-            if (b && box_unsaved(b) &&
-                (!bank || b->head.session < bank->head.session))
-                bank = b;
-        }
-        if (!bank)
-            return;
-#ifdef HAVE_GUARDED_WRITES
-        /* If saving is what hangs, not at every start */
-        uint32_t tries = bank->head.tries;
-        bank->head.tries = tries + 1;
-        box_drain();
-        if (tries >= TRIES && tries % 2)
-            ramlog_puts("box: saving it went wrong before, at the next start");
-        else if (sdguard_on())
-        {
-            box_text("box: save");
-            if (save(bank, tries))
-            {
-                bank->head.end = BOX_SAVED ^ BOX_MAGIC;
-                box_drain();
-                box_text("box: saved");
-                continue;
-            }
-        }
-#endif
-        ramlog_printf("box: session %lu is not saved, it stays in RAM",
-                      (unsigned long)bank->head.session);
-        return;
+        struct box_bank *b = box_bank(i);
+        if (!b || !box_unsaved(b))
+            continue;
+        waiting++;
+        if (!bank || b->head.tries < bank->head.tries ||
+            (b->head.tries == bank->head.tries &&
+             b->head.session > bank->head.session))
+            bank = b;
     }
+    if (!bank)
+        return;
+#ifdef HAVE_GUARDED_WRITES
+    /* If saving is what hangs, not at every start */
+    const uint32_t tries = bank->head.tries;
+    out.since = current_tick;
+    bank->head.tries = tries + 1;
+    box_drain();
+    if (tries >= TRIES && tries % 2)
+        ramlog_puts("box: saving it went wrong before, at the next start");
+    else if (sdguard_on())
+    {
+        box_text("box: save");
+        if (save(bank, tries))
+        {
+            bank->head.end = BOX_SAVED ^ BOX_MAGIC;
+            box_drain();
+            box_text("box: saved");
+            waiting--;
+        }
+    }
+#endif
+    if (waiting)
+        ramlog_printf("box: %d not saved, kept in RAM for the next start", waiting);
 }

@@ -310,8 +310,7 @@ void NORETURN_ATTR USED_ATTR exception_handler(unsigned int num,
     if (again)
         system_reboot();
     again = true;
-    box_text("CRASH");
-    box_event(BOX_TEXT, 0x203a7461 /* "at: " */, 0);
+    box_event(BOX_FAULT, regs->pc, regs->lr);
     box_end(BOX_CRASH);
 #ifdef HAVE_GUARDED_WRITES
     sdguard_kill();

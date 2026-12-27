@@ -34,7 +34,8 @@
 #define SWITCH_FILE "/.rocknative/debug.txt"
 
 /* Names: box_switch_name() */
-#define DEFAULTS    (1u << SW_MEMORY_CHECK | 1u << SW_FAST_EVENTS)
+#define DEFAULTS    (1u << SW_MEMORY_CHECK | 1u << SW_FAST_EVENTS | \
+                     1u << SW_SD_DETAIL)
 
 struct kept { uint32_t magic, values, check; };
 #define KEPT        ((volatile struct kept *)BOX_AT(BOX_SWITCHES))
@@ -55,7 +56,7 @@ uint32_t box_switch_values(void)
 
 static void use(uint32_t v, const char *from)
 {
-    char line[160];
+    char line[200];
     int len = 0;
 
     values = v;

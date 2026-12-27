@@ -1388,6 +1388,7 @@ target/arm/imx37/ypr0n/suspend-ypr0n.c
 #ifdef YPR0N_DEBUG
 target/arm/imx37/ypr0n/blackbox-ypr0n.c
 target/arm/imx37/ypr0n/boxswitch-ypr0n.c
+target/arm/imx37/ypr0n/boxtail-ypr0n.c
 target/arm/imx37/ypr0n/boxthreads-ypr0n.c
 target/arm/imx37/ypr0n/memcheck-ypr0n.c
 #ifdef BOX_TEST
@@ -1398,6 +1399,7 @@ target/arm/imx37/ypr0n/test/test-box.c
 target/arm/imx37/ypr0n/boxbank-ypr0n.c
 target/arm/imx37/ypr0n/boxfile-ypr0n.c
 target/arm/imx37/ypr0n/boxline-ypr0n.c
+target/arm/imx37/ypr0n/boxlist-ypr0n.c
 target/arm/imx37/ypr0n/boxreport-ypr0n.c
 #endif
 target/arm/imx37/ypr0n/radio-ypr0n.c

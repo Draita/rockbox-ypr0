@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "config.h"
+#include "kernel.h"
 #include "blackbox-internal.h"
 #include "ccm-imx37.h"
 
@@ -47,7 +48,7 @@ static int ending(char *buf, int size, uint32_t a, const char *going_on)
     return len + snprintf(buf + len, size - len, " %d us", time * 16);
 }
 
-int box_line(char *buf, int size, const struct box_event *e, uint32_t now,
+int box_line(char *buf, int size, const struct box_event *e, int64_t age,
              const struct box_live *live)
 {
     static const char * const steps[] =
@@ -58,8 +59,7 @@ int box_line(char *buf, int size, const struct box_event *e, uint32_t now,
     static const char * const damage[] = { "code", "copy of code", "gap", "stack" };
     const uint32_t a = e->a, b = e->b;
     const int slot = e->thread & BOX_SLOT;
-    char what[90], end[50], name[9] = "";
-    int32_t us = e->time - now;
+    char what[110], end[50], name[9] = "";
 
     if (live && slot < BOX_THREADS)
         for (int i = 0; i < 8; i++)
@@ -107,7 +107,8 @@ int box_line(char *buf, int size, const struct box_event *e, uint32_t now,
         snprintf(what, sizeof (what), "sd data %s word %d, PRS %lx IRQ %lx %s",
                  a & 1 << 30 ? "write" : "read", (int)(a & 0xffff),
                  (unsigned long)b, (unsigned long)irq,
-                 a & 1u << 31 ? "done" : "NOT DONE");
+                 a & 1u << 31 ? "done" :
+                 "NOT DONE (its words, or the look after them)");
         break;
     }
     case BOX_SYSCTL:
@@ -160,15 +161,22 @@ int box_line(char *buf, int size, const struct box_event *e, uint32_t now,
         snprintf(what, sizeof (what), a ? "MAIN THREAD STUCK, %lu ms" :
                  "main thread goes on after %lu ms", (unsigned long)b);
         break;
+    case BOX_FAULT:
+        snprintf(what, sizeof (what), "CRASH at %lx, from %lx", (unsigned long)a,
+                 (unsigned long)b);
+        break;
+    case BOX_TIME:
+        snprintf(what, sizeof (what), "(time mark, %lu min after the start)",
+                 (unsigned long)a / (HZ * 60));
+        break;
     default:
         snprintf(what, sizeof (what), "? %d %lx %lx", e->kind,
                  (unsigned long)a, (unsigned long)b);
     }
 
-    bool before = us < 0;
-    uint32_t abs = before ? -us : us;
-    int len = snprintf(buf, size, "%c%lu.%06lu %s%s%s %s", before ? '-' : '+',
-                       (unsigned long)abs / 1000000, (unsigned long)abs % 1000000,
+    uint64_t us = age < 0 ? -age : age;
+    int len = snprintf(buf, size, "%c%lu.%06lu %s%s%s %s", age < 0 ? '+' : '-',
+                       (unsigned long)(us / 1000000), (unsigned long)(us % 1000000),
                        name, e->thread & BOX_IN_IRQ ? "/irq" : "",
                        e->thread & BOX_NO_IRQ ? "/off" : "", what);
     return MIN(len, size - 1);

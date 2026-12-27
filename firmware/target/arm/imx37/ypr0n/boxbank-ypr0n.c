@@ -39,11 +39,47 @@ static uint32_t head_check(const struct box_head *h)
     return ~sum;
 }
 
+enum box_place box_place(int n)
+{
+    const struct box_head *h = BOX_AT(BOX_BANKS + n * BOX_BANK_SIZE);
+
+    if (h->magic == BOX_MAGIC && h->layout != BOX_LAYOUT &&
+        h->layout_check == ~h->layout)
+        return PLACE_OTHER_BUILD;
+    if (h->magic == BOX_MAGIC && h->check == head_check(h))
+        return PLACE_GOOD;
+    /* RAM that lost its contents has more than 4 wrong bits */
+    return __builtin_popcount(h->magic ^ BOX_MAGIC) <= 4 ? PLACE_DAMAGED :
+                                                           PLACE_EMPTY;
+}
+
+static int damaged;                     /* used again by box_start() */
+
+void box_places_log(void)
+{
+    for (int i = 0; i < BOX_BANK_COUNT; i++)
+    {
+        struct box_head *h = BOX_AT(BOX_BANKS + i * BOX_BANK_SIZE);
+        enum box_place place = box_place(i);
+
+        if (place == PLACE_OTHER_BUILD)
+            ramlog_printf("box: one of another build (layout %u) is kept, this "
+                          "build can't read it", (unsigned int)h->layout);
+        if (place == PLACE_DAMAGED)
+        {
+            damaged++;
+            h->magic = 0;
+        }
+    }
+    if (damaged)
+        ramlog_printf("box: %d with a damaged header, given up", damaged);
+    damaged = 0;
+}
+
 struct box_bank *box_bank(int n)
 {
-    struct box_bank *bank = BOX_AT(BOX_BANKS + n * BOX_BANK_SIZE);
-    return bank->head.magic == BOX_MAGIC &&
-           bank->head.check == head_check(&bank->head) ? bank : NULL;
+    return box_place(n) == PLACE_GOOD ?
+           BOX_AT(BOX_BANKS + n * BOX_BANK_SIZE) : NULL;
 }
 
 void box_keep_live(void)
@@ -90,6 +126,7 @@ void box_new_switches(uint32_t values)
 /* tell_log() in boxreport-ypr0n.c looks for this */
 void box_log_start(void)
 {
+    box_places_log();
     if (mine)
         ramlog_printf("box: session %lu, %s", (unsigned long)mine->head.session,
                       mine->head.version);
@@ -125,16 +162,25 @@ void box_start(uint32_t reset_reason)
         struct box_bank *bank = box_bank(i);
         if (bank)
             session = MAX(session, bank->head.session);
-        if (bank && box_unsaved(bank))
+        if (box_place(i) == PLACE_OTHER_BUILD ||
+            (bank && box_unsaved(bank)))
+        {
             waiting++;
-        else if (!use)
+            continue;
+        }
+        if (!use)
+        {
             use = BOX_AT(BOX_BANKS + i * BOX_BANK_SIZE);
+            damaged += box_place(i) == PLACE_DAMAGED;
+        }
     }
     if (!use)
         return;     /* `mine` stays NULL, box_save() tells */
 
     use->head.magic = 0;
     memset(use, 0, sizeof (*use));
+    use->head.layout = BOX_LAYOUT;
+    use->head.layout_check = ~BOX_LAYOUT;
     use->head.session = session + 1;
     /* the date of two builds can be the same, what is in them isn't */
     snprintf(version, sizeof (version), "%s id %08lx", RBVERSION,
