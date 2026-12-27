@@ -25,6 +25,7 @@ static bool radio_up;
 /* What apps/main.c does for Rockbox. The PC writes only through the guard: a
  * card that has trouble, or has no allow-writes, is a read only drive. */
 static bool guard_started;
+static char ro_line[40];            /* shown on the screen: why it is read only */
 
 /* The guard's memory (maps, a copy of the FAT) comes from core_alloc(), which
  * the menu never started. Memory of the menu's own 8 MB: after the image and
@@ -61,7 +62,19 @@ static void guard_start(void)
         return;
     const char *why = sdguard_start();
     if (why)
+    {
         ramlog_printf("usb: read only, %s", why);
+        /* The check's maps (5 bits for each cluster) and one buffer have to
+         * fit in GUARD_MEM_SIZE: say how big a card still can be written. */
+        if (!strcmp(why, "there is not enough memory"))
+        {
+            unsigned long cs = fat_get_cluster_size(IF_MV(0));
+            unsigned long maxc = (GUARD_MEM_SIZE - 72 * 1024) / 5 * 8;
+            unsigned long gb = cs ? (unsigned long)((uint64_t)maxc * cs / 1000000000) : 0;
+            snprintf(ro_line, sizeof (ro_line), "Read only, card too big\n(up to %lu GB)", gb);
+            ramlog_printf("usb: %lu kB clusters, %lu GB at most", cs / 1024, gb);
+        }
+    }
     else if (!fat_guard_started())
         sdguard_stop("the card is not what it seemed");
 }
@@ -156,6 +169,7 @@ void usb_drive_run(const char *why)
     bool seen = false;
     enum usb_drive last = USB_NO_CABLE;
     bool drawn = false;
+    long idle = current_tick;
 
     /* The card is started here, as Rockbox does at boot; the menu never
      * needed it before. Only when the screen opens. The card's driver
@@ -167,7 +181,7 @@ void usb_drive_run(const char *why)
 #endif
     if (!sd_present(IF_MD(0)))
     {
-        show_page("USB Drive", "No card in\nthe player.\n\n"
+        show_page("USB Drive", "No SD card\n\n"
                   "Put one in, then\nchoose it again.\n\n"
                   "Press any button");
         ramlog_puts("usb: no card");
@@ -193,14 +207,30 @@ void usb_drive_run(const char *why)
                 st == USB_CHARGER ? "Charger, no PC" :
                 st == USB_NO_CABLE ? "Plug in the PC" : "Waiting for PC";
             snprintf(text, sizeof (text), "%s\n\n%s\n\nWhy opened:\n%s\n\n%s",
-                     status, sd_readonly(IF_MD(0)) ? "Read only" : "Read and write",
-                     why, "Unplug to go back");
+                     status, sd_readonly(IF_MD(0)) ? (ro_line[0] ? ro_line : "Read only")
+                                                   : "Read and write",
+                     why, st == USB_CONNECTED ? "Unplug to go back"
+                          : "Plug in the USB\ncable. Middle: menu");
             show_page("USB Drive", text);
             ramlog_printf("usb: screen, %s", status);
             last = st;
             drawn = true;
         }
-        sleep(HZ/5);
+        /* The middle button is the menu; a minute without cable or button
+         * is the same switch off as in the menu */
+        int keys = wait_button(HZ/5);
+        if (st != USB_CONNECTED && (keys & BUTTON_SELECT))
+        {
+            ramlog_puts("usb: middle button, back to the menu");
+            return;
+        }
+        if (keys || st != USB_NO_CABLE)
+            idle = current_tick;
+        else if (!TIME_BEFORE(current_tick, idle + MENU_TIME * HZ))
+        {
+            ramlog_puts("usb: nobody came");
+            switch_off();
+        }
     }
     ramlog_puts("usb: back to the menu");
 }

@@ -49,6 +49,8 @@ void NORETURN_ATTR start_lightrom(void)
     while (1);
 }
 
+bool native_failed;
+
 void start_rockbox(void)
 {
     const char *bad = NULL;
@@ -70,6 +72,7 @@ void start_rockbox(void)
         usb_drive_stop();   /* the controller writes to memory by itself */
 #endif
         bad = native_start();
+        native_failed = bad != NULL;
     }
     set_marker(STEP_MENU);
     why_menu = bad;

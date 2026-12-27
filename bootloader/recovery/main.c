@@ -64,6 +64,20 @@ int main(void)
         why_menu = from_linux ? "Started from Linux" :
                    normal_start() ? "Middle button held" : "Last start failed";
 
+#ifdef YPR0N_USB_HW
+    /* Something is wrong with the start (the guard says so, or no card, or no
+     * good rockbox.r0n): the USB Drive opens by itself in place of LightROM,
+     * so that the card can be put right from a PC. The middle button goes to
+     * the menu; the guard's marker is not touched here, so a hang in the USB
+     * Drive is a failed start for the guard like any other: the second one
+     * ends in LightROM. */
+    if (native_failed || (!from_linux && !normal_start()))
+    {
+        ramlog_printf("menu: USB Drive by itself, %s", why_menu);
+        usb_drive_run(why_menu);
+    }
+#endif
+
     /* A few times at most: then something keeps pressing buttons */
     for (int i = 0; i < 10; i++)
     {
