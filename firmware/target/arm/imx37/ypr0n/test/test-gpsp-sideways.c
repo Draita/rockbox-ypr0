@@ -38,15 +38,21 @@ int main(void)
     }
 
     /* buttons: d-pad turned, everything else kept */
-    CHECK(sw_pad(1u << SW_LEFT)  == 1u << SW_UP);
-    CHECK(sw_pad(1u << SW_RIGHT) == 1u << SW_DOWN);
-    CHECK(sw_pad(1u << SW_UP)    == 1u << SW_RIGHT);
-    CHECK(sw_pad(1u << SW_DOWN)  == 1u << SW_LEFT);
-    CHECK(sw_pad(1u << SW_UP | 1u << SW_LEFT) == (1u << SW_RIGHT | 1u << SW_UP));
+    CHECK(sw_pad(1u << SW_LEFT, 0)  == 1u << SW_UP);
+    CHECK(sw_pad(1u << SW_RIGHT, 0) == 1u << SW_DOWN);
+    CHECK(sw_pad(1u << SW_UP, 0)    == 1u << SW_RIGHT);
+    CHECK(sw_pad(1u << SW_DOWN, 0)  == 1u << SW_LEFT);
+    CHECK(sw_pad(1u << SW_UP | 1u << SW_LEFT, 0) == (1u << SW_RIGHT | 1u << SW_UP));
     unsigned other = 0xFFFFu & ~(0xFu << SW_UP);
-    CHECK(sw_pad(other) == other);
-    CHECK(sw_pad(other | 0xF0) == (other | 0xF0));
-    CHECK(sw_pad(0) == 0);
+    CHECK(sw_pad(other, 0) == other);
+    CHECK(sw_pad(other | 0xF0, 0) == (other | 0xF0));
+    CHECK(sw_pad(0, 0) == 0);
+
+    CHECK(sw_pad(1u << SW_LEFT, 1)  == 1u << SW_DOWN);
+    CHECK(sw_pad(1u << SW_RIGHT, 1) == 1u << SW_UP);
+    CHECK(sw_pad(1u << SW_UP, 1)    == 1u << SW_LEFT);
+    CHECK(sw_pad(1u << SW_DOWN, 1)  == 1u << SW_RIGHT);
+    CHECK(sw_pad(0xFFFF, 1) == 0xFFFF && sw_pad(other, 1) == other);
 
     /* one panel row against a plain per-pixel reference */
     static uint32_t table[512], out[SW_W * 3 / 4];
@@ -61,6 +67,15 @@ int main(void)
         for (unsigned px = 0; px < SW_W; px++)
         {
             uint16_t v = frame[sw_src_y(px) * 240 + sw_src_x(py, 0)];
+            uint32_t want = table[v & 255] | table[256 + (v >> 8)];
+            uint32_t got = b[px * 3] | b[px * 3 + 1] << 8 | b[px * 3 + 2] << 16;
+            CHECK(got == (want & 0xFFFFFF));
+        }
+        /* right: the lines from the last to the first */
+        sw_row24(out, (const char *)(frame + 159 * 240 + sw_src_x(py, 0)), -480, table);
+        for (unsigned px = 0; px < SW_W; px++)
+        {
+            uint16_t v = frame[(159 - sw_src_y(px)) * 240 + sw_src_x(py, 0)];
             uint32_t want = table[v & 255] | table[256 + (v >> 8)];
             uint32_t got = b[px * 3] | b[px * 3 + 1] << 8 | b[px * 3 + 2] << 16;
             CHECK(got == (want & 0xFFFFFF));

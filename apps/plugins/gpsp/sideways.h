@@ -22,17 +22,21 @@ static inline unsigned sw_src_y(unsigned px) { return px * 2 / 3; }
 
 /* d-pad turned along: physical left = GBA up, right = down, up = right,
  * down = left. Bits are libretro joypad ids (up 4, down 5, left 6, right 7). */
+/* "right" (d-pad under the right hand, player turned anticlockwise) is the
+ * same turned half: panel row 319-py, the lines from the last to the first. */
 #define SW_UP 4
 #define SW_DOWN 5
 #define SW_LEFT 6
 #define SW_RIGHT 7
-static inline unsigned sw_pad(unsigned pad)
+static inline unsigned sw_pad(unsigned pad, int right)
 {
     unsigned keep = pad & ~(0xFu << SW_UP), n = 0;
     if (pad & 1u << SW_LEFT)  n |= 1u << SW_UP;
     if (pad & 1u << SW_RIGHT) n |= 1u << SW_DOWN;
     if (pad & 1u << SW_UP)    n |= 1u << SW_RIGHT;
     if (pad & 1u << SW_DOWN)  n |= 1u << SW_LEFT;
+    if (right)      /* the other way round: up <-> down, left <-> right */
+        n = (n & (5u << SW_UP)) << 1 | (n & (10u << SW_UP)) >> 1;
     return keep | n;
 }
 
@@ -40,7 +44,7 @@ static inline unsigned sw_pad(unsigned pad)
  * pixel is looked up once (8 in, 12 out = 9 words). Goes to a cached line, that
  * the caller copies to the screen, as often as the row is repeated.
  * table as in rockbox.c: 256 words for the low byte, 256 for the high byte. */
-static inline void sw_row24(uint32_t *out, const char *col, size_t pitch,
+static inline void sw_row24(uint32_t *out, const char *col, ptrdiff_t pitch,
                             const uint32_t *t)
 {
     uint32_t s[8];
