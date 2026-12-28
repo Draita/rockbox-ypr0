@@ -50,6 +50,9 @@
 #include "usb_audio.h"
 #include "usb_audio_def.h" // DEBUG
 #endif
+#ifdef YPR0N_USB_AUDIO
+#include "ramlog.h"
+#endif
 
 #ifdef USB_ENABLE_IAP
 #include "usb_iap.h"
@@ -1445,6 +1448,15 @@ void usb_core_control_response(enum usb_control_response response, const void* d
         set_ep0_state(EP0_READY);
         usb_drv_stall(EP_CONTROL, true, true);
         restore_irq(oldlevel);
+#ifdef YPR0N_USB_AUDIO
+        /* How far a PC came that plays nothing */
+        static int logged;
+        if (usb_as_sound_card() && logged++ < 30)
+            ramlog_printf("sound card: refused request %x %x, %x %x, %d",
+                          handling_request.bRequestType,
+                          handling_request.bRequest, handling_request.wValue,
+                          handling_request.wIndex, handling_request.wLength);
+#endif
         return;
     }
 

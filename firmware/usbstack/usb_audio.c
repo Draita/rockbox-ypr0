@@ -296,6 +296,9 @@ static const struct usb_descriptor_header* const usb_descriptors_list[] =
 #define USB_DESCRIPTORS_LIST_SIZE (sizeof(usb_descriptors_list)/sizeof(usb_descriptors_list[0]))
 
 static int usb_interface; /* first interface */
+#ifdef SAMSUNG_YPR0N
+static int pc_logged;   /* lines about what the PC asks, not for days */
+#endif
 static int usb_as_playback_intf_alt; /* playback streaming interface alternate setting */
 
 static int as_playback_freq_idx; /* audio playback streaming frequency index (in hw_freq_sampr) */
@@ -899,6 +902,18 @@ static int usb_audio_get_config_descriptor(unsigned char *dest, int max_packet_s
 
     /* endpoints */
     as_iso_audio_out_ep.wMaxPacketSize = 1023;
+#ifdef SAMSUNG_YPR0N
+    /* A PC sets this much aside in each frame when the sound starts. At full
+     * speed 1023 bytes are nearly all it may use, for all devices on the port:
+     * with a mouse and a keyboard there the sound was refused. So what the
+     * highest rate needs, and a frame more for the feedback (USB Audio Data
+     * Formats 1.0, 2.2.1). The feedback has 3 bytes there (USB 2.0, 5.12.4.2). */
+    if (!usb_drv_port_speed())
+        as_iso_audio_out_ep.wMaxPacketSize = ((hw_freq_sampr[0] + 999) / 1000 + 1) *
+            as_playback_format_type_i.bNrChannels *
+            as_playback_format_type_i.bSubframeSize;
+    as_iso_synch_in_ep.wMaxPacketSize = usb_drv_port_speed() ? 4 : 3;
+#endif
     as_iso_audio_out_ep.bEndpointAddress = EP_ISO_OUT;
     as_iso_audio_out_ep.bSynchAddress = EP_ISO_FEEDBACK_IN;
     as_iso_synch_in_ep.bEndpointAddress = EP_ISO_FEEDBACK_IN;
@@ -1089,6 +1104,13 @@ static int usb_audio_set_interface(int intf, int alt)
             return -1;
         }
         usb_as_playback_intf_alt = alt;
+#ifdef SAMSUNG_YPR0N
+        if (pc_logged++ < 60)
+            ramlog_printf("sound card: the PC chose alternate %d, %s speed, "
+                          "packets up to %d", alt,
+                          usb_drv_port_speed() ? "high" : "full",
+                          as_iso_audio_out_ep.wMaxPacketSize);
+#endif
 
         if(usb_as_playback_intf_alt == 1)
             usb_audio_start_playback();
@@ -1173,6 +1195,12 @@ static bool usb_audio_as_ctrldata_endpoint_request(struct usb_ctrlrequest* req, 
             logf("usbaudio: SET_CUR sampling freq");
 
             set_playback_sampling_frequency(decode3(reqdata));
+#ifdef SAMSUNG_YPR0N
+            if (pc_logged++ < 60)
+                ramlog_printf("sound card: the PC asks for %lu Hz, gets %lu",
+                              (unsigned long)decode3(reqdata),
+                              hw_freq_sampr[as_playback_freq_idx]);
+#endif
             usb_core_control_response(USB_CONTROL_ACK, NULL, 0);
 
             return true;
