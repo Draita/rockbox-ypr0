@@ -13,7 +13,11 @@
 #define SW_W 240                /* panel width = GBA height scaled by 3/2 */
 #define SW_H 320                /* panel height = GBA width scaled by 4/3 */
 
-static inline unsigned sw_src_x(unsigned py) { return (319 - py) * 3 / 4; }
+/* low: only 160 of the 240 source columns, each on two panel rows */
+static inline unsigned sw_src_x(unsigned py, int low)
+{
+    return low ? (319 - py) / 2 * 3 / 2 : (319 - py) * 3 / 4;
+}
 static inline unsigned sw_src_y(unsigned px) { return px * 2 / 3; }
 
 /* d-pad turned along: physical left = GBA up, right = down, up = right,
@@ -32,29 +36,27 @@ static inline unsigned sw_pad(unsigned pad)
     return keep | n;
 }
 
-/* byte offset of the source line for each panel column; pitch in bytes */
-static inline void sw_line_offsets(uint32_t *off, size_t pitch)
-{
-    for (unsigned px = 0; px < SW_W; px++)
-        off[px] = sw_src_y(px) * pitch;
-}
-
-/* One panel row in 24 bit, straight to the scanout. table as in rockbox.c
- * (256 words for the low byte of a pixel, 256 for the high byte). Four pixels
- * are three words; the stores run in order (the screen memory is not cached). */
-static inline void sw_row24(uint32_t *out, const char *col, const uint32_t *off,
+/* One panel row in 24 bit: 160 source lines become 240 pixels, so a source
+ * pixel is looked up once (8 in, 12 out = 9 words). Goes to a cached line, that
+ * the caller copies to the screen, as often as the row is repeated.
+ * table as in rockbox.c: 256 words for the low byte, 256 for the high byte. */
+static inline void sw_row24(uint32_t *out, const char *col, size_t pitch,
                             const uint32_t *t)
 {
-#define SW_PX(i) (t[*(const uint16_t *)(col + off[i]) & 255] | \
-                  t[256 + (*(const uint16_t *)(col + off[i]) >> 8)])
-    for (unsigned px = 0; px < SW_W; px += 4)
+    uint32_t s[8];
+    for (unsigned n = 0; n < SW_W / 12; n++, out += 9)
     {
-        uint32_t a = SW_PX(px), b = SW_PX(px + 1), c = SW_PX(px + 2), d = SW_PX(px + 3);
-        out[0] = a | b << 24;
-        out[1] = b >> 8 | c << 16;
-        out[2] = c >> 16 | d << 8;
-        out += 3;
+        for (unsigned i = 0; i < 8; i++, col += pitch)
+        {
+            unsigned p = *(const uint16_t *)col;
+            s[i] = t[p & 255] | t[256 + (p >> 8)];
+        }
+#define SW_PACK(o, a, b, c, d) ((o)[0] = (a) | (b) << 24, \
+            (o)[1] = (b) >> 8 | (c) << 16, (o)[2] = (c) >> 16 | (d) << 8)
+        SW_PACK(out,     s[0], s[0], s[1], s[2]);
+        SW_PACK(out + 3, s[2], s[3], s[4], s[4]);
+        SW_PACK(out + 6, s[5], s[6], s[6], s[7]);
+#undef SW_PACK
     }
-#undef SW_PX
 }
 #endif

@@ -11,14 +11,14 @@ static int fails;
 int main(void)
 {
     /* mapping: ends, range, never going back, every source line and column used */
-    CHECK(sw_src_x(0) == 239 && sw_src_x(319) == 0);
+    CHECK(sw_src_x(0, 0) == 239 && sw_src_x(319, 0) == 0);
     CHECK(sw_src_y(0) == 0 && sw_src_y(239) == 159);
     static char usedx[240], usedy[160];
     for (unsigned py = 0; py < SW_H; py++)
     {
-        CHECK(sw_src_x(py) < 240);
-        usedx[sw_src_x(py)] = 1;
-        if (py) CHECK(sw_src_x(py) <= sw_src_x(py - 1));
+        CHECK(sw_src_x(py, 0) < 240);
+        usedx[sw_src_x(py, 0)] = 1;
+        if (py) CHECK(sw_src_x(py, 0) <= sw_src_x(py - 1, 0));
     }
     for (unsigned px = 0; px < SW_W; px++)
     {
@@ -28,6 +28,14 @@ int main(void)
     }
     for (int i = 0; i < 240; i++) CHECK(usedx[i]);
     for (int i = 0; i < 160; i++) CHECK(usedy[i]);
+
+    /* low: 160 columns, every one on two rows */
+    CHECK(sw_src_x(319, 1) == 0 && sw_src_x(0, 1) == 238);
+    for (unsigned py = 0; py < SW_H; py += 2)
+    {
+        CHECK(sw_src_x(py, 1) == sw_src_x(py + 1, 1));
+        if (py) CHECK(sw_src_x(py, 1) < sw_src_x(py - 1, 1));
+    }
 
     /* buttons: d-pad turned, everything else kept */
     CHECK(sw_pad(1u << SW_LEFT)  == 1u << SW_UP);
@@ -41,19 +49,18 @@ int main(void)
     CHECK(sw_pad(0) == 0);
 
     /* one panel row against a plain per-pixel reference */
-    static uint32_t table[512], off[SW_W], out[SW_W * 3 / 4];
+    static uint32_t table[512], out[SW_W * 3 / 4];
     static uint16_t frame[160 * 240];
     srand(1);
     for (int i = 0; i < 512; i++) table[i] = (unsigned)(rand() & 0xFFFFFF) & (i < 256 ? 0x00FF00FFu : 0xFFFFFFu);
     for (int i = 0; i < 160 * 240; i++) frame[i] = (uint16_t)rand();
-    sw_line_offsets(off, 480);
     for (unsigned py = 0; py < SW_H; py += 7)
     {
-        sw_row24(out, (const char *)frame + sw_src_x(py) * 2, off, table);
+        sw_row24(out, (const char *)frame + sw_src_x(py, 0) * 2, 480, table);
         const unsigned char *b = (const unsigned char *)out;
         for (unsigned px = 0; px < SW_W; px++)
         {
-            uint16_t v = frame[sw_src_y(px) * 240 + sw_src_x(py)];
+            uint16_t v = frame[sw_src_y(px) * 240 + sw_src_x(py, 0)];
             uint32_t want = table[v & 255] | table[256 + (v >> 8)];
             uint32_t got = b[px * 3] | b[px * 3 + 1] << 8 | b[px * 3 + 2] << 16;
             CHECK(got == (want & 0xFFFFFF));

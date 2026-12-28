@@ -181,30 +181,33 @@ static void make_table(void)
  * 8 to 15 are not drawn by the picture: the speed text (black strip) stays there. */
 static void sideways_refresh(const void *data, size_t pitch)
 {
-    static uint32_t off[SW_W];
-    static size_t off_pitch;
-    if (off_pitch != pitch)
-    {
-        sw_line_offsets(off, pitch);
-        off_pitch = pitch;
-    }
+    const int low = cfg.sideways == 2;
 #ifdef HAVE_LCD_SCANOUT
     char *out = rb->lcd_get_scanout();
     if (out)
     {
+        static uint32_t line[SW_W * 3 / 4];
+        unsigned last = GBA_W;
         for (unsigned py = 0; py < SW_H; py++, out += LCD_WIDTH * 3)
-            if (!cfg.show_fps || py < 8 || py >= 16)    /* keep the speed text's rows */
-                sw_row24((uint32_t *)out, (const char *)data + sw_src_x(py) * 2, off, rgb_table);
+        {
+            unsigned x = sw_src_x(py, low);
+            if (cfg.show_fps && py >= 8 && py < 16)
+                continue;               /* keep the speed text's rows */
+            if (x != last)
+                sw_row24(line, (const char *)data + x * 2, pitch, rgb_table);
+            last = x;
+            rb->memcpy(out, line, sizeof(line));
+        }
         return;
     }
 #endif
     for (unsigned py = 0; py < SW_H; py++)
     {
-        const char *col = (const char *)data + sw_src_x(py) * 2;
+        const char *col = (const char *)data + sw_src_x(py, low) * 2;
         fb_data *d = lcd_fb + py * LCD_WIDTH;
         for (unsigned px = 0; px < SW_W; px++)
         {
-            unsigned p = *(const uint16_t *)(col + off[px]);
+            unsigned p = *(const uint16_t *)(col + sw_src_y(px) * pitch);
             unsigned r = p >> 11, g = (p >> 5) & 63, b = p & 31;
             *d++ = FB_RGBPACK((r << 3) | (r >> 2), (g << 2) | (g >> 4),
                               (b << 3) | (b >> 2));
@@ -603,7 +606,7 @@ static void settings_menu(void)
     static const char * const user_name[] = { "Shift", "L", "R" };
     static const char * const skip_name[] = { "Off", "Automatic", "Every other" };
     static const char * const on_off[] = { "Off", "On" };
-    static const char * const screen_name[] = { "upright", "sideways" };
+    static const char * const screen_name[] = { "upright", "sideways", "sideways, low" };
     char lab[6][32];
     int sel = 0;
     MENUITEM_STRINGLIST(menu, "Settings", NULL, "User button", "Swap A and B",
@@ -628,7 +631,7 @@ static void settings_menu(void)
         case 3: rb->set_option("Frame skipping", &cfg.frameskip, RB_INT, skip, 3, NULL);
                 done = false; break;
         case 4: cfg.show_fps = !cfg.show_fps; done = false; break;
-        case 5: cfg.sideways = !cfg.sideways; done = false; break;
+        case 5: cfg.sideways = (cfg.sideways + 1) % 3; done = false; break;
         case MENU_ATTACHED_USB: exit(PLUGIN_USB_CONNECTED);
         }
     }
@@ -750,7 +753,7 @@ enum plugin_status plugin_start(const void *parameter)
             c.user_button >= 0 && c.user_button < 3 && (unsigned)c.swap_ab < 2 &&
             (unsigned)c.frameskip < 3)
         {
-            if ((unsigned)c.sideways > 1)
+            if ((unsigned)c.sideways > 2)
                 c.sideways = 0;
             cfg = c;
         }
