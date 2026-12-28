@@ -22,6 +22,7 @@
 #include "lib/helper.h"
 #include "lib/pluginlib_exit.h"
 #include "core/libretro/libretro-common/include/libretro.h"
+#include "sideways.h"
 
 #define GBA_W       240
 #define GBA_H       160
@@ -36,9 +37,12 @@
 struct config
 {
     int version, swap_ab, frameskip, sound, show_fps, user_button;
+    int sideways;       /* added later: an older settings file ends before it */
 };
+#define CFG_OLD_SIZE offsetof(struct config, sideways)
 static struct config cfg;
-static const struct config defaults = { 2, 0, 1, 1, 0, 0 };
+static const struct config defaults = { 2, 0, 1, 1, 0, 0, 0 };
+static char fps_text[32];
 
 static char name[MAX_PATH], path[MAX_PATH];
 static bool options_changed, want_menu, quit;
@@ -173,12 +177,55 @@ static void make_table(void)
 }
 #endif
 
+/* "Screen: sideways": the picture fills the panel. With "Show speed" panel rows
+ * 8 to 15 are not drawn by the picture: the speed text (black strip) stays there. */
+static void sideways_refresh(const void *data, size_t pitch)
+{
+    static uint32_t off[SW_W];
+    static size_t off_pitch;
+    if (off_pitch != pitch)
+    {
+        sw_line_offsets(off, pitch);
+        off_pitch = pitch;
+    }
+#ifdef HAVE_LCD_SCANOUT
+    char *out = rb->lcd_get_scanout();
+    if (out)
+    {
+        for (unsigned py = 0; py < SW_H; py++, out += LCD_WIDTH * 3)
+            if (!cfg.show_fps || py < 8 || py >= 16)    /* keep the speed text's rows */
+                sw_row24((uint32_t *)out, (const char *)data + sw_src_x(py) * 2, off, rgb_table);
+        return;
+    }
+#endif
+    for (unsigned py = 0; py < SW_H; py++)
+    {
+        const char *col = (const char *)data + sw_src_x(py) * 2;
+        fb_data *d = lcd_fb + py * LCD_WIDTH;
+        for (unsigned px = 0; px < SW_W; px++)
+        {
+            unsigned p = *(const uint16_t *)(col + off[px]);
+            unsigned r = p >> 11, g = (p >> 5) & 63, b = p & 31;
+            *d++ = FB_RGBPACK((r << 3) | (r >> 2), (g << 2) | (g >> 4),
+                              (b << 3) | (b >> 2));
+        }
+    }
+    if (cfg.show_fps)
+        rb->lcd_putsxy(8, 8, fps_text);
+    rb->lcd_update();
+}
+
 static void video_refresh(const void *data, unsigned w, unsigned h, size_t pitch)
 {
     frames_run++;
     if (!data)
         return;             /* skipped frame */
     frames_shown++;
+    if (cfg.sideways && w == GBA_W && h == GBA_H)
+    {
+        sideways_refresh(data, pitch);
+        return;
+    }
 #ifdef HAVE_LCD_SCANOUT
     /* Straight to the screen: Rockbox's framebuffer would be written and read
      * again for nothing. It keeps the text around the picture. */
@@ -231,6 +278,8 @@ static void input_poll(void)
     if ((b & BUTTON_USER) && cfg.user_button)
         pad |= 1 << (cfg.user_button == 1 ? RETRO_DEVICE_ID_JOYPAD_L
                                           : RETRO_DEVICE_ID_JOYPAD_R);
+    if (cfg.sideways)
+        pad = sw_pad(pad);      /* only here: the plugin's menus keep their buttons */
 
     while ((ev = rb->button_get(false)) != BUTTON_NONE)
     {
@@ -525,6 +574,11 @@ static void draw_screen(void)
     rb->lcd_clear_display();
     rb->lcd_setfont(FONT_SYSFIXED);
     lcd_fb = vp->buffer->fb_ptr;
+    if (cfg.sideways)       /* the picture fills the panel: black, no help text */
+    {
+        rb->lcd_update();
+        return;
+    }
     int y = SCREEN_Y + GBA_H + 24;
     static const char * const help[2][4] = {
         { "Menu   A       Back   B", "Centre Start   Power  options",
@@ -549,10 +603,11 @@ static void settings_menu(void)
     static const char * const user_name[] = { "Shift", "L", "R" };
     static const char * const skip_name[] = { "Off", "Automatic", "Every other" };
     static const char * const on_off[] = { "Off", "On" };
-    char lab[5][32];
+    static const char * const screen_name[] = { "upright", "sideways" };
+    char lab[6][32];
     int sel = 0;
     MENUITEM_STRINGLIST(menu, "Settings", NULL, "User button", "Swap A and B",
-                        "Sound", "Frame skipping", "Show speed");
+                        "Sound", "Frame skipping", "Show speed", "Screen");
     for (bool done = false; !done; )
     {
         rb->snprintf(lab[0], sizeof(lab[0]), "User button: %s", user_name[cfg.user_button]);
@@ -560,7 +615,8 @@ static void settings_menu(void)
         rb->snprintf(lab[2], sizeof(lab[2]), "Sound: %s", on_off[cfg.sound]);
         rb->snprintf(lab[3], sizeof(lab[3]), "Frame skipping: %s", skip_name[cfg.frameskip]);
         rb->snprintf(lab[4], sizeof(lab[4]), "Show speed: %s", on_off[cfg.show_fps]);
-        for (int i = 0; i < 5; i++)
+        rb->snprintf(lab[5], sizeof(lab[5]), "Screen: %s", screen_name[cfg.sideways]);
+        for (int i = 0; i < 6; i++)
             menu_[i] = lab[i];
         done = true;
         switch (rb->do_menu(&menu, &sel, NULL, false))
@@ -572,6 +628,7 @@ static void settings_menu(void)
         case 3: rb->set_option("Frame skipping", &cfg.frameskip, RB_INT, skip, 3, NULL);
                 done = false; break;
         case 4: cfg.show_fps = !cfg.show_fps; done = false; break;
+        case 5: cfg.sideways = !cfg.sideways; done = false; break;
         case MENU_ATTACHED_USB: exit(PLUGIN_USB_CONNECTED);
         }
     }
@@ -686,11 +743,17 @@ enum plugin_status plugin_start(const void *parameter)
     int fd = rb->open(DATA_DIR "/gpsp.cfg", O_RDONLY);
     if (fd >= 0)
     {
-        struct config c;
-        if (rb->read(fd, &c, sizeof(c)) == sizeof(c) && c.version == defaults.version &&
+        /* a file from before "Screen" is shorter: its other values stay */
+        struct config c = defaults;
+        ssize_t n = rb->read(fd, &c, sizeof(c));
+        if ((n == sizeof(c) || n == (ssize_t)CFG_OLD_SIZE) && c.version == defaults.version &&
             c.user_button >= 0 && c.user_button < 3 && (unsigned)c.swap_ab < 2 &&
             (unsigned)c.frameskip < 3)
+        {
+            if ((unsigned)c.sideways > 1)
+                c.sideways = 0;
             cfg = c;
+        }
         rb->close(fd);
     }
 
@@ -775,8 +838,9 @@ enum plugin_status plugin_start(const void *parameter)
             frames_run = frames_shown = 0;
             if (cfg.show_fps)
             {
-                rb->lcd_putsxyf(8, 8, "speed %3u%%  %2u fps ",
-                                fps_run * 100 / 60, fps_shown);
+                rb->snprintf(fps_text, sizeof(fps_text), "speed %3u%%  %2u fps ",
+                             fps_run * 100 / 60, fps_shown);
+                rb->lcd_putsxy(8, 8, fps_text);
                 rb->lcd_update_rect(0, 8, LCD_WIDTH, 8);
             }
         }
