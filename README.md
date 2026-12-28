@@ -3,9 +3,36 @@
 Unofficial copy of [Rockbox](https://www.rockbox.org), based on `cd7a6c107f` (24 December 2026).
 It is not made or supported by the Rockbox project.
 
-**Starts on a real YP-R0 with LightROM 4.6.** Music, Doom, gpSP and waking the screen were tested
+**The version on this page starts on a real YP-R0 with LightROM 4.6.** Music, Doom, gpSP and waking the screen were tested
 on a PC, running the player's program in an emulator. How well they run on the player itself, and
 how long the battery lasts, hasn't been measured yet.
+
+## Two versions
+| | Runs on | Where |
+|---|---|---|
+| **With Linux** | the Linux of LightROM; nothing is flashed | this page |
+| **Without Linux** (experimental) | the player's hardware directly, from the SD card | [release 0.2](https://github.com/Draita/rockbox-ypr0/releases/tag/v0.2-experimental) |
+
+The version without Linux has deep sleep, a lower processor speed and voltage when idle, USB as a drive or
+as a sound card for a PC, and one list for GBA and Game Boy games with saves that are written by themselves.
+
+**It is tested on one single player, and installing it changes the part of the flash that holds the Linux
+kernel. A failed flash can leave a player that doesn't start, and nobody here has tested how to recover
+such a player.** Read its [install guide](https://github.com/Draita/rockbox-ypr0/blob/v0.2-experimental/INSTALL.md)
+and [release notes](https://github.com/Draita/rockbox-ypr0/blob/v0.2-experimental/RELEASE-NOTES.md) first.
+
+| Branch | What is in it |
+|---|---|
+| `main` | the version with Linux |
+| `release-0.2` | the source of release 0.2 |
+| `start-menu-0.1` | the source of the start menu in release 0.2 |
+| `start-watch` | the newest version without Linux, also reads the internal storage; not fully tested |
+| `debug-mode` | the same with a debug mode; not fully tested |
+| `gpsp-sideways` | gpSP with the screen turned sideways |
+| `usb-drive-menu` | a new start menu with USB Drive; not used on a player yet |
+| `sleep-and-menu` | a sleep test and a menu for the version with Linux |
+
+The rest of this page is about the version with Linux.
 
 ## What is different from Rockbox
 | Change | Effect |
